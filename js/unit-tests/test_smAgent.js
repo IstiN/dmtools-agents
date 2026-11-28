@@ -2208,6 +2208,40 @@ suite('smAgent: localAction reconcile_verdicts (gh-807 verdict reconciliation)',
         assert.equal(sm.capturedPrComments.length, 0, 'no comment');
     });
 
+    test('DIRTY conflicted PR with non-empty green/cancelled CI rollup keeps conflict-rework arm (live fa #2467)', function () {
+        var sm = makeSmAgent({
+            fileMap: { '../.dmtools/config.js': 'module.exports = { repository: { owner: "epam", repo: "dmtools-dart" } };' },
+            github: {
+                items: [
+                    { key: 'gh-2463', labels: ['agent:rework'],
+                      issueNumber: 2463, prNumber: 2467 }
+                ],
+                pr: { number: 2467, head: { sha: HEAD }, mergeable: false, mergeable_state: 'dirty', labels: ['pr_approved', 'ai_pr_reviewed'] },
+                prComments: [
+                    verdictMarker(HEAD, 'APPROVE', '2026-11-28T12:29:36.000Z')
+                ],
+                issues: { 2463: JSON.stringify({ number: 2463, state: 'open', labels: [{ name: 'agent:rework' }] }) },
+                commitCheckRuns: {
+                    check_runs: [{ name: 'Quality gate', conclusion: 'cancelled', status: 'completed' }]
+                }
+            }
+        });
+
+        sm.action(verdictParams([{
+            description: 'reconcile issue rework vs approval',
+            source: 'github',
+            query: { type: 'issue', labels: ['agent:rework'],
+                     prState: 'OPEN', latestVerdict: ['APPROVE'] },
+            localAction: 'reconcile_verdicts',
+            limit: 10,
+            id: 'reconcile-issue-rework-vs-approval'
+        }]));
+
+        assert.equal(sm.capturedPrLabelRemoves.length, 0,
+            'DIRTY conflicted PR must preserve conflict-rework arm on linked issue even when check-runs exist on head');
+        assert.equal(sm.capturedPrComments.length, 0, 'no spurious reconciliation comment');
+    });
+
     // gh-807 rework-round-2 SUGGESTION replay: rework-unresolved-threads
     // LEGITIMATELY arms the PR carrier when the APPROVE record's census
     // reports blocking > 0 (AC3's blocking-threads exception) — on a GREEN

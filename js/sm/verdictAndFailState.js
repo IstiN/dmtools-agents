@@ -131,7 +131,9 @@ function prHeadAndLabels(deps, repoInfo, prNumber) {
       return l && l.name || l;
     }),
     state: prTerminalStateModule.normalizePrState(pr.state),
-    merged: pr.merged === true
+    merged: pr.merged === true,
+    mergeable: pr.mergeable,
+    mergeableState: String(pr.mergeable_state || '').toUpperCase()
   };
 }
 function verdictMachineLogins(deps, effectiveConfig) {
@@ -217,12 +219,18 @@ function postReconciledVerdictComment(deps, repoInfo, ticket, decision) {
   }
   deps.log('  ✅ ' + ticket.key + ' verdict reconciled — newest wins: ' + decision.effective.record.verdict + (decision.effective.conflict ? ' (conflict logged)' : ''));
 }
+function isReconcileArmProtected(deps, repoInfo, probe, records, prHasRework, issueHasRework) {
+  if (probe.mergeable === false || probe.mergeableState === 'DIRTY') {
+    return true;
+  }
+  return records.length && (prHasRework || issueHasRework) ? deps.headHasRealFailure(repoInfo, probe.headSha) : false;
+}
 function computeReconcileDecision(deps, repoInfo, ticket, probe, machineLogins) {
   var records = readVerdictRecords(deps, repoInfo, ticket.prNumber, machineLogins);
   var issueLabels = linkedIssueLabels(deps, repoInfo, ticket.issueNumber);
   var prHasRework = probe.labels.indexOf(reviewVerdictsModule.LABEL_REWORK) !== -1;
   var issueHasRework = !!(issueLabels && issueLabels.indexOf(reviewVerdictsModule.LABEL_REWORK) !== -1);
-  var checksRed = records.length && (prHasRework || issueHasRework) ? deps.headHasRealFailure(repoInfo, probe.headSha) : false;
+  var checksRed = isReconcileArmProtected(deps, repoInfo, probe, records, prHasRework, issueHasRework);
   return reviewVerdictsModule.reconcileDecision(records, probe.headSha, {
     prHasApproved: probe.labels.indexOf(reviewVerdictsModule.LABEL_APPROVED) !== -1,
     prHasRework: prHasRework,
