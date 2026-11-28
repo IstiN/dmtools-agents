@@ -474,8 +474,8 @@ function buildReconciliationComment(effective, loserLabel, headSha) {
 /**
  * Reconciliation decision for one head (pure — AC2). state:
  * { prHasApproved, prHasRework, issueHasRework, checksRed } — the
- * coexisting machine labels on both carriers plus the head's CI verdict
- * (the caller's headHasRealFailure probe, fail-open true). Returns null
+ * coexisting machine labels on both carriers plus the arm-protection probe
+ * (isReconcileArmProtected: red CI via headHasRealFailure fail-open true, or an unmergeable/DIRTY head where conflict-rework owns the leg). Returns null
  * when there is nothing to reconcile (no records for the head, or the
  * loser label is nowhere present); otherwise
  * { loserLabel, removeFromPr, removeFromIssue, effective, comment }.
@@ -488,10 +488,10 @@ function buildReconciliationComment(effective, loserLabel, headSha) {
  *     re-arms rework only");
  *   - the sticky issue arm itself (the dead-letter recovery: a
  *     failed/never-started leg must be re-fireable);
- *   - conflict-rework arms (a DIRTY head carries no CI — the probe's
- *     fail-open red keeps the arm, killing the strip/re-add yo-yo).
- * When checksRed stands, the rework arm is CI-corroborated: the tick keeps
- * it and lets the CI path own the leg. Same for the record's OWN census
+ *   - conflict-rework arms (an unmergeable/DIRTY head or an empty rollup keeps
+ *     the arm, killing the strip/re-add yo-yo even when prior check-runs exist).
+ * When checksRed stands, the rework arm is CI- or conflict-corroborated: the tick keeps
+ * it and lets the CI or conflict-rework path own the leg. Same for the record's OWN census
  * (rework round 2, extended round 3, extended gh-1350): an APPROVE record
  * reporting blocking > 0 — or, since round 3, suggestions > 0 — is the
  * evidence AC3's census exceptions arm on — rework-unresolved-threads
@@ -514,21 +514,18 @@ function buildReconciliationComment(effective, loserLabel, headSha) {
 // census, so a nit-only census is neither arm evidence nor strip evidence
 // here; `digest` is NOT an open-thread census: it rides the record but
 // never keeps the arm.
-function recordCensusKepsArm(record) {
-    return censusCount(record.blocking) > 0 ||
-        censusCount(record.important) > 0 ||
-        censusCount(record.suggestions) > 0;
+function isLoserReworkArmKept(loser, st, record) {
+    if (loser !== LABEL_REWORK) return false;
+    return !!(st.checksRed || censusCount(record.blocking) > 0 || censusCount(record.important) > 0 || censusCount(record.suggestions) > 0);
 }
-
 function reconcileDecision(records, headSha, state) {
     var effective = latestVerdictForHead(records, headSha);
     if (!effective) return null;
     var loser = resolveLoserLabel(effective.record.verdict);
     var st = state || {};
-    if (loser === LABEL_REWORK &&
-        (st.checksRed || recordCensusKepsArm(effective.record))) return null;
+    if (isLoserReworkArmKept(loser, st, effective.record)) return null;
     var removeFromPr = loser === LABEL_REWORK ? !!st.prHasRework : !!st.prHasApproved;
-    var removeFromIssue = loser === LABEL_REWORK ? !!st.issueHasRework : false;
+    var removeFromIssue = loser === LABEL_REWORK && !!st.issueHasRework;
     if (!removeFromPr && !removeFromIssue) return null;
     return {
         loserLabel: loser,

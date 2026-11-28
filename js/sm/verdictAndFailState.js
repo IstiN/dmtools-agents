@@ -230,12 +230,12 @@ function computeReconcileDecision(deps, repoInfo, ticket, probe, machineLogins) 
   var issueLabels = linkedIssueLabels(deps, repoInfo, ticket.issueNumber);
   var prHasRework = probe.labels.indexOf(reviewVerdictsModule.LABEL_REWORK) !== -1;
   var issueHasRework = !!(issueLabels && issueLabels.indexOf(reviewVerdictsModule.LABEL_REWORK) !== -1);
-  var checksRed = isReconcileArmProtected(deps, repoInfo, probe, records, prHasRework, issueHasRework);
+  var armProtected = isReconcileArmProtected(deps, repoInfo, probe, records, prHasRework, issueHasRework);
   return reviewVerdictsModule.reconcileDecision(records, probe.headSha, {
     prHasApproved: probe.labels.indexOf(reviewVerdictsModule.LABEL_APPROVED) !== -1,
     prHasRework: prHasRework,
     issueHasRework: issueHasRework,
-    checksRed: checksRed
+    checksRed: armProtected
   });
 }
 function reconcileReviewVerdicts(deps, repoInfo, ticket, machineLogins) {
