@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T02:08:19.544Z",
+  "ticketKey": "gh-1555",
+  "headSha": "baf8b424695141bed075204cc0b5643b3c06901b",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:288ef7cd6301a838",
+      "size": 79
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:546b67aa2fcd7fe2",
+      "size": 65039
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:29c92904b0ad5540",
+      "size": 4857501
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:473c0027708f332b",
+      "size": 2276
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:9002bee2722fa461",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:f87f059aa11ed883",
+      "size": 8089
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:6e4542ae24508908",
+      "size": 3413
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:ad47306fa2bafbb9",
+      "size": 2218
+    },
+    "request.md": {
+      "hash": "fnv1a64:ff638908dc7fbdd1",
+      "size": 3407
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:f07b2cd011668260",
+      "size": 793
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:ae05810bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:248edfbbf791610e",
+      "size": 3488
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:ff638908dc7fbdd1",
+      "size": 3407
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDORYAuYs69J_SR",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/unit-tests/testRunner.js:271",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — 621 tests fail under the Node test harness (`crap` check failed)**\n\nCI on `baf8b424` (run 46211613833) fails with exit code 1: the entire `smAgent` suite reds with `makeRequire: module not found: ../common/reviewLatchSweep.js` (~621 failed tests). Reproduced locally:\n\n```\n$ node js/unit-tests/node_testRunner.js $(node -e \"console.log(require('./js/unit-tests/run_all.json').params.jobParams.testFiles.join(' '))\")\n  ❌ FAIL — 10580 passed, 621 failed   (exit 1)\n$ dmtools run js/unit-tests/run_smAgent.json   # dmtools harness\n  ✅ PASS — 883 passed, 0 failed\n```\n\n**Root cause**: the new top-level `require('../common/reviewLatchSweep.js')` in `js/sm/verdictAndFailState.js` resolves in the test sandboxes through the harnesses' `REAL_COMMON_MODULES` fallback (`test_smAgent.js`'s reqMap has no entry for it). This PR registers the module in the **dmtools harness only** (`js/unit-tests/testRunner.js` — the lines this comment anchors on), but CI's `crap` job runs the whole `run_all.json` set under the **Node harness** (`node ci/run_with_coverage.js …/node_testRunner.js`), whose twin `REAL_COMMON_MODULES` map in `js/unit-tests/node_testRunner.js` was **not** updated. That file even documents the identical prior incident (fa #224): *\"the mapping was testRunner.js-only, so the node mirror failed ~725 tests with 'module not found: ../common/probeCache.js'\"* — the same mistake, repeated. The dev leg's \"883 pass\" claim only exercised the dmtools harness, which is why it looked green.\n\n**Fix** (one line + comment): mirror the entry in `js/unit-tests/node_testRunner.js` `REAL_COMMON_MODULES`, right after the gh-1540 `reviewCarrier` entry:\n\n```js\n    // gh-1555: the stale review-carrier sweep — pure end-to-end:\n    // reviewLatchSweep → reviewCarrier → config; suites resolve it for real.\n    reviewLatchSweep: 'js/common/reviewLatchSweep.js',\n```\n\nThen re-run the Node harness over the `run_all.json` files — it must exit 0 before merge."
+    },
+    {
+      "id": "PRRT_kwDORYAuYs69J_TL",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/common/reviewLatchSweep.js:80",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: wrong ticket reference — `gh-155` should be `gh-1555`**\n\nThe audit comment this sweep posts to PRs says `🧹 **Stale review-carrier sweep (gh-155)**` (`js/common/reviewLatchSweep.js:80`) — that points readers at the wrong tracking issue; this fix is gh-1555. The same wrong ref appears in the module header (`reviewLatchSweep.js:1`, `:9`), the `verdictAndFailState.js:302` comment, and the test-suite names (`review-latch sweep (gh-155 IT-1)` etc. in `test_reviewLatchSweep.js` / `test_smAgent.js`).\n\nThe posted audit text is permanent user-facing content on product-repo PRs — it should cite the real issue. Cosmetic only (the machine-parsed marker JSON carries no ticket ref), hence NIT; fix opportunistically with `grep -rn \"gh-155\\b\" js/` to catch all occurrences."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-29:23fdc5b1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — 621 tests fail under the Node test harness (`crap` check failed)**\n\nCI on `baf8b424` (run 46211613833) fails with exit code 1: the entire `smAgent` suite reds with `makeRequire: module not found: ../common/reviewLatchSweep.js` (~621 failed tests). Reproduced locally:\n\n```\n$ node js/unit-tests/node_testRunner.js $(node -e \"console.log(require('./js/unit-tests/run_all.json').params.jobParams.testFiles.join(' '))\")\n  ❌ FAIL — 10580 passed, 621 failed   (exit 1)\n$ dmtools run js/unit-tests/run_smAgent.json   # dmtools harness\n  ✅ PASS — 883 passed, 0 failed\n```\n\n**Root cause**: the new top-level `require('../common/reviewLatchSweep.js')` in `js/sm/verdictAndFailState.js` resolves in the test sandboxes through the harnesses' `REAL_COMMON_MODULES` fallback (`test_smAgent.js`'s reqMap has no entry for it). This PR registers the module in the **dmtools harness only** (`js/unit-tests/testRunner.js` — the lines this comment anchors on), but CI's `crap` job runs the whole `run_all.json` set under the **Node harness** (`node ci/run_with_coverage.js …/node_testRunner.js`), whose twin `REAL_COMMON_MODULES` map in `js/unit-tests/node_testRunner.js` was **not** updated. That file even documents the identical prior incident (fa #224): *\"the mapping was testRunner.js-only, so the node mirror failed ~725 tests with 'module not found: ../common/probeCache.js'\"* — the same mistake, repeated. The dev leg's \"883 pass\" claim only exercised the dmtools harness, which is why it looked green.\n\n**Fix** (one line + comment): mirror the entry in `js/unit-tests/node_testRunner.js` `REAL_COMMON_MODULES`, right after the gh-1540 `reviewCarrier` entry:\n\n```js\n    // gh-1555: the stale review-carrier sweep — pure end-to-end:\n    // reviewLatchSweep → reviewCarrier → config; suites resolve it for real.\n    reviewLatchSweep: 'js/common/reviewLatchSweep.js',\n```\n\nThen re-run the Node harness over the `run_all.json` files — it must exit 0 before merge."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-29:8e027376",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: wrong ticket reference — `gh-155` should be `gh-1555`**\n\nThe audit comment this sweep posts to PRs says `🧹 **Stale review-carrier sweep (gh-155)**` (`js/common/reviewLatchSweep.js:80`) — that points readers at the wrong tracking issue; this fix is gh-1555. The same wrong ref appears in the module header (`reviewLatchSweep.js:1`, `:9`), the `verdictAndFailState.js:302` comment, and the test-suite names (`review-latch sweep (gh-155 IT-1)` etc. in `test_reviewLatchSweep.js` / `test_smAgent.js`).\n\nThe posted audit text is permanent user-facing content on product-repo PRs — it should cite the real issue. Cosmetic only (the machine-parsed marker JSON carries no ticket ref), hence NIT; fix opportunistically with `grep -rn \"gh-155\\b\" js/` to catch all occurrences."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-29:6019f411",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: CI is red on `baf8b424` — the new `reviewLatchSweep` module was registered in the dmtools test harness (`testRunner.js`) but not in the Node harness twin (`node_testRunner.js`), so the CI coverage run fails 621 tests with `makeRequire: module not found: ../common/reviewLatchSweep.js`. The fix itself (stale `ai_reviewing` latch sweep) is well-shaped and satisfies the gh-1555 expected behavior; one NIT on a wrong ticket ref in posted audit text.\n\n**Key Issues**:\n- 🚨 CI `crap` check failed: 621 tests red under `node_testRunner.js` (full log: `ci_failures_full.log`). One-line fix: mirror the `REAL_COMMON_MODULES` entry into `node_testRunner.js` (details in inline thread).\n- 🪶 Audit comment text cites `gh-155` instead of `gh-1555` (posted, permanent PR text).\n- The two `$f` \"tracked runtime artifact\" violations in the CI table are foreign/classifier noise (test-fixture strings) — not this PR's code; agreed, not chased.\n\n**Digest** (below-thread notes, no rework required):\n- `js/common/reviewLatchSweep.js:103` — `applyPlan`'s `deps.prComments`/`deps.comment` calls are uncaught: a transport failure there aborts the remaining plans of this tick (label clears already applied are kept). Self-heals next tick via the outer fail-open catch.\n- `js/common/reviewLatchSweep.js:47` — the issue-anchor clear is liveness-checked against the swept PR only; two PRs sharing one linked issue can clear the issue carrier while the sibling PR's leg is live. Benign in practice (dispatch-time leg guard + the leg's own clear re-converge).\n\n**Next Steps**:\n1. Add `reviewLatchSweep: 'js/common/reviewLatchSweep.js'` to `REAL_COMMON_MODULES` in `js/unit-tests/node_testRunner.js`; re-run the Node harness over the `run_all.json` files (must exit 0).\n2. Fix the `gh-155` → `gh-1555` references (`grep -rn \"gh-155\\b\" js/`).\n3. Push — CI re-runs automatically; all checks must pass."
+    }
+  ]
+}
