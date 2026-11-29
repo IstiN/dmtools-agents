@@ -18,6 +18,7 @@ var machineAuthorModule = require('../common/machineAuthor.js');
 var prLifecycleActionsModule = require('./prLifecycleActions.js');
 var prUpdateAndValidateActionsModule = require('./prUpdateAndValidateActions.js');
 var prVerdictAndSweepActionsModule = require('./prVerdictAndSweepActions.js');
+var sweepStaleReviewingModule = require('./sweepStaleReviewing.js');
 var quotaBreakerModule = require('../common/quotaCircuitBreaker.js');
 var smRuleLayersModule = require('../common/smRuleLayers.js');
 var validationLivenessModule = require('../common/validationLiveness.js');
@@ -241,6 +242,9 @@ var LOCAL_ACTION_DISPATCH_TABLE = {
     if (prVerdictAndSweepActionsModule.handleSweepStaleValidationAction(c.actionDeps, c.rule, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys)) {
       prVerdictAndSweepActionsModule.handleFailValidationAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
     }
+  },
+  sweep_stale_reviewing: function (c) {
+    sweepStaleReviewingModule.handleSweepStaleReviewingAction(c.actionDeps, c.rule, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
   },
   fail_validation: function (c) {
     prVerdictAndSweepActionsModule.handleFailValidationAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);

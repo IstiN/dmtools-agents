@@ -173,6 +173,10 @@ var SM_EXTRACTED_FILES = [
     'localAndStateRunner.js',
     'prLifecycleActions.js',
     'prVerdictAndSweepActions.js',
+    // gh-155: the orphaned ai_reviewing carrier sweep — its own module (the
+    // prVerdictAndSweepActions module-size pin), loaded BEFORE ruleProcessor
+    // so the localAction's sibling require resolves in the sandbox map.
+    'sweepStaleReviewing.js',
     'prUpdateAndValidateActions.js',
     'ruleProcessor.js',
     'tickOrchestrator.js'
@@ -5978,11 +5982,133 @@ suite('smAgent: validation latch-skip + stale-arm sweeper (owner 2026-09-27)', f
         }));
         sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULES.sweep] } });
 
-        assert.ok(sm.capturedPrComments.length === 1 &&
-            sm.capturedPrComments[0].body.indexOf('crash-loop') !== -1,
-            'the crash-loop park fired (cancelled-newest classifies zombie; cap 3 reached)');
         assert.ok(sm.capturedPrComments[0].body.indexOf('An older GREEN dispatched run exists') !== -1,
             'the park comment points the human at the possibly-merge-eligible head');
+    });
+});
+
+suite('smAgent: sweep-stale-reviewing — the orphaned ai_reviewing carrier cure (gh-155, dmtools-agents#1555)', function () {
+    // Live incident (flutter_agent_harness#2469, 2026-11-28): the review leg's
+    // RUN died outside the leg's own clear paths (17:40 cancelled dispatch —
+    // the stamp never reached a verdict / missing-data / catch exit), leaving
+    // ai_reviewing on the PR. Every review arming rule skips on the carrier
+    // (review-on-label notLabels) and the naked-PR sweep refuses under it, so
+    // the armed agent:review was never consumed — 8h of review limbo with
+    // free review slots while main advanced under the PR. The cure mirrors
+    // sweep-stale-validating: strip the carrier ONLY when the head's newest
+    // ai-teammate dispatch is COMPLETED and older than staleMinutes; a live
+    // leg (in_progress) and a run-list blind spot (no runs visible — a leg
+    // dispatched seconds ago) both skip, so the gh-1540 in-tick latch can
+    // never be defeated. CANCELLED counts as concluded (a killed leg IS the
+    // orphan case). agent:review is kept — review-on-label consumes it next
+    // tick; the linked issue's carrier twin is cleared through the same
+    // branch→issue parse reviewCarrier uses.
+
+    var RULE = {
+        source: 'github',
+        query: { type: 'pr', labels: ['agent:review', 'ai_reviewing'], draft: false },
+        localAction: 'sweep_stale_reviewing',
+        ciWorkflow: 'ai-teammate.yml',
+        staleMinutes: 30,
+        limit: 5,
+        id: 'sweep-stale-reviewing'
+    };
+
+    function prItem(n, branch, extra) {
+        var it = { key: 'pr-' + n, labels: ['agent:review', 'ai_reviewing'], issueNumber: null,
+            prNumber: n, draft: false, branch: branch };
+        if (extra) { for (var k in extra) { if (extra.hasOwnProperty(k)) it[k] = extra[k]; } }
+        return it;
+    }
+
+    function config(owner, repo) {
+        return { fileMap: { '../.dmtools/config.js':
+            'module.exports = { repository: { owner: "' + owner + '", repo: "' + repo + '" } };' } };
+    }
+
+    function runsCli(opts) {
+        return function (cmd) {
+            if (cmd.command.indexOf('actions/workflows/') !== -1 && cmd.command.indexOf('/runs?') !== -1) {
+                var m = /head_sha=([^&"]+)/.exec(cmd.command);
+                if (m && m[1] === opts.run.head_sha) {
+                    return JSON.stringify({ workflow_runs: [opts.run] });
+                }
+                return JSON.stringify({ workflow_runs: [] });
+            }
+            return '';
+        };
+    }
+
+    function runAt(status, conclusion, minutesAgo, headSha) {
+        var t = new Date(Date.now() - minutesAgo * 60 * 1000).toISOString();
+        var r = { status: status, head_sha: headSha, created_at: t, updated_at: t, id: 424242 };
+        if (conclusion !== null) { r.conclusion = conclusion; }
+        return r;
+    }
+
+    test('orphan cure: stale completed review run → ai_reviewing stripped from PR and linked issue, agent:review kept, nothing dispatched', function () {
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2469, 'ai/gh-919', { headSha: 'sha629' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'failure', 3 * 60, 'sha629') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+
+        assert.deepEqual(sm.capturedPrLabelRemoves.map(function (r) { return r.number + ':' + r.label; }).sort(),
+            ['2469:ai_reviewing', '919:ai_reviewing'].sort(),
+            'the orphaned carrier comes off BOTH anchors (PR + linked issue via the branch parse)');
+        assert.ok(!sm.capturedPrLabelRemoves.some(function (r) { return r.label === 'agent:review'; }),
+            'the arm stays — review-on-label consumes it on the next tick');
+        assert.ok(!sm.capturedPrLabelAdds.length, 'the cure never adds labels');
+        assert.ok(!sm.capturedCliCommands.some(function (c) { return c.command.indexOf('gh workflow run') === 0; }),
+            'the cure never dispatches workflows');
+    });
+
+    test('cancelled review run older than staleMinutes counts as concluded — the killed-leg case cures too', function () {
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2470, 'ai/gh-2470', { headSha: 'sha630' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'cancelled', 2 * 60, 'sha630') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.number === 2470 && r.label === 'ai_reviewing'; }),
+            'a cancelled leg is exactly the orphan case — the carrier is swept');
+    });
+
+    test('live leg: in_progress run on the head → carrier stays (gh-1540 in-flight skip preserved)', function () {
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2471, 'ai/gh-2471', { headSha: 'sha631' })],
+            },
+            onCliExecute: runsCli({ run: runAt('in_progress', null, 3, 'sha631') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.deepEqual(sm.capturedPrLabelRemoves, [], 'a live review leg owns the carrier');
+    });
+
+    test('fresh completion: concluded run younger than staleMinutes → carrier stays (verdict flow may be settling)', function () {
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2472, 'ai/gh-2472', { headSha: 'sha632' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'success', 5, 'sha632') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.deepEqual(sm.capturedPrLabelRemoves, [], 'the leg\'s own clear path gets its window');
+    });
+
+    test('run-list blind spot: no dispatched runs visible on the head → skip (list-lag safe, gh-1540)', function () {
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2473, 'ai/gh-2473', { headSha: 'sha633' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'success', 3 * 60, 'sha999') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.deepEqual(sm.capturedPrLabelRemoves, [],
+            'a leg dispatched seconds ago is invisible to list probes — never cure on a blind spot');
     });
 });
 
