@@ -5,14 +5,17 @@
 'use strict';
 
 var checkRunZombiesModule = require('../common/checkRunZombies.js');
+var branchLegGuardModule = require('../common/branchLegGuard.js');
 var machineAuthorModule = require('../common/machineAuthor.js');
 var nakedPrReconcileModule = require('../common/nakedPrReconcile.js');
 var prTerminalStateModule = require('../common/prTerminalState.js');
 var reworkLoopGuardModule = require('../common/reworkLoopGuard.js');
+var reviewLatchSweepModule = require('../common/reviewLatchSweep.js');
 var reviewVerdictsModule = require('../common/reviewVerdicts.js');
 var validationLivenessModule = require('../common/validationLiveness.js');
 var validationProbesModule = require('./validationProbes.js');
 var workflowDispatchModule = require('./workflowDispatch.js');
+var workflowRunsModule = require('../common/workflowRuns.js');
 var RED_HEAD_MARKER_RE = /\uD83D\uDD34 red head ([0-9a-f]{7,40}) \u2014 red (\d+)\/(\d+)/g;
 var EMPTY_LAP_MARKER_RE = /\uD83C\uDF00 empty rework lap (\d+)\/(\d+) \u2014 head ([0-9a-f]{7,40}) unchanged/g;
 var PLACEHOLDER_PARK_MARKER = '\uD83C\uDFF7\uFE0F Placeholder resets capped';
@@ -296,6 +299,59 @@ function runNakedPrSweep(deps, repoInfo) {
     return [];
   }
 }
+// gh-155 — the stale review-carrier sweep: an `ai_reviewing` latch whose leg
+// never concludes (cancelled run, dead runner) starves the PR forever — every
+// review arming rule skips on the carrier. Runs post-lane (sibling of the
+// naked-PR sweep): a carrier with NO active leg run on the PR head is stale
+// and comes off both anchors; the next tick's lanes consume the armed
+// `agent:review`. Liveness is the branchLegGuard probe family the dispatch
+// gate itself uses — a live leg never gets swept. Probe failures are
+// fail-CLOSED (assume live): a transport blip must not clear under a leg.
+function runReviewLatchSweep(deps, repoInfo) {
+  try {
+    var prs = validationProbesModule.mcpParse(deps.listOpenPrs(repoInfo));
+    var list = Array.isArray(prs) ? prs : [];
+    var workflowFile = branchLegGuardModule.DEFAULT_LEG_WORKFLOW;
+    var guardOpts = {
+      workflowFile: workflowFile,
+      staleNonRunningMs: branchLegGuardModule.DEFAULT_STALE_NON_RUNNING_MS,
+      nowMs: Date.now()
+    };
+    var runsCache = null;
+    var legRuns = function () {
+      if (runsCache === null) {
+        runsCache = workflowRunsModule.parseWorkflowRuns(deps.listWorkflowRuns(repoInfo, workflowFile));
+      }
+      return runsCache;
+    };
+    var tr = deps.githubTracker(repoInfo);
+    return reviewLatchSweepModule.sweep(list, {
+      legLive: function (n, branch) {
+        try {
+          return branchLegGuardModule.hasActiveLegRunOnBranch(legRuns(), branch, guardOpts) ||
+            branchLegGuardModule.hasActiveLegRunForPull(legRuns(), n, guardOpts);
+        } catch (e) {
+          deps.warn('  ⚠️ review-latch liveness probe failed for pr-' + n + ' (fail-closed, assume live): ' + (e.message || e));
+          return true;
+        }
+      },
+      removeLabel: function (n, l) {
+        tr.removeLabel(n, l);
+      },
+      prComments: function (n) {
+        return deps.fetchPrCommentList(repoInfo, n);
+      },
+      comment: function (n, body) {
+        tr.postComment(n, body);
+      },
+      log: deps.log,
+      dry: deps.dry
+    });
+  } catch (e) {
+    deps.warn('  ⚠️ review-latch sweep failed (fail-open): ' + (e.message || e));
+    return [];
+  }
+}
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
       RED_HEAD_MARKER_RE: RED_HEAD_MARKER_RE,
@@ -314,6 +370,7 @@ if (typeof module !== 'undefined' && module.exports) {
       linkedIssueLabels: linkedIssueLabels,
       reworkArmGate: reworkArmGate,
       reconcileReviewVerdicts: reconcileReviewVerdicts,
-      runNakedPrSweep: runNakedPrSweep
+      runNakedPrSweep: runNakedPrSweep,
+      runReviewLatchSweep: runReviewLatchSweep
     };
 }

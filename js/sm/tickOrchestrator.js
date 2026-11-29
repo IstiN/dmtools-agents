@@ -381,6 +381,13 @@ function runTickSetupAndRules(deps, p, projectConfig, rules, workflowBudget, glo
   if (p.nakedPrSweep !== false && deps.getSmForge() === 'github') {
     deps.runNakedPrSweep(globalRepoInfo);
   }
+  // gh-155: the stale ai_reviewing carrier must not hang an armed PR forever
+  // — the sweep clears leaked carriers post-lane; the NEXT tick's lanes
+  // consume the arm (the sweep itself never dispatches, mirroring the
+  // naked-PR sweep).
+  if (p.reviewLatchSweep !== false && deps.getSmForge() === 'github') {
+    deps.runReviewLatchSweep(globalRepoInfo);
+  }
   var validationCost = deps.reportValidationCost(globalRepoInfo, validationConcurrencyCfg, validationMutexMax);
   var stampsFailed = deps.getTickStampsFailed();
   var dzScan = deps.ensureDeadZoneScan(machineAuthorModule.resolveMachineAuthor(p, projectConfig));

@@ -431,6 +431,7 @@ function buildTickOrchestratorDeps() {
     d.dropAllSeenReposCache = function () { Object.keys(tickReposSeen).forEach(function (rk) { tickOrchestratorModule.dropOpenPrsCache(tickReposSeen[rk]); }); };
     d.getSmForge = function () { return smForge; };
     d.runNakedPrSweep = function (ri) { return verdictAndFailStateModule.runNakedPrSweep(rvDeps, ri); };
+    d.runReviewLatchSweep = function (ri) { return verdictAndFailStateModule.runReviewLatchSweep(rvDeps, ri); };
     d.getTickStampsFailed = function () { return tickStampsFailed; };
     d.ensureDeadZoneScan = function (ma) { return localAndStateRunnerModule.ensureDeadZoneScan(lsDeps, ma); };
     d.publishFactoryStateOnce = function (rule, cfg, ri, keys) { localAndStateRunnerModule.maybePublishFactoryState(buildLocalAndStateDeps(cfg), rule, cfg, ri, keys); };

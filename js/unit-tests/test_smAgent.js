@@ -17387,6 +17387,93 @@ suite('smAgent: naked-PR reconciliation sweep (gh-1097 IT-1)', function () {
     });
 });
 
+// ── gh-155 — the stale review-carrier sweep (ai_reviewing latch expiry) ─────
+// Live incident: flutter_agent_harness#2469 (external, human-authored) sat
+// 8+ hours armed `agent:review` + a leaked `ai_reviewing` carrier whose leg
+// never ran (cancelled run — the stamp/clear both live inside the leg, so a
+// leg killed at the runner level leaks the carrier forever). Every review
+// arming rule skips on the carrier → silent starvation. The sweep runs
+// post-lane on every tick: a carrier with NO active leg run on the head is
+// stale — cleared from the PR + linked issue(s), one audit comment per head.
+suite('smAgent: review-latch sweep (gh-155 IT-1)', function () {
+    function latchFixturePr(n, labels, ref, body) {
+        return { number: n, state: 'open', draft: false,
+            head: { sha: 'sha' + n, ref: ref }, user: { login: 'someone' },
+            labels: labels.map(function (l) { return { name: l }; }),
+            body: body || '' };
+    }
+
+    function latchTick(jobExtra, githubExtra) {
+        var gh = {
+            items: [],
+            prComments: [],
+            prList: JSON.stringify([
+                // the gh-155 incident shape: external PR, arm + stale carrier
+                latchFixturePr(2469, ['agent:review', 'ai_pr_reviewed', 'review-round-1', 'ai_reviewing'], 'feat/addendum-9-gh2391'),
+                // machine PR with the carrier on both anchors (branch-linked issue)
+                latchFixturePr(77, ['ai_reviewing'], 'ai/gh-76')
+            ])
+        };
+        Object.keys(githubExtra || {}).forEach(function (k) { gh[k] = githubExtra[k]; });
+        var sm = makeSmAgent({
+            fileMap: { '../.dmtools/config.js':
+                'module.exports = { repository: { owner: "o", repo: "r" } };' },
+            github: gh
+        });
+        var jp = { owner: 'o', repo: 'r', machineAuthor: 'ai-teammate',
+            rules: [{ description: 'noop', jql: 'key = X-1', configFile: 'agents/x.json', enabled: false }] };
+        Object.keys(jobExtra || {}).forEach(function (k) { jp[k] = jobExtra[k]; });
+        sm.action({ jobParams: jp });
+        return sm;
+    }
+
+    function removalTargets(sm) {
+        return sm.capturedPrLabelRemoves.map(function (r) { return r.number + ':' + r.label; });
+    }
+
+    test('stale carriers are cleared from the PR and the branch-linked issue; no dispatch', function () {
+        var sm = latchTick();
+        assert.deepEqual(removalTargets(sm),
+            ['2469:ai_reviewing', '77:ai_reviewing', '76:ai_reviewing'],
+            'external PR carrier + machine PR carrier and its linked issue all clear');
+        assert.equal(sm.capturedPrComments.length, 2, 'one audit comment per swept PR');
+        assert.ok(sm.capturedPrComments.every(function (c) {
+            return c.body.indexOf('<!-- dmtools:review-latch-sweep ') === 0;
+        }), 'the audit comments carry the sweep marker');
+        assert.equal(sm.capturedTriggers.length, 0, 'the sweep never dispatches — the next tick consumes the arm');
+    });
+
+    test('a live leg run on the PR head wins — that carrier is never swept', function () {
+        var sm = latchTick({}, { workflowApiRuns: [
+            { id: 9001, status: 'in_progress', head_branch: 'feat/addendum-9-gh2391',
+              path: '.github/workflows/ai-teammate.yml', updated_at: new Date().toISOString() }
+        ] });
+        assert.deepEqual(removalTargets(sm), ['77:ai_reviewing', '76:ai_reviewing'],
+            'pr-2469 has a leg in flight — only the machine PR carrier clears');
+        assert.equal(sm.capturedPrComments.length, 1);
+    });
+
+    test('a sweep marker for the same head suppresses the comment, not the clear', function () {
+        var sm = latchTick({}, { prComments: [
+            { user: { login: 'ai-teammate' },
+              body: '<!-- dmtools:review-latch-sweep {"pr":2469,"issues":[],"head":"sha2469"} -->' }
+        ] });
+        assert.deepEqual(removalTargets(sm), ['2469:ai_reviewing', '77:ai_reviewing', '76:ai_reviewing'],
+            'the clears still happen');
+        assert.equal(sm.capturedPrComments.length, 1,
+            'pr-2469 was already commented on this head — only pr-77 comments');
+    });
+
+    test('opt-out flag and dry run perform no writes', function () {
+        [{ reviewLatchSweep: false }, { dryRun: true }].forEach(function (extra) {
+            var sm = latchTick(extra);
+            assert.equal(sm.capturedPrLabelRemoves.length, 0);
+            assert.equal(sm.capturedPrComments.length, 0);
+        });
+    });
+});
+
+
 // ── gh-1118 — SM stamp survives dash-hostile API payloads (retry + counter) ──
 // The gh-1107 transport (checkRunStamp.js) already carries the payload by a
 // temp file, so no shell — dash or bash — ever sees the jobs-table bytes
