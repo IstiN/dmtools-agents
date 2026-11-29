@@ -357,6 +357,15 @@ function logCompletionBanner(deps, allProcessedKeys, allSkippedKeys, stampsFaile
   deps.log('\n══ SM Agent complete — processed: ' + allProcessedKeys.length + ' ' + procText + ', skipped: ' + allSkippedKeys.length + skipText + ', stamps_failed: ' + stampsFailed + ', guest_prs_blocked_no_validation_path: ' + dzCount + (_ioc ? ' | iocache[hit=' + _ioc.hit + ' miss=' + _ioc.miss + ' expired=' + _ioc.expired + ' puts=' + _ioc.puts + ' drops=' + _ioc.drops + ' entries=' + _ioc.entries + ' eval=' + _ioc.eval + ']' : '') + ' ══');
   return dzCount;
 }
+// gh-1555: the stale ai_reviewing carrier must not hang an armed PR forever
+// — the sweep clears leaked carriers post-lane; the NEXT tick's lanes
+// consume the arm (the sweep itself never dispatches, mirroring the
+// naked-PR sweep).
+function runReviewLatchSweepIfEnabled(deps, p, globalRepoInfo) {
+  if (p.reviewLatchSweep !== false && deps.getSmForge() === 'github') {
+    deps.runReviewLatchSweep(globalRepoInfo);
+  }
+}
 function runTickSetupAndRules(deps, p, projectConfig, rules, workflowBudget, globalRepoInfo) {
   deps.recordRepoSeen(globalRepoInfo);
   deps.log('SM Agent — ' + globalRepoInfo.owner + '/' + globalRepoInfo.repo + ' (' + rules.length + ' rules)');
@@ -381,13 +390,7 @@ function runTickSetupAndRules(deps, p, projectConfig, rules, workflowBudget, glo
   if (p.nakedPrSweep !== false && deps.getSmForge() === 'github') {
     deps.runNakedPrSweep(globalRepoInfo);
   }
-  // gh-1555: the stale ai_reviewing carrier must not hang an armed PR forever
-  // — the sweep clears leaked carriers post-lane; the NEXT tick's lanes
-  // consume the arm (the sweep itself never dispatches, mirroring the
-  // naked-PR sweep).
-  if (p.reviewLatchSweep !== false && deps.getSmForge() === 'github') {
-    deps.runReviewLatchSweep(globalRepoInfo);
-  }
+  runReviewLatchSweepIfEnabled(deps, p, globalRepoInfo);
   var validationCost = deps.reportValidationCost(globalRepoInfo, validationConcurrencyCfg, validationMutexMax);
   var stampsFailed = deps.getTickStampsFailed();
   var dzScan = deps.ensureDeadZoneScan(machineAuthorModule.resolveMachineAuthor(p, projectConfig));

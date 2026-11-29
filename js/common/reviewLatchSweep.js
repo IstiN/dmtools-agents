@@ -60,11 +60,20 @@ function linkedIssuesOf(pr) {
     return found;
 }
 
+// Marker payload parsed out of one comment for a marker family, or null
+// (absent marker / unparseable payload). Mirrors the nakedPrReconcile
+// (gh-1097) shape: the regex/JSON branches live in this one small helper,
+// the per-family readers stay one-liners.
+function markerPayload(comment, re) {
+    var m = re.exec(String((comment && comment.body) || ''));
+    if (!m) return null;
+    try { return JSON.parse(m[1]) || null; } catch (e) { return null; }
+}
+
 // Head sha recorded in one sweep marker, or null.
 function markerHead(comment) {
-    var m = MARKER_RE.exec(String((comment && comment.body) || ''));
-    if (!m) return null;
-    try { var p = JSON.parse(m[1]); return p ? (p.head || null) : null; } catch (e) { return null; }
+    var p = markerPayload(comment, MARKER_RE);
+    return p ? (p.head || null) : null;
 }
 
 // True when a sweep marker on the PR records THIS head — the carrier's
