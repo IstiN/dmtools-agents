@@ -501,6 +501,48 @@ suite('fetchQuestionsToInput — gh-1126 ADO comment-thread sentinel & custom WI
         assert.equal(mod.extractLatestCommentAnswer(null), null);
     });
 
+    test('gh-1550: extractLatestCommentAnswer picks the newest comment by created timestamp (ADO newest-first, Jira oldest-first)', function () {
+        var mod = loadFetchQuestionsWithMocks({}).mod;
+
+        // ADO shape: newest-first with timestamps — the old from-the-end scan returned the OLDEST.
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'B', body: 'Option B is incorrect, use option C', created: '2026-11-27T12:00:00Z' },
+            { author: 'A', body: 'Option B', created: '2026-11-27T10:00:00Z' }
+        ]), 'Option B is incorrect, use option C');
+
+        // Jira shape: oldest-first with timestamps — still the newest by timestamp.
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'A', body: 'Option B', created: '2026-11-27T10:00:00Z' },
+            { author: 'B', body: 'Option B is incorrect, use option C', created: '2026-11-27T12:00:00Z' }
+        ]), 'Option B is incorrect, use option C');
+
+        // Scrambled order: the timestamp decides, not the position.
+        assert.equal(mod.extractLatestCommentAnswer([
+            { body: 'middle', created: '2026-11-27T11:00:00Z' },
+            { body: 'newest', created: '2026-11-27T12:00:00Z' },
+            { body: 'oldest', created: '2026-11-27T10:00:00Z' }
+        ]), 'newest');
+
+        // The newest comment is empty/whitespace — skip it, take the newest non-empty.
+        assert.equal(mod.extractLatestCommentAnswer([
+            { body: '   ', created: '2026-11-27T13:00:00Z' },
+            { body: 'real answer', created: '2026-11-27T12:00:00Z' },
+            { body: 'stale', created: '2026-11-27T10:00:00Z' }
+        ]), 'real answer');
+
+        // No timestamps anywhere: legacy last-non-empty behavior is preserved.
+        assert.equal(mod.extractLatestCommentAnswer([
+            { body: 'first' },
+            { body: 'second' }
+        ]), 'second');
+
+        // Unparsable timestamps fall back to legacy behavior too.
+        assert.equal(mod.extractLatestCommentAnswer([
+            { body: 'first', created: 'not-a-date' },
+            { body: 'second', created: 'not-a-date' }
+        ]), 'second');
+    });
+
     test('IT-1126-1: ADO + answerField="comment" searches without comment column and resolves latest comment answer', function () {
         var wiqlCalls = [];
         var commentCalls = [];
