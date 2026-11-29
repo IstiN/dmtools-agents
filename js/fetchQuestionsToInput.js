@@ -161,45 +161,66 @@ function buildQuestionSearchFields(provider, answerField) {
     return ['key', 'summary', 'description', 'status', 'priority', answerField];
 }
 
+/**
+ * Trim a .NET-style fractional-seconds tail (>3 digits) to milliseconds —
+ * the ECMAScript Date parser rejects longer fractions outright (ADO emits
+ * 7-digit fractions). Strings without such a tail pass through untouched.
+ */
+function trimNetFractionTail(s) {
+    var m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})\.(\d+)(Z|[+-]\d{2}:?\d{2})$/.exec(s);
+    return m ? m[1] + '.' + (m[2] + '000').slice(0, 3) + m[3] : s;
+}
+
+/**
+ * Parse a normalized comment's `created` into epoch millis; null when absent
+ * or unparsable. Accepts numbers (epoch millis) and date strings.
+ */
+function commentCreatedTime(c) {
+    var raw = c && c.created;
+    if (raw == null) return null;
+    if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+    var s = trimNetFractionTail(String(raw).trim());
+    if (!s) return null;
+    var parsed = Date.parse(s);
+    return isFinite(parsed) ? parsed : null;
+}
+
 function nonEmptyCommentBody(comment) {
     if (!comment || typeof comment.body !== 'string') return null;
     return comment.body.trim().length > 0 ? comment.body : null;
 }
 
-function newestTimestampedAnswer(list) {
-    var best = null;
-    var bestTs = -Infinity;
-    for (var i = 0; i < list.length; i++) {
-        var body = nonEmptyCommentBody(list[i]);
-        if (body === null) continue;
-        var ts = list[i].created ? Date.parse(list[i].created) : NaN;
-        if (isNaN(ts)) continue;
-        if (ts >= bestTs) {
-            bestTs = ts;
-            best = body;
-        }
-    }
-    return best;
+/**
+ * Does the candidate timestamp `t` beat the current best `latestTime`?
+ * A timestamped comment beats an undated best; among timestamped ones the
+ * newer timestamp wins; an undated candidate never beats anything.
+ */
+function isNewerAnswer(t, latestTime) {
+    if (latestTime === null) return t !== null;
+    return t !== null && t > latestTime;
 }
 
-function legacyLastAnswer(list) {
-    for (var i = list.length - 1; i >= 0; i--) {
-        var body = nonEmptyCommentBody(list[i]);
-        if (body !== null) return body;
-    }
-    return null;
-}
-
+/**
+ * Answer = the non-empty comment with the newest `created` timestamp
+ * (gh-1550). ado_get_work_item_comments returns comments newest first, so
+ * list position alone cannot identify the latest; only when no comment
+ * carries a parsable timestamp fall back to the last non-empty in list
+ * order (the pre-gh-1550 oldest-first assumption).
+ */
 function extractLatestCommentAnswer(comments) {
     var list = Array.isArray(comments) ? comments : [];
-    // gh-1550: trackers return comments in different orders (ADO newest-first,
-    // Jira oldest-first). Scanning from the end assumes oldest-first and returns
-    // the OLDEST answer on ADO. When timestamps are available, pick the newest
-    // non-empty comment by `created`; fall back to the legacy last-non-empty
-    // scan only when no comment carries a parsable timestamp.
-    var timestamped = newestTimestampedAnswer(list);
-    if (timestamped !== null) return timestamped;
-    return legacyLastAnswer(list);
+    var latest = null;
+    var latestTime = null;
+    for (var i = list.length - 1; i >= 0; i--) {
+        var body = nonEmptyCommentBody(list[i]);
+        if (body === null) continue;
+        var t = commentCreatedTime(list[i]);
+        if (latest === null || isNewerAnswer(t, latestTime)) {
+            latest = body;
+            latestTime = t;
+        }
+    }
+    return latest;
 }
 
 function fetchCommentAnswer(tracker, issueKey) {
@@ -338,6 +359,7 @@ if (typeof module !== 'undefined' && module.exports) {
         fetchParentContextSafely: fetchParentContextSafely,
         isCommentAnswerSentinel: isCommentAnswerSentinel,
         buildQuestionSearchFields: buildQuestionSearchFields,
+        commentCreatedTime: commentCreatedTime,
         extractLatestCommentAnswer: extractLatestCommentAnswer,
         resolveQuestionAnswer: resolveQuestionAnswer
     };
