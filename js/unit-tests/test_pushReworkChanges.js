@@ -3500,6 +3500,64 @@ suite('pushReworkChanges.commitAndPush — squashReworkWip (agents#895)', functi
     }
     function has(cmds, part) { return cmds.some(function(c) { return c.indexOf(part) !== -1; }); }
 
+    function gitStubFromTable(commands, table) {
+        return function(args) {
+            commands.push(args.command);
+            for (var key in table) {
+                if (args.command.indexOf(key) !== -1) {
+                    var v = table[key];
+                    if (v && v.__throw) throw new Error(v.__throw);
+                    return v;
+                }
+            }
+            return '';
+        };
+    }
+
+    test('gh-1553: a git failure inside the squash inspection is caught — history untouched', function() {
+        var commands = [];
+        var mod = loadPushReworkChangesForCommitAndPush({
+            file_read: function(args) {
+                if (args.path.indexOf('pr_info.md') !== -1) return '**Branch**: `bug/PROJ-123` → `develop`';
+                if (args.path.indexOf('rework_base_head.txt') !== -1) return 'abc1234\n';
+                return null;
+            },
+            cli_execute_command: gitStubFromTable(commands, {
+                'git branch --show-current': 'bug/PROJ-123\n',
+                'git rev-list': { __throw: 'git boom' },
+                'git log': { __throw: 'git boom' },
+                'git ls-remote --heads origin bug/PROJ-123': '9a7e2aec9a7e2aec9a7e2aec9a7e2aec9a7e2aec\trefs/heads/bug/PROJ-123\n'
+            })
+        });
+        mod.commitAndPush('PROJ-123', baseConfig(), { squashReworkWip: true });
+        assert.ok(!has(commands, 'git reset --soft'), 'a failed inspection never rewrites history');
+        assert.ok(has(commands, 'git push'), 'the squash failure is non-fatal: the normal push still proceeds');
+    });
+
+    test('gh-1553: a self-heal base merge in the range survives the squash — reset targets the merge, not the pre-merge base', function() {
+        var commands = [];
+        var mod = loadPushReworkChangesForCommitAndPush({
+            file_read: function(args) {
+                if (args.path.indexOf('pr_info.md') !== -1) return '**Branch**: `bug/PROJ-123` → `develop`';
+                if (args.path.indexOf('rework_base_head.txt') !== -1) return 'abc1234\n';
+                return null;
+            },
+            cli_execute_command: gitStubFromTable(commands, {
+                'git branch --show-current': 'bug/PROJ-123\n',
+                '--no-merges --format=%s': 'PROJ-123 WIP auto-save a\nPROJ-123 WIP auto-save b\n',
+                '--merges --format=%s': "Merge remote-tracking branch 'origin/main' into ai/PROJ-123\n",
+                '--merges abc1234..HEAD': 'deadbee\n',
+                'git log --format=%s': 'PROJ-123 WIP auto-save a\nPROJ-123 WIP auto-save b\n',
+                'git ls-remote --heads origin bug/PROJ-123': '9a7e2aec9a7e2aec9a7e2aec9a7e2aec9a7e2aec\trefs/heads/bug/PROJ-123\n'
+            })
+        });
+        mod.commitAndPush('PROJ-123', baseConfig(), { squashReworkWip: true });
+        assert.ok(has(commands, 'git reset --soft deadbee'), 'reset targets the self-heal merge — the merge commit survives the squash');
+        assert.ok(!has(commands, 'git reset --soft abc1234'), 'the pre-merge base is never the reset target (would flatten base content into the PR diff)');
+        assert.ok(has(commands, 'git commit -m "PROJ-123 rework"'));
+        assert.ok(has(commands, '--force-with-lease'));
+    });
+
     test('only WIP auto-save commits since the base: soft reset, one rework commit, force-with-lease push', function() {
         var cmds = run(['PROJ-123 WIP auto-save 2026-10-13T21-52-12', 'PROJ-123 WIP auto-save 2026-10-13T21-58-01'], { squashReworkWip: true });
         assert.ok(has(cmds, 'git reset --soft abc1234'));
@@ -3562,7 +3620,11 @@ suite('pushReworkChanges.commitAndPush — squashReworkWip (agents#895)', functi
             }
         });
         mod.commitAndPush('PROJ-123', baseConfig(), {});
-        assert.ok(has(commands, 'git reset --soft abc1234'));
+        // gh-1553: the squash still happens across a self-heal merge, but the reset
+        // now targets the MERGE (so it survives as a merge commit) instead of the
+        // pre-merge base (which flattened base-branch content into the PR diff).
+        assert.ok(has(commands, 'git reset --soft mergesha'));
+        assert.ok(!has(commands, 'git reset --soft abc1234'));
         assert.ok(has(commands, 'git commit -m "PROJ-123 rework"'));
         assert.ok(has(commands, 'git push -u --force-with-lease origin bug/PROJ-123'));
     });

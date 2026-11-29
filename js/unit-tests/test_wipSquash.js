@@ -265,6 +265,58 @@ suite('wipSquash (gh-1472)', function () {
             ticketKey: 'PROJ-1'
         }), false);
     });
+
+    test('gh-1553: newestSelfHealMergeInRange picks the newest self-heal merge, and squashAndPushInPlace resets to it (not the pre-merge base)', function () {
+        var noMerges = wipSquash.newestSelfHealMergeInRange(function (cmd) {
+            if (cmd === 'git rev-list --merges abc..HEAD') return '';
+            return '';
+        }, 'abc');
+        assert.equal(noMerges, null, 'merge-free range: caller keeps its base');
+
+        var foreign = wipSquash.newestSelfHealMergeInRange(function (cmd) {
+            if (cmd === 'git rev-list --merges abc..HEAD') return 'deadbee\n';
+            if (cmd === 'git log --first-parent --merges --format=%s abc..HEAD') return 'merge: somebody else\n';
+            return '';
+        }, 'abc');
+        assert.equal(foreign, null, 'non-self-heal merge: never a squash base');
+
+        var selfHeal = wipSquash.newestSelfHealMergeInRange(function (cmd) {
+            if (cmd === 'git rev-list --merges abc..HEAD') return 'deadbee\n';
+            if (cmd === 'git log --first-parent --merges --format=%s abc..HEAD') {
+                return "Merge remote-tracking branch 'origin/main' into ai/PROJ-1\n";
+            }
+            return '';
+        }, 'abc');
+        assert.equal(selfHeal, 'deadbee', 'newest self-heal merge wins');
+
+        var cmds = [];
+        var squashed = wipSquash.squashAndPushInPlace({
+            runCommand: function (cmd) {
+                cmds.push(cmd);
+                if (cmd === 'git rev-parse --abbrev-ref HEAD') return 'ai/PROJ-1\n';
+                if (cmd === 'git rev-list --merges 1111111..HEAD') return 'deadbee\n';
+                if (cmd === 'git rev-list --merges deadbee..HEAD') return '';
+                if (cmd === 'git log --first-parent --merges --format=%s 1111111..HEAD') {
+                    return "Merge remote-tracking branch 'origin/main' into ai/PROJ-1\n";
+                }
+                if (cmd === 'git log --first-parent --no-merges --format=%s 1111111..HEAD') {
+                    return 'PROJ-1 WIP auto-save 2\nPROJ-1 WIP auto-save 1\n';
+                }
+                if (cmd === 'git log --format=%s deadbee..HEAD') {
+                    return 'PROJ-1 WIP auto-save 2\nPROJ-1 WIP auto-save 1\n';
+                }
+                return '';
+            },
+            baseSha: '1111111',
+            ticketKey: 'PROJ-1',
+            baseBranch: 'main',
+            commitMessage: 'PROJ-1 WIP auto-save (squashed)'
+        });
+        assert.equal(squashed, true);
+        assert.ok(cmds.indexOf('git reset --soft deadbee') !== -1, 'reset targets the self-heal merge — the merge commit survives');
+        assert.ok(cmds.indexOf('git reset --soft 1111111') === -1, 'the pre-merge base is never the reset target (would flatten the merge)');
+        assert.ok(cmds.indexOf('git push -u origin ai/PROJ-1 --force-with-lease') !== -1);
+    });
     test('inspectSquashRange and inspectReworkSquashRange use --first-parent so foreign commits brought in by a base-branch merge do not block WIP squash (gh-1528)', function () {
         // Simulate `git merge origin/main` during preCliReworkSetup bringing foreign main-branch
         // commits into the second parent of the merge while first-parent has only WIP/ticket commits.
@@ -309,6 +361,42 @@ suite('wipSquash (gh-1472)', function () {
         assert.equal(wipSquash.resolveContextBaseBranch({ baseBranch: 'dev' }), 'dev');
         assert.equal(wipSquash.resolveContextBaseBranch({ config: { git: { baseBranch: 'trunk' } } }), 'trunk');
         assert.equal(wipSquash.resolveContextBaseBranch({}), 'main');
+    });
+
+    test('rangeHasRealCodeDiff covers diff/merge/subject branches directly (gh-1553)', function () {
+        // Table: git subcommand fragment -> output. execFn stub stays data-driven (CRAP gate).
+        function execFrom(table) {
+            return function (opts) {
+                for (var key in table) {
+                    if (opts.command.indexOf(key) !== -1) return table[key];
+                }
+                return '';
+            };
+        }
+        // No file diff at all -> false (no real code changes).
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({})), false);
+        // Diff present, no merge commits in range -> true.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n'
+        })), true);
+        // Diff present but ONLY merge commits (no non-merge subjects) -> false.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n',
+            'git rev-list --merges': 'mergesha\n'
+        })), false);
+        // Merge + non-merge subjects but all non-merge changes are in excluded paths -> false.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n',
+            'git rev-list --merges': 'mergesha\n',
+            'git log --no-merges --format=%s': 'WIP auto-save 1\n'
+        })), false);
+        // Merge + non-merge subjects + real non-merge file changes -> true.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n',
+            'git rev-list --merges': 'mergesha\n',
+            'git log --no-merges --format=%s': 'WIP auto-save 1\n',
+            'git log --no-merges --name-only --format=': 'src/b.js\n'
+        })), true);
     });
 
 });

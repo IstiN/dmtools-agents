@@ -183,6 +183,40 @@ function readNonMergeSubjectsAcrossMerge(runCommand, range) {
     return parseLines(runCommand('git log --no-merges --format=%s ' + range));
 }
 
+/**
+ * gh-1553: when the squash range `<base>..HEAD` contains self-heal base merges,
+ * the squash must reset to the NEWEST such merge — resetting to the pre-merge
+ * base would flatten the merge into an ordinary commit and record base-branch
+ * content as branch-owned edits (which then silently goes stale on later merges).
+ * Returns the newest self-heal merge sha, or null when the range has no merges
+ * or any merge is not self-heal (the caller then keeps its original base).
+ */
+function newestSelfHealMergeInRange(runCommand, base) {
+    try {
+        var merges = parseLines(runCommand('git rev-list --merges ' + base + '..HEAD'));
+        if (merges.length === 0) return null;
+        if (!allMergesAreSelfHeal(runCommand, base + '..HEAD')) return null;
+        return merges[0];
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * gh-1553: resolve the squash base for squashDevelopmentWipCommits-style callers
+ * whose host module is at its size pin. Resets must never cross a self-heal base
+ * merge (that flattens base-branch content into branch-owned edits). Returns
+ * { base, check }: the newest self-heal merge (re-validating the post-merge
+ * segment) or the original base/check; null when the tail is not squashable.
+ */
+function narrowSquashBaseToNewestSelfHealMerge(runCommand, base, ticketKey, safeMsg, check) {
+    var newestMerge = newestSelfHealMergeInRange(runCommand, base);
+    if (!newestMerge) return { base: base, check: check };
+    var tail = inspectSquashRange(runCommand, newestMerge + '..HEAD', ticketKey, safeMsg);
+    if (tail.skipReason) return null;
+    return { base: newestMerge, check: tail };
+}
+
 function allMergesAreSelfHeal(runCommand, range) {
     var mergeSubjects = readMergeSubjects(runCommand, range);
     if (mergeSubjects.length === 0) return false;
@@ -288,14 +322,28 @@ function canSquashInPlace(runCommand, baseSha, ticketKey) {
  * Squash multiple WIP auto-save commits in `<baseSha>..HEAD` into a single WIP
  * commit in-place and `--force-with-lease` push on non-publish / interrupted exits (gh-1501).
  */
+/**
+ * gh-1553: resolve the reset target for the in-place WIP squash. Any self-heal
+ * base merge in the range must survive — squash only the segment after the
+ * newest such merge. Returns the sha to reset to, or null when the range is
+ * not squashable (both the full range and the post-merge segment are checked).
+ */
+function prepareInPlaceSquashBase(opts) {
+    var baseSha = resolveInPlaceBaseSha(opts);
+    if (!baseSha || !canSquashInPlace(opts.runCommand, baseSha, opts.ticketKey)) return null;
+    var mergeSha = newestSelfHealMergeInRange(opts.runCommand, baseSha);
+    if (mergeSha && !canSquashInPlace(opts.runCommand, mergeSha, opts.ticketKey)) return null;
+    return mergeSha || baseSha;
+}
+
 function squashAndPushInPlace(options) {
     var opts = options || {};
     if (typeof opts.runCommand !== 'function') return false;
     try {
         var branch = cleanText(opts.runCommand('git rev-parse --abbrev-ref HEAD'));
         if (!isSafeNonBaseBranch(branch, opts.baseBranch)) return false;
-        var baseSha = resolveInPlaceBaseSha(opts);
-        if (!baseSha || !canSquashInPlace(opts.runCommand, baseSha, opts.ticketKey)) return false;
+        var baseSha = prepareInPlaceSquashBase(opts);
+        if (!baseSha) return false;
         var msg = buildInPlaceMessage(opts.ticketKey, opts.commitMessage);
         opts.runCommand('git reset --soft ' + baseSha);
         opts.runCommand('git commit -m "' + msg + '"');
@@ -373,6 +421,8 @@ if (typeof module !== 'undefined' && module.exports) {
         canSquashWipSubjects: canSquashWipSubjects,
         isSelfHealMergeSubject: isSelfHealMergeSubject,
         allMergesAreSelfHeal: allMergesAreSelfHeal,
+        newestSelfHealMergeInRange: newestSelfHealMergeInRange,
+        narrowSquashBaseToNewestSelfHealMerge: narrowSquashBaseToNewestSelfHealMerge,
         canSquashAcrossMerges: canSquashAcrossMerges,
         inspectSquashRange: inspectSquashRange,
         canSquashReworkSubjects: canSquashReworkSubjects,

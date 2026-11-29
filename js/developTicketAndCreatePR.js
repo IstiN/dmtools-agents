@@ -208,16 +208,16 @@ function squashDevelopmentWipCommits(runCommand, ticketKey, baseBranch, commitMe
             return false;
         }
         var safeMsg = sanitizeCommitMessage(commitMessage);
-        var check = wipSquash.inspectSquashRange(function (cmd) {
-            return cleanCommandOutput(runCommand(cmd) || '');
-        }, base + '..HEAD', ticketKey, safeMsg);
-        if (check.skipReason) {
-            console.warn('squashDevelopmentWipCommits skipped (' + check.skipReason + ')');
+        var runStr = function (cmd) { return cleanCommandOutput(runCommand(cmd) || ''); };
+        var check = wipSquash.inspectSquashRange(runStr, base + '..HEAD', ticketKey, safeMsg);
+        var narrowed = check.skipReason ? null : wipSquash.narrowSquashBaseToNewestSelfHealMerge(runStr, base, ticketKey, safeMsg, check);
+        if (!narrowed) {
+            console.warn('squashDevelopmentWipCommits skipped (' + (check.skipReason || 'post-merge segment is not squashable') + ')');
             return false;
         }
-        runCommand('git reset --soft ' + base);
+        runCommand('git reset --soft ' + narrowed.base);
         runCommand('git commit -m "' + safeMsg + '"');
-        console.log('✅ Squashed ' + check.subjects.length + ' WIP auto-save commit(s) into one: ' + safeMsg);
+        console.log('✅ Squashed ' + narrowed.check.subjects.length + ' WIP auto-save commit(s) into one: ' + safeMsg);
         return true;
     } catch (e) {
         console.warn('squashDevelopmentWipCommits skipped (history untouched):', String(e));
