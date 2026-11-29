@@ -836,3 +836,114 @@ suite('fetchQuestionsToInput.getAnswerValue — extracted helpers (gh-1191)', fu
         assert.equal(mod.getAnswerValue({ 'Answer (customfield_1)': false }, 'Answer'), false);
     });
 });
+
+// ── gh-1550: the answer must be the NEWEST non-empty comment (by `created`), ──
+// not the first hit of a naive scan. ado_get_work_item_comments returns
+// comments newest first, so a scan-from-the-end that ignores timestamps picks
+// the OLDEST non-empty body. Resolution: the max parsable `created` wins;
+// only when no comment carries a parsable timestamp fall back to list order
+// (last non-empty in the list — the pre-gh-1550 assumption).
+
+suite('fetchQuestionsToInput.extractLatestCommentAnswer — newest-by-created (gh-1550)', function () {
+
+    test('UT-1550-1: newest-first list (ADO order) resolves the newest comment, not the scan-end hit', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'PO', body: 'Option B is incorrect, use option C', created: '2024-05-02T10:00:00Z' },
+            { author: 'BA', body: 'Option B', created: '2024-05-01T10:00:00Z' }
+        ]), 'Option B is incorrect, use option C');
+    });
+
+    test('UT-1550-2: newest-first unordered timestamps (3 comments) resolve by max created', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'C', body: 'newest', created: '2024-05-03T10:00:00Z' },
+            { author: 'A', body: 'mid', created: '2024-05-02T10:00:00Z' },
+            { author: 'B', body: 'oldest', created: '2024-05-01T10:00:00Z' }
+        ]), 'newest');
+    });
+
+    test('UT-1550-3: empty/whitespace bodies are skipped even when they carry the newest timestamp', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'A', body: 'real answer', created: '2024-05-01T10:00:00Z' },
+            { author: 'B', body: ' \n\t ', created: '2024-05-04T10:00:00Z' },
+            { author: 'C', body: '', created: '2024-05-03T10:00:00Z' },
+            { author: 'D', body: null, created: '2024-05-05T10:00:00Z' }
+        ]), 'real answer');
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'A', body: '  ', created: '2024-05-01T10:00:00Z' },
+            { author: 'B', body: '', created: '2024-05-02T10:00:00Z' }
+        ]), null);
+    });
+
+    test('UT-1550-4: no parsable timestamp anywhere falls back to list order (last non-empty wins)', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'A', body: 'first', created: 'not-a-date' },
+            { author: 'B', body: 'second', created: '' }
+        ]), 'second');
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'A', body: 'first' },
+            { author: 'B', body: 'second' }
+        ]), 'second');
+    });
+
+    test('UT-1550-5: a parsable timestamp beats an undated comment', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'BA', body: 'dated older', created: '2024-05-01T10:00:00Z' },
+            { author: 'PO', body: 'no date here' }
+        ]), 'dated older');
+    });
+
+    test('UT-1550-6: numeric epoch-millis created is honored (newest-first list)', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'B', body: 'newer', created: 1714608000000 },
+            { author: 'A', body: 'older', created: 1714521600000 }
+        ]), 'newer');
+    });
+
+    test('UT-1550-7: sub-millisecond .NET fractions (7 digits) stay parsable', function () {
+        var mod = loadFetchQuestionsToInput();
+        assert.equal(mod.commentCreatedTime({ created: '2024-05-02T10:00:00.1234567Z' }), 1714644000123);
+        assert.equal(mod.extractLatestCommentAnswer([
+            { author: 'A', body: 'newer', created: '2024-05-02T10:00:00.1234567Z' },
+            { author: 'B', body: 'older', created: '2024-05-01T10:00:00Z' }
+        ]), 'newer');
+    });
+
+    test('IT-1550-1: ADO newest-first thread with createdDate resolves the newest answer end-to-end', function () {
+        var writes = [];
+        var loaded = loadFetchQuestionsWithMocks({
+            trackerProvider: 'ado',
+            fetchJql: 'SELECT [System.Id] FROM WorkItems WHERE [System.Parent] = {ticketKey}',
+            answerField: 'comment',
+            globals: {
+                ado_search_by_wiql: function () {
+                    return JSON.stringify({
+                        value: [
+                            { id: 901, fields: { 'System.Title': 'Q1: auth mode?', 'System.State': 'Active' } }
+                        ]
+                    });
+                },
+                ado_get_work_item_comments: function () {
+                    // ado_get_work_item_comments returns comments NEWEST first (gh-1550)
+                    return JSON.stringify({
+                        value: [
+                            { createdBy: { displayName: 'PO' }, text: 'Option B is incorrect, use option C', createdDate: '2024-05-02T10:00:00Z' },
+                            { createdBy: { displayName: 'BA' }, text: 'Option B', createdDate: '2024-05-01T10:00:00Z' }
+                        ]
+                    });
+                },
+                file_write: function (path, content) { writes.push({ path: path, content: content }); return null; }
+            }
+        });
+        loaded.mod.action({ inputFolderPath: 'input/900', jobParams: {} });
+        var payload = JSON.parse(writes[0].content);
+        assert.equal(payload.questions[0].key, '901');
+        assert.equal(payload.questions[0].answer, 'Option B is incorrect, use option C');
+    });
+
+});
