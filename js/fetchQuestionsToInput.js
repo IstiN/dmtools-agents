@@ -161,15 +161,45 @@ function buildQuestionSearchFields(provider, answerField) {
     return ['key', 'summary', 'description', 'status', 'priority', answerField];
 }
 
+/**
+ * Parse a normalized comment's `created` into epoch millis; null when absent
+ * or unparsable. Accepts numbers (epoch millis) and date strings; .NET-style
+ * fractions with more than 3 digits are trimmed to millis first, because the
+ * ECMAScript Date parser rejects them outright (ADO emits 7-digit fractions).
+ */
+function commentCreatedTime(c) {
+    var raw = c && c.created;
+    if (raw === null || raw === undefined) return null;
+    if (typeof raw === 'number') return isFinite(raw) ? raw : null;
+    var s = String(raw).trim();
+    if (!s) return null;
+    var m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})\.(\d+)(Z|[+-]\d{2}:?\d{2})$/.exec(s);
+    if (m) s = m[1] + '.' + (m[2] + '000').slice(0, 3) + m[3];
+    var parsed = Date.parse(s);
+    return isFinite(parsed) ? parsed : null;
+}
+
+/**
+ * Answer = the non-empty comment with the newest `created` timestamp
+ * (gh-1550). ado_get_work_item_comments returns comments newest first, so
+ * list position alone cannot identify the latest; only when no comment
+ * carries a parsable timestamp fall back to the last non-empty in list
+ * order (the pre-gh-1550 oldest-first assumption).
+ */
 function extractLatestCommentAnswer(comments) {
     var list = Array.isArray(comments) ? comments : [];
+    var latest = null;
+    var latestTime = null;
     for (var i = list.length - 1; i >= 0; i--) {
         var c = list[i];
-        if (c && typeof c.body === 'string' && c.body.trim().length > 0) {
-            return c.body;
+        if (!(c && typeof c.body === 'string' && c.body.trim().length > 0)) continue;
+        var t = commentCreatedTime(c);
+        if (latest === null || (t !== null && (latestTime === null || t > latestTime))) {
+            latest = c.body;
+            latestTime = t;
         }
     }
-    return null;
+    return latest;
 }
 
 function fetchCommentAnswer(tracker, issueKey) {
@@ -308,6 +338,7 @@ if (typeof module !== 'undefined' && module.exports) {
         fetchParentContextSafely: fetchParentContextSafely,
         isCommentAnswerSentinel: isCommentAnswerSentinel,
         buildQuestionSearchFields: buildQuestionSearchFields,
+        commentCreatedTime: commentCreatedTime,
         extractLatestCommentAnswer: extractLatestCommentAnswer,
         resolveQuestionAnswer: resolveQuestionAnswer
     };
