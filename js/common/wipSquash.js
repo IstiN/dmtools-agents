@@ -202,6 +202,21 @@ function newestSelfHealMergeInRange(runCommand, base) {
     }
 }
 
+/**
+ * gh-1553: resolve the squash base for squashDevelopmentWipCommits-style callers
+ * whose host module is at its size pin. Resets must never cross a self-heal base
+ * merge (that flattens base-branch content into branch-owned edits). Returns
+ * { base, check }: the newest self-heal merge (re-validating the post-merge
+ * segment) or the original base/check; null when the tail is not squashable.
+ */
+function narrowSquashBaseToNewestSelfHealMerge(runCommand, base, ticketKey, safeMsg, check) {
+    var newestMerge = newestSelfHealMergeInRange(runCommand, base);
+    if (!newestMerge) return { base: base, check: check };
+    var tail = inspectSquashRange(runCommand, newestMerge + '..HEAD', ticketKey, safeMsg);
+    if (tail.skipReason) return null;
+    return { base: newestMerge, check: tail };
+}
+
 function allMergesAreSelfHeal(runCommand, range) {
     var mergeSubjects = readMergeSubjects(runCommand, range);
     if (mergeSubjects.length === 0) return false;
@@ -407,6 +422,7 @@ if (typeof module !== 'undefined' && module.exports) {
         isSelfHealMergeSubject: isSelfHealMergeSubject,
         allMergesAreSelfHeal: allMergesAreSelfHeal,
         newestSelfHealMergeInRange: newestSelfHealMergeInRange,
+        narrowSquashBaseToNewestSelfHealMerge: narrowSquashBaseToNewestSelfHealMerge,
         canSquashAcrossMerges: canSquashAcrossMerges,
         inspectSquashRange: inspectSquashRange,
         canSquashReworkSubjects: canSquashReworkSubjects,

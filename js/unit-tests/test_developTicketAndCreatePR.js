@@ -3957,15 +3957,36 @@ suite('developTicketAndCreatePR > WIP auto-save squash (gh-1308)', function () {
         }, '1', 'main', 'msg'), false);
 
         // gh-1472: squashes across self-heal merge commits when all non-merge commits are WIP / ticket commits
+        // gh-1553: the reset targets the NEWEST self-heal merge, never the pre-merge base
         var healCmds = [];
         assert.equal(mod.squashDevelopmentWipCommits(function (cmd) {
             healCmds.push(cmd);
-            if (cmd.indexOf('git rev-list --merges') === 0) return 'mergesha\n';
-            if (cmd.indexOf('git log --merges --format=%s') === 0) return "Merge remote-tracking branch 'origin/ai/2010283' into ai/2010283\n";
+            if (cmd.indexOf('git rev-list --merges deadbeef12345678..HEAD') === 0) return 'mergesha\n';
+            if (cmd.indexOf('git rev-list --merges mergesha..HEAD') === 0) return '';
+            if (cmd.indexOf('git log --merges --format=%s deadbeef12345678..HEAD') === 0) return "Merge remote-tracking branch 'origin/ai/2010283' into ai/2010283\n";
             if (cmd.indexOf('git log --no-merges --format=%s') === 0) return '2010283 WIP auto-save 1\n2010283 WIP auto-save 2\n';
+            if (cmd.indexOf('git log --format=%s mergesha..HEAD') === 0) return '2010283 WIP auto-save 1\n2010283 WIP auto-save 2\n';
             return '';
         }, '2010283', 'main', '2010283 Implement feature'), true);
-        assert.ok(healCmds.indexOf('git reset --soft deadbeef12345678') !== -1);
+        assert.ok(healCmds.indexOf('git reset --soft mergesha') !== -1);
+        assert.ok(healCmds.indexOf('git reset --soft deadbeef12345678') === -1, 'pre-merge base must never be the reset target (would flatten base content into the PR diff)');
+    });
+
+    test('gh-1553: dev squash with a foreign (non-self-heal) merge keeps history untouched', function () {
+        var cmds = [];
+        var mod = loadWithRealPrHelper({
+            file_read: function () { return 'deadbeef12345678'; }
+        });
+        var squashed = mod.squashDevelopmentWipCommits(function (cmd) {
+            cmds.push(cmd);
+            if (cmd.indexOf('git rev-list --merges') === 0) return 'mergesha\n';
+            if (cmd.indexOf('git log --merges --format=%s') === 0) return 'Merge feature-branch into ai/2010283\n';
+            if (cmd.indexOf('git log --no-merges --format=%s') === 0) return '2010283 WIP auto-save 1\n2010283 WIP auto-save 2\n';
+            return '';
+        }, '2010283', 'main', '2010283 Implement feature');
+        assert.equal(squashed, false, 'a foreign merge in the range aborts the squash');
+        assert.ok(cmds.indexOf('git reset --soft deadbeef12345678') === -1);
+        assert.ok(cmds.indexOf('git reset --soft mergesha') === -1);
     });
 
     test('performPushOnly squashes WIP auto-save commits and pushes with --force-with-lease', function () {

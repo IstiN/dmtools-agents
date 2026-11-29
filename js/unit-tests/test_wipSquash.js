@@ -363,4 +363,40 @@ suite('wipSquash (gh-1472)', function () {
         assert.equal(wipSquash.resolveContextBaseBranch({}), 'main');
     });
 
+    test('rangeHasRealCodeDiff covers diff/merge/subject branches directly (gh-1553)', function () {
+        // Table: git subcommand fragment -> output. execFn stub stays data-driven (CRAP gate).
+        function execFrom(table) {
+            return function (opts) {
+                for (var key in table) {
+                    if (opts.command.indexOf(key) !== -1) return table[key];
+                }
+                return '';
+            };
+        }
+        // No file diff at all -> false (no real code changes).
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({})), false);
+        // Diff present, no merge commits in range -> true.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n'
+        })), true);
+        // Diff present but ONLY merge commits (no non-merge subjects) -> false.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n',
+            'git rev-list --merges': 'mergesha\n'
+        })), false);
+        // Merge + non-merge subjects but all non-merge changes are in excluded paths -> false.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n',
+            'git rev-list --merges': 'mergesha\n',
+            'git log --no-merges --format=%s': 'WIP auto-save 1\n'
+        })), false);
+        // Merge + non-merge subjects + real non-merge file changes -> true.
+        assert.equal(wipSquash.rangeHasRealCodeDiff('abc1234', {}, execFrom({
+            'git diff --name-only': 'src/a.js\n',
+            'git rev-list --merges': 'mergesha\n',
+            'git log --no-merges --format=%s': 'WIP auto-save 1\n',
+            'git log --no-merges --name-only --format=': 'src/b.js\n'
+        })), true);
+    });
+
 });
