@@ -504,5 +504,18 @@
       "source": "",
       "model": "glm-5.3-flash"
     }
+  ],
+  "issue-1558": [
+    {
+      "leg": "dev",
+      "at": "2026-11-29T06:38:28Z",
+      "prompt": 1187719,
+      "completion": 67396,
+      "total": 1255115,
+      "cacheRead": 25497664,
+      "requests": 201,
+      "source": "",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
