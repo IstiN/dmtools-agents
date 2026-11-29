@@ -5982,6 +5982,9 @@ suite('smAgent: validation latch-skip + stale-arm sweeper (owner 2026-09-27)', f
         }));
         sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULES.sweep] } });
 
+        assert.ok(sm.capturedPrComments.length === 1 &&
+            sm.capturedPrComments[0].body.indexOf('crash-loop') !== -1,
+            'the crash-loop park fired (cancelled-newest classifies zombie; cap 3 reached)');
         assert.ok(sm.capturedPrComments[0].body.indexOf('An older GREEN dispatched run exists') !== -1,
             'the park comment points the human at the possibly-merge-eligible head');
     });
