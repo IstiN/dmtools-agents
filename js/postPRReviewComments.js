@@ -3060,12 +3060,7 @@ function postErrorCommentQuietly(params, tracker, error) {
     postErrorCommentOnTracker(ticketKey, resolveErrorTracker(params, tracker), error);
 }
 
-/**
- * Top-level failure handler: log, best-effort error comment on the ticket
- * (via the run tracker when one was resolved, else a freshly probed one),
- * the gh-1558 carrier clear (both anchors, fail-open — a leg that errors
- * out after stamping must not orphan ai_reviewing), and the failure result.
- */
+/** Top-level failure handler: log, best-effort error comment on the ticket, the gh-1558 carrier clear (fail-open, both anchors), and the failure result. */
 function reportReviewError(params, tracker, error, ctx) {
     console.error('❌ Error in postPRReviewComments:', error);
     try {
@@ -3073,27 +3068,7 @@ function reportReviewError(params, tracker, error, ctx) {
     } catch (commentError) {
         console.error('Failed to post error comment:', commentError);
     }
-    // gh-1558 (PREVENTION-3 resolution): the error exit was the ONE
-    // post-action exit that leaked the carrier — a verdict flow that throws
-    // after the stamp (discovery, PR comment posting, tracker hiccup) left
-    // ai_reviewing on both anchors with no leg alive to clear it, starving
-    // the PR until the cure sweep (and, with the arm consumed at dispatch,
-    // past it). Return the world to "review wanted, not running" through
-    // the same fail-open both-anchor clear the missing-data exit uses; a
-    // pre-context throw (ctx never hydrated) keeps the legacy shape.
-    try {
-        var errorKey = (ctx && ctx.ticketKey) ||
-            (params && params.ticket && params.ticket.key) || '';
-        if (ctx && errorKey) {
-            reviewCarrierModule.removeTicketLabelQuietly(tracker, errorKey, LABELS.AI_REVIEWING,
-                'gh-1558: the leg errored out — back to "review wanted, not running"');
-        }
-        if (ctx) {
-            reviewCarrierModule.clearCarrierAfterMissingData(ctx, params, discoverPullRequest, linkedIssueNumberFromPR);
-        }
-    } catch (carrierError) {
-        console.warn('gh-1558: error-exit carrier clear failed (non-fatal):', carrierError.message || carrierError);
-    }
+    reviewCarrierModule.clearCarrierAfterError(ctx, params, tracker, discoverPullRequest, linkedIssueNumberFromPR);
     return {
         success: false,
         error: error.toString()
@@ -3303,9 +3278,7 @@ function action(params) {
             filterOutcome ? filterOutcome.stats : null);
 
     } catch (error) {
-        // gh-1558: ctx rides along (undefined when the throw preceded
-        // buildReviewContext) so the error exit clears the stamped carrier.
-        return reportReviewError(params, tracker, error, ctx);
+        return reportReviewError(params, tracker, error, ctx); // gh-1558: ctx may be undefined (throw preceded buildReviewContext)
     }
 }
 

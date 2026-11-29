@@ -201,6 +201,39 @@ function clearCarrierAfterMissingData(ctx, params, resolvePr, resolveLinkedIssue
     }
 }
 
+/**
+ * gh-1558 — the post-action error exit (postPReviewComments'
+ * reportReviewError): a verdict flow that throws after the stamp
+ * (discovery, PR comment posting, tracker hiccup) was the ONE exit that
+ * leaked the carrier — ai_reviewing sat on both anchors with no leg alive
+ * to clear it. Return the world to "review wanted, not running": the
+ * ticket-side carrier comes off through the quiet remover and both PR
+ * anchors clear through the same fail-open clearCarrierAfterMissingData
+ * the missing-data exit uses. A pre-context throw (ctx never hydrated)
+ * keeps the legacy shape: nothing is cleared, nothing can throw.
+ */
+function clearCarrierAfterError(ctx, params, tracker, resolvePr, resolveLinkedIssue) {
+    if (!ctx) return;
+    try {
+        clearTicketCarrierAfterError(ctx, params, tracker);
+        clearCarrierAfterMissingData(ctx, params, resolvePr, resolveLinkedIssue);
+    } catch (carrierError) {
+        console.warn('gh-1558: error-exit carrier clear failed (non-fatal):', carrierError.message || carrierError);
+    }
+}
+
+// The ticket-side half of the error-exit clear: resolve the key (the run
+// context first — the same ticket the leg anchored on — then the raw
+// params) and strip ai_reviewing quietly.
+function clearTicketCarrierAfterError(ctx, params, tracker) {
+    var errorKey = ctx.ticketKey ||
+        (params && params.ticket && params.ticket.key) || '';
+    if (errorKey) {
+        removeTicketLabelQuietly(tracker, errorKey, LABELS.AI_REVIEWING,
+            'gh-1558: the leg errored out — back to "review wanted, not running"');
+    }
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         branchLinkedIssueNumber: branchLinkedIssueNumber,
@@ -214,6 +247,7 @@ if (typeof module !== 'undefined' && module.exports) {
         stampLinkedIssueCarrier: stampLinkedIssueCarrier,
         clearReviewInProgressCarrier: clearReviewInProgressCarrier,
         clearStaleCarrierOnLegFailure: clearStaleCarrierOnLegFailure,
-        clearCarrierAfterMissingData: clearCarrierAfterMissingData
+        clearCarrierAfterMissingData: clearCarrierAfterMissingData,
+        clearCarrierAfterError: clearCarrierAfterError
     };
 }

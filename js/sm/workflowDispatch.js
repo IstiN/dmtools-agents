@@ -321,28 +321,26 @@ function checkHeadRefLegInFlight(deps, scm, workflowFile, ticketKey, headRefDisp
 // Fail-open end to end: missing deps, an unresolvable sha or a failed
 // listing dispatches as before — the carrier label guard and the gh-1540
 // in-tick latch stay the first line.
+// The gate's probe plumbing, in one fail-open helper so the gate itself
+// reads as a straight-line skip decision (each new function stays under the
+// CRAP ratchet, and workflowDispatch stays under its 40 top-level-function
+// cap). The production probe deps never throw — resolveHeadShaViaApi and
+// headWorkflowRunsSafe catch internally and return null — so null here
+// means "the gate cannot know" (probes missing, sha unresolvable, probe
+// blind) and the caller dispatches as before.
+function gateHeadRunsOf(deps, repoInfo, it0) {
+  if (typeof deps.resolveHeadSha !== 'function' || typeof deps.headWorkflowRunsSafe !== 'function' || typeof deps.hasActiveLegRun !== 'function') return null;
+  var headSha = deps.resolveHeadSha(repoInfo, it0);
+  if (!headSha) return null;
+  return { headSha: headSha, runs: deps.headWorkflowRunsSafe(repoInfo, headSha) };
+}
 function checkHeadShaLegInFlight(deps, repoInfo, workflowFile, ticketKey, it0) {
-  if (typeof deps.resolveHeadSha !== 'function' || typeof deps.headWorkflowRunsSafe !== 'function' || typeof deps.hasActiveLegRun !== 'function') {
-    return false;
+  var probed = gateHeadRunsOf(deps, repoInfo, it0);
+  if (probed !== null && probed.runs !== null && deps.hasActiveLegRun(probed.runs, workflowFile)) {
+    deps.log('  ⏭️  ' + ticketKey + ' skipped (a leg is in flight on head ' + String(probed.headSha).slice(0, 7) + ' — gh-1558: one leg per head sha, the duplicate-dispatch race guard)');
+    return true;
   }
-  var headSha;
-  try {
-    headSha = deps.resolveHeadSha(repoInfo, it0);
-  } catch (eSha) {
-    return false;
-  }
-  if (!headSha) return false;
-  var headRuns;
-  try {
-    headRuns = deps.headWorkflowRunsSafe(repoInfo, headSha);
-  } catch (eProbe) {
-    deps.warn('  ⚠️  head-run probe failed (fail-open, gh-1558): ' + (eProbe.message || eProbe));
-    return false;
-  }
-  if (headRuns === null) return false;
-  if (!deps.hasActiveLegRun(headRuns, workflowFile)) return false;
-  deps.log('  ⏭️  ' + ticketKey + ' skipped (a leg is in flight on head ' + String(headSha).slice(0, 7) + ' — gh-1558: one leg per head sha, the duplicate-dispatch race guard)');
-  return true;
+  return false;
 }
 function checkItemLegOrTerminalSuppression(deps, repoInfo, scm, workflowFile, ticketKey, headRefDispatch, forkPlan, item) {
   var it0 = item || {};

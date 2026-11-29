@@ -5161,6 +5161,26 @@ suite('smAgent: PR lifecycle localActions (#687)', function () {
             'a broken probe must never block the lane — the gh-1540 latch and the carrier guard stay the first line');
     });
 
+    test('gh-1558: an UNRESOLVABLE head sha stays fail-open (dispatch as before)', function () {
+        // No item headSha and the github_get_pr payload carries no head sha —
+        // the gate has no identity to key on and must not block the lane.
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: { items: [prItem(2472, { labels: ['agent:review'], branch: 'ai/gh-2472', headSha: null })],
+                      pr: { number: 2472, head: {} } }
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [
+            { source: 'github', query: { type: 'pr', labels: ['agent:review'] },
+              workflowFile: 'ai-teammate.yml',
+              inputs: { issue: '', leg: 'review', reason: 'sm: agent:review label on PR', pr: '{prNumber}' },
+              id: 'review-on-label' }
+        ] } });
+        assert.equal(sm.capturedTriggers.length, 1,
+            'an unresolvable sha dispatches as before — the gate skips when it cannot know');
+        assert.ok(!sm.capturedCliCommands.some(function (c) {
+            return c.command.indexOf('runs?head_sha=') !== -1;
+        }), 'no head-run probe is issued for a head that could not be resolved');
+    });
+
     test('fail_validation: external PR (no linked issue) — report + PR-anchored rework arm', function () {
         var sm = makeSmAgent(Object.assign(config('a', 'b'), {
             github: { items: [prItem(73, { labels: ['pr_approved', 'ai_validating'], author: 'ai-teammate', headSha: 'sha73' })],
@@ -6183,6 +6203,51 @@ suite('smAgent: sweep-stale-reviewing — the orphaned ai_reviewing carrier cure
         sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
         assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.number === 2475 && r.label === 'ai_reviewing'; }),
             'the carrier alone matches the sweep query — the run-probe owns safety, not the arm');
+    });
+
+    test('gh-1558 (review NIT): the cancel-cure log names the cancellation — no false "concluded 30+ min ago" for a fresh cancelled leg', function () {
+        // The immediate cure logs through the SAME sweepCarrierLine the
+        // stale-completion path uses, which states "concluded 30+ min ago".
+        // For a leg cancelled seconds ago that is FALSE — and accurate sweep
+        // logs are the forensic trail the fah#2469 investigation read.
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            captureConsole: true,
+            github: {
+                items: [prItem(2476, 'ai/gh-2476', { headSha: 'sha636' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'cancelled', 2, 'sha636') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.number === 2476 && r.label === 'ai_reviewing'; }),
+            'the fresh cancelled leg still cures — the log fix must not break the cure');
+        var cure = sm.capturedLogs.filter(function (l) {
+            return l.indexOf('orphaned ai_reviewing carrier swept') !== -1 && l.indexOf('pr-2476') !== -1;
+        });
+        assert.equal(cure.length, 1, 'exactly one cure line is logged');
+        assert.ok(cure[0].indexOf('cancelled') !== -1,
+            'the cure line names the cancellation: ' + cure[0]);
+        assert.ok(cure[0].indexOf('concluded 30+ min ago') === -1,
+            'the cure line must not claim a stale conclusion for a fresh cancelled leg: ' + cure[0]);
+    });
+
+    test('gh-1558 (review NIT): the stale-completion cure keeps its "concluded 30+ min ago" log shape', function () {
+        // The historical forensic shape is unchanged for the path the
+        // cancel-awareness did not touch — only the cancelled branch speaks
+        // differently.
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            captureConsole: true,
+            github: {
+                items: [prItem(2477, 'ai/gh-2477', { headSha: 'sha637' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'failure', 2 * 60, 'sha637') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        var cure = sm.capturedLogs.filter(function (l) {
+            return l.indexOf('orphaned ai_reviewing carrier swept') !== -1 && l.indexOf('pr-2477') !== -1;
+        });
+        assert.equal(cure.length, 1, 'exactly one cure line is logged');
+        assert.ok(cure[0].indexOf('concluded 30+ min ago') !== -1,
+            'the stale-completion cure keeps the historical forensic shape: ' + cure[0]);
     });
 
 

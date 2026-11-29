@@ -76,9 +76,21 @@ function reviewSweepSkipReason(rRun, staleMin) {
     return null;
 }
 
+// The cure log must state TRUE facts (the fah#2469 forensics read sweep
+// logs): a cancelled leg cured this tick is NOT "concluded 30+ min ago" —
+// its line names the cancellation and the run's real age (gh-1558 NIT).
+function runConcludedAgoText(rRun) {
+    var done = Date.parse(rRun.updated_at || rRun.created_at || '');
+    if (isNaN(done)) return 'just now';
+    return Math.max(0, Math.round((Date.now() - done) / 60000)) + ' min ago';
+}
+
 function sweepCarrierLine(key, rRun, staleMin) {
+    var conclusion = (rRun && rRun.conclusion === 'cancelled')
+        ? 'cancelled ' + runConcludedAgoText(rRun) + ' — killed legs cure immediately per gh-1558'
+        : 'concluded ' + staleMin + '+ min ago, never reached a verdict path';
     return '  🧹 ' + key + ' orphaned ai_reviewing carrier swept (review run ' + (rRun.id || '') +
-        ' concluded ' + staleMin + '+ min ago, never reached a verdict path) — agent:review arm re-consumable next tick (#155)';
+        ' ' + conclusion + ') — agent:review arm re-consumable next tick (#155)';
 }
 
 function handleSweepStaleReviewingAction(deps, rule, repoInfo, ticket, key, processedKeys) {

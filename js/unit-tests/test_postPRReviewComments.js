@@ -6082,4 +6082,80 @@ suite('postPReviewComments — gh-1540 review in-progress carrier clear', functi
         assert.ok(outcome && outcome.success === false,
             'the pre-context error still reports failure without touching labels');
     });
+
+    test('reportReviewError falls back to params.ticket.key when the ctx carries no ticketKey', function() {
+        // The errorKey resolution order (run context first, then the raw
+        // params) is the extracted clearTicketCarrierAfterError contract —
+        // a ctx without ticketKey must not drop the ticket-side clear.
+        var removed = [];
+        var scmRemoved = [];
+        var tracker = {
+            postComment: function() {},
+            removeLabel: function(key, label) { removed.push({ key: key, label: label }); }
+        };
+        var scm = {
+            removeLabel: function(num, label) { scmRemoved.push({ num: num, label: label }); }
+        };
+        var fileRead = function() { return null; };
+        var mod = loadModule('js/postPRReviewComments.js',
+            makeRequire(prReviewRequireMap({
+                './common/outputFiles.js': prReviewOutputFiles(fileRead)
+            })),
+            {
+                file_read: fileRead,
+                github_get_pr: function() {
+                    return JSON.stringify({ number: 1943, state: 'open', merged: false,
+                        body: 'Closes #1933', head: { ref: 'ai/gh-1933' } });
+                }
+            });
+        mod.reportReviewError(
+            { ticket: { key: 'pr-1943' }, inputFolderPath: 'input/pr-1943' },
+            tracker,
+            new Error('ctx without ticketKey'),
+            { scm: scm, config: { repository: { owner: 'acme', repo: 'widget' } },
+              prAnchor: 1943 });
+
+        assert.deepEqual(removed, [{ key: 'pr-1943', label: 'ai_reviewing' }],
+            'the ticket-side clear resolves the key from the params fallback');
+        assert.ok(scmRemoved.some(function(c) { return c.num === 1943 && c.label === 'ai_reviewing'; }),
+            'the PR-side clear still ran for the resolved anchors');
+    });
+
+    test('reportReviewError with a keyless ctx clears the PR anchors but touches no ticket label', function() {
+        // errorKey '' → the ticket-side remove is skipped (nothing to key
+        // on) while the fail-open PR-side clear still runs.
+        var removed = [];
+        var scmRemoved = [];
+        var tracker = {
+            postComment: function() {},
+            removeLabel: function(key, label) { removed.push({ key: key, label: label }); }
+        };
+        var scm = {
+            removeLabel: function(num, label) { scmRemoved.push({ num: num, label: label }); }
+        };
+        var fileRead = function() { return null; };
+        var mod = loadModule('js/postPRReviewComments.js',
+            makeRequire(prReviewRequireMap({
+                './common/outputFiles.js': prReviewOutputFiles(fileRead)
+            })),
+            {
+                file_read: fileRead,
+                github_get_pr: function() {
+                    return JSON.stringify({ number: 1944, state: 'open', merged: false,
+                        body: 'Closes #1934', head: { ref: 'ai/gh-1934' } });
+                }
+            });
+        mod.reportReviewError(
+            { inputFolderPath: 'input/pr-1944' },
+            tracker,
+            new Error('no key anywhere'),
+            { scm: scm, config: { repository: { owner: 'acme', repo: 'widget' } },
+              prAnchor: 1944 });
+
+        assert.deepEqual(removed, [],
+            'no ticket label is touched without a resolvable key');
+        assert.deepEqual(scmRemoved.filter(function(c) { return c.label === 'ai_reviewing'; }),
+            [{ num: 1944, label: 'ai_reviewing' }, { num: 1934, label: 'ai_reviewing' }],
+            'the PR and the linked issue still clear — the fail-open half never needs the key');
+    });
 });
