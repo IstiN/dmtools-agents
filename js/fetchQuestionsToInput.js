@@ -162,21 +162,42 @@ function buildQuestionSearchFields(provider, answerField) {
 }
 
 /**
+ * Trim a .NET-style fractional-seconds tail (>3 digits) to milliseconds —
+ * the ECMAScript Date parser rejects longer fractions outright (ADO emits
+ * 7-digit fractions). Strings without such a tail pass through untouched.
+ */
+function trimNetFractionTail(s) {
+    var m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})\.(\d+)(Z|[+-]\d{2}:?\d{2})$/.exec(s);
+    return m ? m[1] + '.' + (m[2] + '000').slice(0, 3) + m[3] : s;
+}
+
+/**
  * Parse a normalized comment's `created` into epoch millis; null when absent
- * or unparsable. Accepts numbers (epoch millis) and date strings; .NET-style
- * fractions with more than 3 digits are trimmed to millis first, because the
- * ECMAScript Date parser rejects them outright (ADO emits 7-digit fractions).
+ * or unparsable. Accepts numbers (epoch millis) and date strings.
  */
 function commentCreatedTime(c) {
     var raw = c && c.created;
-    if (raw === null || raw === undefined) return null;
+    if (raw == null) return null;
     if (typeof raw === 'number') return isFinite(raw) ? raw : null;
-    var s = String(raw).trim();
+    var s = trimNetFractionTail(String(raw).trim());
     if (!s) return null;
-    var m = /^(\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}:\d{2})\.(\d+)(Z|[+-]\d{2}:?\d{2})$/.exec(s);
-    if (m) s = m[1] + '.' + (m[2] + '000').slice(0, 3) + m[3];
     var parsed = Date.parse(s);
     return isFinite(parsed) ? parsed : null;
+}
+
+function nonEmptyCommentBody(comment) {
+    if (!comment || typeof comment.body !== 'string') return null;
+    return comment.body.trim().length > 0 ? comment.body : null;
+}
+
+/**
+ * Does the candidate timestamp `t` beat the current best `latestTime`?
+ * A timestamped comment beats an undated best; among timestamped ones the
+ * newer timestamp wins; an undated candidate never beats anything.
+ */
+function isNewerAnswer(t, latestTime) {
+    if (latestTime === null) return t !== null;
+    return t !== null && t > latestTime;
 }
 
 /**
@@ -191,11 +212,11 @@ function extractLatestCommentAnswer(comments) {
     var latest = null;
     var latestTime = null;
     for (var i = list.length - 1; i >= 0; i--) {
-        var c = list[i];
-        if (!(c && typeof c.body === 'string' && c.body.trim().length > 0)) continue;
-        var t = commentCreatedTime(c);
-        if (latest === null || (t !== null && (latestTime === null || t > latestTime))) {
-            latest = c.body;
+        var body = nonEmptyCommentBody(list[i]);
+        if (body === null) continue;
+        var t = commentCreatedTime(list[i]);
+        if (latest === null || isNewerAnswer(t, latestTime)) {
+            latest = body;
             latestTime = t;
         }
     }
