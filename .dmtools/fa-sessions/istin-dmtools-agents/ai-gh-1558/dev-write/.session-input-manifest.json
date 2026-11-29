@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-11-29T06:57:34.531Z",
+  "ticketKey": "gh-1558",
+  "headSha": "65df7b6c69384ce1ff51d14854caf91867b7a0c2",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:288ef7cd6301a838",
+      "size": 79
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:ee35b062e2af38ee",
+      "size": 50100
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:755cb6e89875de1c",
+      "size": 5341321
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:ed15f5fa708f332b",
+      "size": 2276
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:4f9417a1c252f636",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:995f0eb57472e786",
+      "size": 7592
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:4252ab427c109e78",
+      "size": 3001
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:0ef55f4f17ddf40a",
+      "size": 3009
+    },
+    "request.md": {
+      "hash": "fnv1a64:a7c819aeb7e8f8eb",
+      "size": 2837
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:7e25d104e085055b",
+      "size": 790
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:c480acedc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:88727b4d0ce3cb68",
+      "size": 2922
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:a7c819aeb7e8f8eb",
+      "size": 2837
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDORYAuYs69Lv_z",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/sm/workflowDispatch.js:324",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — crap ratchet fails on two functions this PR introduces (owned)**\n\nThe `crap` gate on commit `65df7b6c` fails:\n\n```\nCRAP ratchet failed: CRAP may only decrease.\nNEW > 8  js/postPRReviewComments.js::reportReviewError: 12.7\nNEW > 8  js/sm/workflowDispatch.js::checkHeadShaLegInFlight: 11.3\n0 regression(s), 2 new over threshold, 0 improvement(s), 0 removed\n```\n\n`ci_classification.json` classes this failure `owned` — both functions are created/extended by this diff (`reportReviewError` CC 12 @ 83.3% cov; `checkHeadShaLegInFlight` CC 10 @ 76.5% cov), so the PR must shrink them before merge.\n\nNote the arithmetic: CRAP ≥ CC even at 100% coverage, so `reportReviewError` (CC 12) **cannot** pass by adding tests alone — the fix is structural. Suggested shape:\n\n- In `reportReviewError`, extract the gh-1558 block (errorKey resolution + ticket-side `removeTicketLabelQuietly` + `clearCarrierAfterMissingData`) into a helper, e.g. `clearCarrierAfterError(params, tracker, ctx)` in `js/common/reviewCarrier.js` next to `clearCarrierAfterMissingData` — it mirrors that function's contract and gives the carrier module its own fully-tested unit.\n- In `checkHeadShaLegInFlight`, the dep-missing guard, sha resolve, probe and active-run check can collapse into fewer branches (e.g. one guard expression for the three `typeof` checks, early returns already present) to get CC ≤ 8.\n\nUnit tests are green (11201 passed / 0 failed in CI; `run_smAgent` 889, `run_smGithubSource` 140, `run_postPRReviewComments` 229 locally) — only this measured gate is red, so the rework lap is small."
+    },
+    {
+      "id": "PRRT_kwDORYAuYs69LwAS",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/sm/sweepStaleReviewing.js:72",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the sweep's cure log now states false facts on the new cancel path**\n\nThe new immediate cure at `sweepStaleReviewing.js:72` (`if (rRun.conclusion === 'cancelled') return null;`) means a cancelled run cures even seconds after concluding. But the unchanged `sweepCarrierLine` (line 80-81) then logs:\n\n```\n🧹 … carrier swept (review run <id> concluded 30+ min ago, never reached a verdict path) …\n```\n\nFor a freshly cancelled leg cured this tick, \"concluded 30+ min ago\" is false — and accurate sweep logs are exactly the forensic trail the fah#2469 investigation depended on. Suggested fix (one line): branch the message on `rRun.conclusion === 'cancelled'`, e.g. `concluded <N> min ago (cancelled — killed legs cure immediately per gh-1558)`."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-29:f97c628d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI red — crap ratchet fails on two functions this PR introduces (owned)**\n\nThe `crap` gate on commit `65df7b6c` fails:\n\n```\nCRAP ratchet failed: CRAP may only decrease.\nNEW > 8  js/postPRReviewComments.js::reportReviewError: 12.7\nNEW > 8  js/sm/workflowDispatch.js::checkHeadShaLegInFlight: 11.3\n0 regression(s), 2 new over threshold, 0 improvement(s), 0 removed\n```\n\n`ci_classification.json` classes this failure `owned` — both functions are created/extended by this diff (`reportReviewError` CC 12 @ 83.3% cov; `checkHeadShaLegInFlight` CC 10 @ 76.5% cov), so the PR must shrink them before merge.\n\nNote the arithmetic: CRAP ≥ CC even at 100% coverage, so `reportReviewError` (CC 12) **cannot** pass by adding tests alone — the fix is structural. Suggested shape:\n\n- In `reportReviewError`, extract the gh-1558 block (errorKey resolution + ticket-side `removeTicketLabelQuietly` + `clearCarrierAfterMissingData`) into a helper, e.g. `clearCarrierAfterError(params, tracker, ctx)` in `js/common/reviewCarrier.js` next to `clearCarrierAfterMissingData` — it mirrors that function's contract and gives the carrier module its own fully-tested unit.\n- In `checkHeadShaLegInFlight`, the dep-missing guard, sha resolve, probe and active-run check can collapse into fewer branches (e.g. one guard expression for the three `typeof` checks, early returns already present) to get CC ≤ 8.\n\nUnit tests are green (11201 passed / 0 failed in CI; `run_smAgent` 889, `run_smGithubSource` 140, `run_postPRReviewComments` 229 locally) — only this measured gate is red, so the rework lap is small."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-29:304995dd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: the sweep's cure log now states false facts on the new cancel path**\n\nThe new immediate cure at `sweepStaleReviewing.js:72` (`if (rRun.conclusion === 'cancelled') return null;`) means a cancelled run cures even seconds after concluding. But the unchanged `sweepCarrierLine` (line 80-81) then logs:\n\n```\n🧹 … carrier swept (review run <id> concluded 30+ min ago, never reached a verdict path) …\n```\n\nFor a freshly cancelled leg cured this tick, \"concluded 30+ min ago\" is false — and accurate sweep logs are exactly the forensic trail the fah#2469 investigation depended on. Suggested fix (one line): branch the message on `rRun.conclusion === 'cancelled'`, e.g. `concluded <N> min ago (cancelled — killed legs cure immediately per gh-1558)`."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-11-29:58ce4cc2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-11-29",
+      "updatedAt": "2026-11-29",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-1558 prevention logic is sound and well-tested — the head-sha leg gate correctly reuses the gh-798 probe pair fail-open, the cancel-aware cure cannot defeat the gh-1540 in-tick latch, and the error-exit carrier clear mirrors the established missing-data exit — but CI is red: the `crap` ratchet flags both functions this PR introduces (`reportReviewError` 12.7, `checkHeadShaLegInFlight` 11.3) as NEW > 8, and the failure is classified owned. One NIT on the sweep log line; unit tests pass (11201/0 in CI, all three targeted suites green locally).\n\n**Key Issues**:\n- 🚨 crap ratchet: 2 new functions over threshold 8 — both owned by this diff; `reportReviewError` (CC 12) needs a structural fix (extract the carrier-clear block into `js/common/reviewCarrier.js`), coverage alone cannot pass a CC-12 function\n- 🪶 `sweepCarrierLine` logs \"concluded 30+ min ago\" for cancelled runs cured immediately — false on the new path this PR adds\n\n**Ticket contract**: satisfied — the head-sha gate + regression test cover the 17:38/17:40 duplicate-dispatch race (PREVENTION-2), the cancel-aware cure implements the ticket's \"re-arm/cure tolerates a cancelled newest run\" alternative for PREVENTION-1, and the error-exit clear closes the one leaking post-action exit (PREVENTION-3; the audit claim that the pre-action catch, verdict paths, missing-data exit and dedup skips already clear was verified in source).\n\n**Digest** (no threads — below the necessity bar):\n- `js/postPRReviewComments.js:3076` — `errorKey` falls back to `params.ticket.key` while the PR-side clear keys on `ctx` only; harmless asymmetry in practice (both derive from the same ticket), no action required.\n- `js/smAgent.js:275` — the head-sha gate adds one extra `github_get_pr` read per dispatch when source items carry no `headSha`; acceptable, fail-open, documented in the terminal-PR test's `prSequence` comment.\n\n**Next Steps**:\n1. Fix the crap ratchet: extract `reportReviewError`'s carrier-clear block into a reviewed-carrier helper and reduce `checkHeadShaLegInFlight` branching to CC ≤ 8, keep the new tests passing\n2. (with 1) Adjust the sweep cure log for the cancelled conclusion so forensics stay truthful"
+    }
+  ]
+}
