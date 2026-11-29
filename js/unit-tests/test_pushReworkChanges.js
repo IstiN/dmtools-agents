@@ -3500,6 +3500,20 @@ suite('pushReworkChanges.commitAndPush — squashReworkWip (agents#895)', functi
     }
     function has(cmds, part) { return cmds.some(function(c) { return c.indexOf(part) !== -1; }); }
 
+    function gitStubFromTable(commands, table) {
+        return function(args) {
+            commands.push(args.command);
+            for (var key in table) {
+                if (args.command.indexOf(key) !== -1) {
+                    var v = table[key];
+                    if (v && v.__throw) throw new Error(v.__throw);
+                    return v;
+                }
+            }
+            return '';
+        };
+    }
+
     test('gh-1553: a git failure inside the squash inspection is caught — history untouched', function() {
         var commands = [];
         var mod = loadPushReworkChangesForCommitAndPush({
@@ -3508,15 +3522,12 @@ suite('pushReworkChanges.commitAndPush — squashReworkWip (agents#895)', functi
                 if (args.path.indexOf('rework_base_head.txt') !== -1) return 'abc1234\n';
                 return null;
             },
-            cli_execute_command: function(args) {
-                commands.push(args.command);
-                if (args.command === 'git branch --show-current') return 'bug/PROJ-123\n';
-                if (args.command.indexOf('git rev-list') === 0 || args.command.indexOf('git log') === 0) {
-                    throw new Error('git boom');
-                }
-                if (args.command.indexOf('git ls-remote --heads origin bug/PROJ-123') === 0) return '9a7e2aec9a7e2aec9a7e2aec9a7e2aec9a7e2aec\trefs/heads/bug/PROJ-123\n';
-                return '';
-            }
+            cli_execute_command: gitStubFromTable(commands, {
+                'git branch --show-current': 'bug/PROJ-123\n',
+                'git rev-list': { __throw: 'git boom' },
+                'git log': { __throw: 'git boom' },
+                'git ls-remote --heads origin bug/PROJ-123': '9a7e2aec9a7e2aec9a7e2aec9a7e2aec9a7e2aec\trefs/heads/bug/PROJ-123\n'
+            })
         });
         mod.commitAndPush('PROJ-123', baseConfig(), { squashReworkWip: true });
         assert.ok(!has(commands, 'git reset --soft'), 'a failed inspection never rewrites history');
@@ -3531,18 +3542,14 @@ suite('pushReworkChanges.commitAndPush — squashReworkWip (agents#895)', functi
                 if (args.path.indexOf('rework_base_head.txt') !== -1) return 'abc1234\n';
                 return null;
             },
-            cli_execute_command: function(args) {
-                commands.push(args.command);
-                var c = args.command;
-                if (c === 'git branch --show-current') return 'bug/PROJ-123\n';
-                if (c.indexOf('rev-list') !== -1 && c.indexOf('--merges abc1234..HEAD') !== -1) return 'deadbee\n';
-                if (c.indexOf('rev-list') !== -1 && c.indexOf('--merges') !== -1) return '';
-                if (c.indexOf('--merges --format=%s') !== -1) return "Merge remote-tracking branch 'origin/main' into ai/PROJ-123\n";
-                if (c.indexOf('--no-merges --format=%s') !== -1) return 'PROJ-123 WIP auto-save a\nPROJ-123 WIP auto-save b\n';
-                if (c.indexOf('git log --format=%s') === 0) return 'PROJ-123 WIP auto-save a\nPROJ-123 WIP auto-save b\n';
-                if (c.indexOf('git ls-remote --heads origin bug/PROJ-123') === 0) return '9a7e2aec9a7e2aec9a7e2aec9a7e2aec9a7e2aec\trefs/heads/bug/PROJ-123\n';
-                return '';
-            }
+            cli_execute_command: gitStubFromTable(commands, {
+                'git branch --show-current': 'bug/PROJ-123\n',
+                '--no-merges --format=%s': 'PROJ-123 WIP auto-save a\nPROJ-123 WIP auto-save b\n',
+                '--merges --format=%s': "Merge remote-tracking branch 'origin/main' into ai/PROJ-123\n",
+                '--merges abc1234..HEAD': 'deadbee\n',
+                'git log --format=%s': 'PROJ-123 WIP auto-save a\nPROJ-123 WIP auto-save b\n',
+                'git ls-remote --heads origin bug/PROJ-123': '9a7e2aec9a7e2aec9a7e2aec9a7e2aec9a7e2aec\trefs/heads/bug/PROJ-123\n'
+            })
         });
         mod.commitAndPush('PROJ-123', baseConfig(), { squashReworkWip: true });
         assert.ok(has(commands, 'git reset --soft deadbee'), 'reset targets the self-heal merge — the merge commit survives the squash');
