@@ -5090,6 +5090,77 @@ suite('smAgent: PR lifecycle localActions (#687)', function () {
             'active stub-titled run for the same key blocks the re-dispatch');
     });
 
+    // ── gh-1558: the head-sha leg gate — the 17:38/17:40 duplicate-dispatch
+    // race (fah#2469). Two review legs were dispatched 2 min apart DESPITE
+    // the notLabels[ai_reviewing] carrier guard: the title/branch/cross-
+    // anchor probes key on run-title shapes and branch names, which a fork
+    // reroute / event-path run / anchor drift defeats, while the duplicate
+    // sat on the SAME head sha in_progress for an hour — fully visible to a
+    // head-keyed run listing. The gate skips any dispatch whose resolved
+    // head sha already carries an active ai-teammate run, regardless of
+    // title or ref shape.
+    test('gh-1558 race regression: an ACTIVE leg run on the head sha blocks the dispatch even when the label guard misses', function () {
+        var CUR = 'ae80eda5ae80eda5ae80eda5ae80eda5ae80eda5';
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: { items: [prItem(2469, { labels: ['agent:review'], branch: 'ai/gh-919', headSha: CUR })] },
+            onCliExecute: headShaProbeMock(CUR, [
+                { id: 461723160, status: 'in_progress', path: '.github/workflows/ai-teammate.yml',
+                  created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+                  updated_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }
+            ])
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [
+            { source: 'github', query: { type: 'pr', labels: ['agent:review'] },
+              workflowFile: 'ai-teammate.yml',
+              inputs: { issue: '', leg: 'review', reason: 'sm: agent:review label on PR', pr: '{prNumber}' },
+              id: 'review-on-label' }
+        ] } });
+        assert.equal(sm.capturedTriggers.length, 0,
+            'a leg in flight on this exact head is the single writer — no second dispatch (gh-1028 by sha)');
+    });
+
+    test('gh-1558: a CONCLUDED newest run on the head sha does not block (re-review still dispatches)', function () {
+        var CUR = 'be90fda6be90fda6be90fda6be90fda6be90fda6';
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: { items: [prItem(2470, { labels: ['agent:review'], branch: 'ai/gh-2470', headSha: CUR })] },
+            onCliExecute: headShaProbeMock(CUR, [
+                { id: 461723161, status: 'completed', conclusion: 'success',
+                  path: '.github/workflows/ai-teammate.yml',
+                  created_at: new Date(Date.now() - 60 * 60 * 1000).toISOString(),
+                  updated_at: new Date(Date.now() - 60 * 60 * 1000).toISOString() }
+            ])
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [
+            { source: 'github', query: { type: 'pr', labels: ['agent:review'] },
+              workflowFile: 'ai-teammate.yml',
+              inputs: { issue: '', leg: 'review', reason: 'sm: agent:review label on PR', pr: '{prNumber}' },
+              id: 'review-on-label' }
+        ] } });
+        assert.equal(sm.capturedTriggers.length, 1,
+            'the gate blocks IN-FLIGHT legs only — a concluded leg re-arms normally');
+    });
+
+    test('gh-1558: head-run probe failure stays fail-open (dispatch as before)', function () {
+        var CUR = 'ce91aeb7ce91aeb7ce91aeb7ce91aeb7ce91aeb7';
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: { items: [prItem(2471, { labels: ['agent:review'], branch: 'ai/gh-2471', headSha: CUR })] },
+            onCliExecute: function (cmdOpts) {
+                if (cmdOpts.command.indexOf('runs?head_sha=' + CUR) !== -1) {
+                    throw new Error('gh api down');
+                }
+                return '';
+            }
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [
+            { source: 'github', query: { type: 'pr', labels: ['agent:review'] },
+              workflowFile: 'ai-teammate.yml',
+              inputs: { issue: '', leg: 'review', reason: 'sm: agent:review label on PR', pr: '{prNumber}' },
+              id: 'review-on-label' }
+        ] } });
+        assert.equal(sm.capturedTriggers.length, 1,
+            'a broken probe must never block the lane — the gh-1540 latch and the carrier guard stay the first line');
+    });
+
     test('fail_validation: external PR (no linked issue) — report + PR-anchored rework arm', function () {
         var sm = makeSmAgent(Object.assign(config('a', 'b'), {
             github: { items: [prItem(73, { labels: ['pr_approved', 'ai_validating'], author: 'ai-teammate', headSha: 'sha73' })],
@@ -6009,7 +6080,11 @@ suite('smAgent: sweep-stale-reviewing — the orphaned ai_reviewing carrier cure
 
     var RULE = {
         source: 'github',
-        query: { type: 'pr', labels: ['agent:review', 'ai_reviewing'], draft: false },
+        // gh-1558: the deployed query carries ai_reviewing ALONE (the
+        // carrier is the scope — rule labels match ANY, so the old pair also
+        // matched armed-but-clear PRs and made the sweep probe/remove-fail
+        // on carrier-less heads).
+        query: { type: 'pr', labels: ['ai_reviewing'], draft: false },
         localAction: 'sweep_stale_reviewing',
         ciWorkflow: 'ai-teammate.yml',
         staleMinutes: 30,
@@ -6079,6 +6154,37 @@ suite('smAgent: sweep-stale-reviewing — the orphaned ai_reviewing carrier cure
         assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.number === 2470 && r.label === 'ai_reviewing'; }),
             'a cancelled leg is exactly the orphan case — the carrier is swept');
     });
+    test('gh-1558 cancel-awareness: a FRESH cancelled run cures NOW (a killed leg\'s verdict flow never settles)', function () {
+        // The 13h fah#2469 orphan was a CANCELLED leg. Waiting staleMinutes
+        // for a killed leg is pure dead time — its verdict flow cannot be
+        // "settling", so the freshness skip must not apply to cancellations.
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2474, 'ai/gh-2474', { headSha: 'sha634' })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'cancelled', 2, 'sha634') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.number === 2474 && r.label === 'ai_reviewing'; }),
+            'a freshly cancelled leg is already a concluded orphan — the carrier is swept this tick');
+    });
+
+    test('gh-1558 consumed-arm orphan: a PR carrying ONLY the carrier still cures (query no longer needs the arm)', function () {
+        // review-on-label consumes agent:review at dispatch — a leg killed
+        // after consumption leaves carrier-without-arm, which the old
+        // [agent:review, ai_reviewing] query never matched and the naked-PR
+        // sweep refuses to re-arm under — a permanent starve.
+        var sm = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [prItem(2475, 'ai/gh-2475', { headSha: 'sha635', labels: ['ai_reviewing'] })],
+            },
+            onCliExecute: runsCli({ run: runAt('completed', 'cancelled', 2 * 60, 'sha635') })
+        }));
+        sm.action({ jobParams: { owner: 'a', repo: 'b', rules: [RULE] } });
+        assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.number === 2475 && r.label === 'ai_reviewing'; }),
+            'the carrier alone matches the sweep query — the run-probe owns safety, not the arm');
+    });
+
 
     test('live leg: in_progress run on the head → carrier stays (gh-1540 in-flight skip preserved)', function () {
         var sm = makeSmAgent(Object.assign(config('a', 'b'), {
@@ -8744,6 +8850,11 @@ suite('smAgent: terminal-PR dispatch guard (gh-1402)', function () {
                 realSource: true,
                 prList: JSON.stringify([gPr(411, ['agent:review'], G_DEAD, 'open')]),
                 prSequence: [
+                    // gh-1558: the head-sha leg gate resolves the PR head
+                    // first (the source items carry no headSha) — one more
+                    // OPEN read, then the guard's probe, then the merged
+                    // recorder re-probe.
+                    { number: 411, state: 'open', merged: false, head: { sha: gSha(411) } },
                     { number: 411, state: 'open', merged: false, head: { sha: gSha(411) } },
                     { number: 411, state: 'closed', merged: true, head: { sha: gSha(411) } }
                 ],

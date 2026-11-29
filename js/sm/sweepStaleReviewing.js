@@ -16,16 +16,19 @@
  * dispatch was cancelled and the stamp outlived it.
  *
  * The cure mirrors sweep-stale-validating's guards and is deliberately
- * conservative: fires only on a PR carrying BOTH agent:review (the arm) and
- * ai_reviewing (the orphaned carrier — the rule query) whose head's newest
- * ai-teammate.yml dispatch (rule.ciWorkflow) is COMPLETED and older than
- * rule.staleMinutes (default 30 — review legs run 10-30 min and a fresh
+ * conservative: fires only on a PR carrying the orphaned ai_reviewing
+ * carrier (the rule query — gh-1558: ai_reviewing ALONE, the carrier is the
+ * scope; the arm label is irrelevant to both match and safety) whose head's
+ * newest ai-teammate.yml dispatch (rule.ciWorkflow) is COMPLETED and older
+ * than rule.staleMinutes (default 30 — review legs run 10-30 min and a fresh
  * completion may still be settling its verdict flow). A live leg (run in
  * progress) and a run-list blind spot (no runs visible — a leg dispatched
  * seconds ago) both SKIP, so this sweep can never defeat the gh-1540 in-tick
  * dispatch latch. Unlike the validation twin, a CANCELLED run counts as
  * concluded (a killed leg is exactly the orphan case; the rerun-cancelled
- * rules own validation cancels). On cure: ai_reviewing comes off the PR and
+ * rules own validation cancels) and — gh-1558 cancel-awareness — cures with
+ * NO staleMinutes wait: a killed leg has no verdict flow that could still
+ * be settling. On cure: ai_reviewing comes off the PR and
  * the linked issue (the carrier stamps both anchors), agent:review stays —
  * review-on-label consumes the arm on the next tick. No dispatches, no
  * verdict labels touched.
@@ -58,9 +61,15 @@ function newestDispatchedRun(rProbe) {
 
 // Null = cure; a string = the skip reason (every skip keeps the gh-1540
 // in-flight skip intact — see the module doc).
+// gh-1558 cancel-awareness: a CANCELLED conclusion cures IMMEDIATELY — the
+// freshness wait exists because a fresh completion "may still be settling
+// its verdict flow", but a KILLED leg has no verdict flow to settle (its
+// catch never ran — that is exactly the orphan). The fah#2469 carrier sat
+// 13h; staleMinutes of pure dead time per cancelled leg buys nothing.
 function reviewSweepSkipReason(rRun, staleMin) {
     if (!rRun) return 'no dispatched run visible on the head — carrier stays (list-lag safe)';
     if (rRun.status !== 'completed') return 'live review leg on the head — carrier stays';
+    if (rRun.conclusion === 'cancelled') return null;
     var done = Date.parse(rRun.updated_at || rRun.created_at || '');
     var fresh = isNaN(done) || Date.now() - done <= staleMin * 60 * 1000;
     if (fresh) return 'concluded run is fresh — carrier stays (verdict flow may still be settling)';

@@ -4417,3 +4417,89 @@ suite('sm github source: review in-progress carrier skips (gh-1540)', function (
         });
     });
 });
+
+// ─── gh-1558: the orphaned-carrier cure sweep's DEPLOYED query ──────────────
+// fah#2469 (2026-11-28): a cancelled review leg left ai_reviewing orphaned
+// 13h. The sweep's cure decision must scope on the CARRIER alone — the arm
+// label cannot gate it (review-on-label consumes agent:review at dispatch,
+// so a leg killed after consumption leaves carrier-without-arm), and the
+// rule labels match ANY, so the old [agent:review, ai_reviewing] pair also
+// matched armed-but-clear PRs and sent the sweep probing (and remove-failing
+// on) carrier-less heads.
+suite('sm github source: sweep-stale-reviewing deployed query (gh-1558)', function () {
+    var SWEEP_FILE = 'sm_github.json';
+
+    // Same loader shape as the gh-1540 suite above (its helpers are
+    // closure-scoped): real githubSource + provider stub + real smAsync.
+    function sweepLoad(tools, prs, statuses) {
+        var providerStub = {
+            findPr: function (n) { return prs[n] || null; },
+            prStatus: function (n) { return statuses[n] || null; },
+            lastReview: function (n) { return null; },
+            reviewThreads: function (n) { return null; },
+            latestVerdictRecord: function () { return null; }
+        };
+        var smAsyncMod = loadModule('js/common/smAsync.js', makeRequire({
+            './common/smProvider.js': {
+                createSmProvider: function () { return providerStub; }
+            }
+        }), tools || {});
+        return loadModule('js/sm/sources/githubSource.js', makeRequire({
+            '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+            }), {}),
+            '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+            '../../common/smProvider.js': {
+                createSmProvider: function () { return providerStub; },
+                ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+            },
+            '../../common/smAsync.js': smAsyncMod,
+            '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
+            '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+            }), {})
+        }), tools);
+    }
+
+    function sweepQueryOne(srcMod, rule) {
+        return srcMod.query(rule, {
+            repoInfo: { owner: 'acme', repo: 'widgets' },
+            machineAuthor: 'ai-teammate'
+        });
+    }
+
+    function deployedSweepRule() {
+        var cfg = JSON.parse(file_read({ path: SWEEP_FILE }));
+        var rules = (cfg.params && cfg.params.jobParams && cfg.params.jobParams.rules) || [];
+        for (var i = 0; i < rules.length; i++) {
+            if (rules[i].id === 'sweep-stale-reviewing') return rules[i];
+        }
+        return null;
+    }
+
+    test('the cure sweep scopes on the carrier alone (query labels ai_reviewing only)', function () {
+        var rule = deployedSweepRule();
+        assert.ok(rule, SWEEP_FILE + ' carries sweep-stale-reviewing');
+        assert.equal(rule.localAction, 'sweep_stale_reviewing', 'the localAction stays the cure sweep');
+        assert.equal(rule.query.type, 'pr', 'the sweep rides the PR query');
+        assert.deepEqual(rule.query.labels, ['ai_reviewing'],
+            'the query carries the carrier ALONE — the arm must never gate the cure');
+    });
+
+    test('a carrier-only PR matches the sweep query; a clear PR does not', function () {
+        var rule = deployedSweepRule();
+        var prWorld = function (labelNames) {
+            return sweepLoad({
+                github_list_prs: function () {
+                    return [{ number: 2469, labels: labelNames.map(function (l) { return { name: l }; }),
+                        head: { ref: 'ai/gh-919' }, draft: false, user: { login: 'ai-teammate' } }];
+                }
+            }, {}, { 2469: { number: 2469, state: 'OPEN', checks: 'none' } });
+        };
+        assert.equal(sweepQueryOne(prWorld(['ai_reviewing']), rule).length, 1,
+            'the orphaned carrier (no arm) matches — the consumed-arm orphan cures too');
+        assert.equal(sweepQueryOne(prWorld(['agent:review']), rule).length, 0,
+            'an armed-but-clear PR never matches (the sweep probes carrier heads only)');
+    });
+});

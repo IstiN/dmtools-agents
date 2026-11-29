@@ -307,9 +307,47 @@ function checkHeadRefLegInFlight(deps, scm, workflowFile, ticketKey, headRefDisp
   deps.log('  ⏭️  ' + ticketKey + ' skipped (leg already in flight on ' + legGuardKey + ' — gh-1028: the head is the leg\'s single writer, ' + 'a second leg would race its push)');
   return true;
 }
+// gh-1558 — the head-sha leg gate (PREVENTION-2, the fah#2469 17:38/17:40
+// duplicate-dispatch race): two review legs were dispatched 2 min apart
+// DESPITE the notLabels[ai_reviewing] carrier guard, and the second sat
+// queued while the first ran — the title/branch/cross-anchor probes above
+// key on run-title shapes and branch names, which a fork reroute (head_branch
+// reads the base ref), an event-path run (no `· pr-<N>` anchor) or plain
+// anchor drift all defeat. The duplicate's run was nevertheless visible
+// in_progress on the SAME head sha for an hour. This gate keys on the
+// strongest identity — resolve the item's head sha, list the runs for that
+// sha and skip when the leg workflow has an ACTIVE run there (gh-1028's
+// single-writer invariant, sha-enforced; the gh-798 probe pair, reused).
+// Fail-open end to end: missing deps, an unresolvable sha or a failed
+// listing dispatches as before — the carrier label guard and the gh-1540
+// in-tick latch stay the first line.
+function checkHeadShaLegInFlight(deps, repoInfo, workflowFile, ticketKey, it0) {
+  if (typeof deps.resolveHeadSha !== 'function' || typeof deps.headWorkflowRunsSafe !== 'function' || typeof deps.hasActiveLegRun !== 'function') {
+    return false;
+  }
+  var headSha;
+  try {
+    headSha = deps.resolveHeadSha(repoInfo, it0);
+  } catch (eSha) {
+    return false;
+  }
+  if (!headSha) return false;
+  var headRuns;
+  try {
+    headRuns = deps.headWorkflowRunsSafe(repoInfo, headSha);
+  } catch (eProbe) {
+    deps.warn('  ⚠️  head-run probe failed (fail-open, gh-1558): ' + (eProbe.message || eProbe));
+    return false;
+  }
+  if (headRuns === null) return false;
+  if (!deps.hasActiveLegRun(headRuns, workflowFile)) return false;
+  deps.log('  ⏭️  ' + ticketKey + ' skipped (a leg is in flight on head ' + String(headSha).slice(0, 7) + ' — gh-1558: one leg per head sha, the duplicate-dispatch race guard)');
+  return true;
+}
 function checkItemLegOrTerminalSuppression(deps, repoInfo, scm, workflowFile, ticketKey, headRefDispatch, forkPlan, item) {
   var it0 = item || {};
   if (checkHeadRefLegInFlight(deps, scm, workflowFile, ticketKey, headRefDispatch, forkPlan, it0)) return true;
+  if (checkHeadShaLegInFlight(deps, repoInfo, workflowFile, ticketKey, it0)) return true;
   if (it0.prNumber && prTerminalStateOf(deps, repoInfo, it0.prNumber)) {
     deps.log('  ⏭️  ' + ticketKey + ' PR #' + it0.prNumber + ' (merged/closed) — ' + TERMINAL_PR_SKIP_MSG + ' (gh-1402: state guard — no comment, no attempt counting)');
     return true;
