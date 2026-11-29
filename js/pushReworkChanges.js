@@ -745,14 +745,21 @@ function squashReworkWipCommits(cmd, ticketKey, config, workingDir) {
             return false;
         }
         var reworkMsg = buildReworkCommitMessage(config, ticketKey);
+        // gh-1553: a self-heal base merge inside the range must survive the squash —
+        // resetting to the pre-merge base would flatten it and record base-branch
+        // content as branch-owned edits. Squash only the segment AFTER the newest
+        // self-heal merge and validate exactly that final range.
+        var squashBase = wipSquash.newestSelfHealMergeInRange(function (c) {
+            return cleanCommandOutput(cmd(c) || '');
+        }, base) || base;
         var check = wipSquash.inspectReworkSquashRange(function (c) {
             return cleanCommandOutput(cmd(c) || '');
-        }, base + '..HEAD', ticketKey, reworkMsg);
+        }, squashBase + '..HEAD', ticketKey, reworkMsg);
         if (check.skipReason) {
             console.warn('squashReworkWipCommits skipped (' + check.skipReason + ') — the PR will keep its WIP auto-save commits');
             return false;
         }
-        cmd('git reset --soft ' + base);
+        cmd('git reset --soft ' + squashBase);
         cmd('git commit -m "' + reworkMsg + '"');
         console.log('✅ Squashed ' + check.subjects.length + ' WIP/rework commits into one: ' + reworkMsg);
         return true;
