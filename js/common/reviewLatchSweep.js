@@ -1,4 +1,4 @@
-// gh-155 — the stale review-carrier sweep (the ai_reviewing latch expiry).
+// gh-1555 — the stale review-carrier sweep (the ai_reviewing latch expiry).
 //
 // The review leg stamps `ai_reviewing` on the PR (+ the linked issue) at
 // leg start and clears it wherever the leg CONCLUDES: verdict time, the
@@ -6,7 +6,7 @@
 // reviewCarrier.js). Every clear lives INSIDE the leg process — a leg killed
 // at the runner level (cancelled run, dead runner) or a stamp from a path
 // that never reaches a clear leaks the carrier forever. Live incident
-// (gh-155): an external PR sat 8+ hours armed `agent:review` + stale
+// (gh-1555): an external PR sat 8+ hours armed `agent:review` + stale
 // `ai_reviewing` with zero leg runs — every review arming rule skips on the
 // carrier, so the PR starves silently while the SM keeps pumping other PRs. No monitor flags it (no red X, no failed run).
 //
@@ -77,7 +77,7 @@ function alreadySwept(comments, head) {
 function buildAuditComment(plan) {
     var meta = { pr: plan.pr, issues: plan.issues, head: plan.head || null };
     return MARKER_PREFIX + JSON.stringify(meta) + ' -->\n' +
-        '🧹 **Stale review-carrier sweep (gh-155)**: `ai_reviewing` sat on this PR with ' +
+        '🧹 **Stale review-carrier sweep (gh-1555)**: `ai_reviewing` sat on this PR with ' +
         '**no active review leg** on head ' + (plan.head ? '`' + plan.head + '`' : '(unknown head)') +
         ' — the leg that stamped it exited without reaching its verdict (cancelled run / crashed leg). ' +
         'Cleared the carrier so the armed review can be consumed on the next reconcile tick.';

@@ -381,7 +381,7 @@ function runTickSetupAndRules(deps, p, projectConfig, rules, workflowBudget, glo
   if (p.nakedPrSweep !== false && deps.getSmForge() === 'github') {
     deps.runNakedPrSweep(globalRepoInfo);
   }
-  // gh-155: the stale ai_reviewing carrier must not hang an armed PR forever
+  // gh-1555: the stale ai_reviewing carrier must not hang an armed PR forever
   // — the sweep clears leaked carriers post-lane; the NEXT tick's lanes
   // consume the arm (the sweep itself never dispatches, mirroring the
   // naked-PR sweep).

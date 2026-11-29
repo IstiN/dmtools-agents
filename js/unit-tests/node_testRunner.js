@@ -230,6 +230,11 @@ var REAL_COMMON_MODULES = {
     // pure PR→linked-issue parse) — pure end-to-end: reviewCarrier → config
     // (static label constants, no requires); suites resolve it for real.
     reviewCarrier: 'js/common/reviewCarrier.js',
+    // gh-1555: the stale review-carrier sweep — pure end-to-end:
+    // reviewLatchSweep → reviewCarrier → config; suites resolve it for real.
+    // The twin entry lives in testRunner.js; keeping both in sync is what fa
+    // #224 (probeCache) was about — testRunner-only mapping reds the node mirror.
+    reviewLatchSweep: 'js/common/reviewLatchSweep.js',
     config: 'js/config.js',
     wipSquash: 'js/common/wipSquash.js',
     ciClassification: 'js/common/ciClassification.js',

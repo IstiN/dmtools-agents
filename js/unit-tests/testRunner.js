@@ -266,7 +266,7 @@ var REAL_COMMON_MODULES = {
     // pure PR→linked-issue parse) — pure end-to-end: reviewCarrier → config
     // (static label constants, no requires); suites resolve it for real.
     reviewCarrier: 'js/common/reviewCarrier.js',
-    // gh-155: the stale review-carrier sweep — pure end-to-end:
+    // gh-1555: the stale review-carrier sweep — pure end-to-end:
     // reviewLatchSweep → reviewCarrier → config; suites resolve it for real.
     reviewLatchSweep: 'js/common/reviewLatchSweep.js',
     config: 'js/config.js',

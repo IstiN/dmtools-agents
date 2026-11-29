@@ -1,7 +1,7 @@
 /**
- * Unit tests for js/common/reviewLatchSweep.js (gh-155).
+ * Unit tests for js/common/reviewLatchSweep.js (gh-1555).
  *
- * gh-155: an external PR (flutter_agent_harness#2469 live incident) sat 8h in
+ * gh-1555: an external PR (flutter_agent_harness#2469 live incident) sat 8h in
  * review limbo — armed `agent:review` + a STALE `ai_reviewing` carrier whose
  * leg never ran (cancelled run; the stamp/clear both live inside the leg, so
  * a leg killed at the runner level leaks the carrier forever). Every review
@@ -37,7 +37,7 @@ function latchDeps(sink, opts) {
     };
 }
 
-suite('reviewLatchSweep predicates (gh-155 UT-1..2)', function () {
+suite('reviewLatchSweep predicates (gh-1555 UT-1..2)', function () {
     test('carrierPresent: only ai_reviewing counts', function () {
         var m = latchMod();
         assert.equal(m.carrierPresent([]), false);
@@ -61,7 +61,7 @@ suite('reviewLatchSweep predicates (gh-155 UT-1..2)', function () {
     });
 });
 
-suite('reviewLatchSweep planFor (gh-155 UT-3..4)', function () {
+suite('reviewLatchSweep planFor (gh-1555 UT-3..4)', function () {
     test('no carrier → null; live leg → null (the leg owns the carrier)', function () {
         var m = latchMod();
         var sink = { removes: [], comments: [], logs: [] };
@@ -84,7 +84,7 @@ suite('reviewLatchSweep planFor (gh-155 UT-3..4)', function () {
     });
 });
 
-suite('reviewLatchSweep applyPlan (gh-155 UT-5..8)', function () {
+suite('reviewLatchSweep applyPlan (gh-1555 UT-5..8)', function () {
     test('clears the carrier from the PR and every linked issue', function () {
         var m = latchMod();
         var sink = { removes: [], comments: [], logs: [] };
@@ -132,7 +132,7 @@ suite('reviewLatchSweep applyPlan (gh-155 UT-5..8)', function () {
     });
 });
 
-suite('reviewLatchSweep sweep (gh-155 UT-9..10)', function () {
+suite('reviewLatchSweep sweep (gh-1555 UT-9..10)', function () {
     test('multi-PR tick: stale carrier cleared, live leg and carrier-less PRs untouched', function () {
         var m = latchMod();
         var sink = { removes: [], comments: [], logs: [] };

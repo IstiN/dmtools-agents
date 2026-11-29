@@ -17387,7 +17387,7 @@ suite('smAgent: naked-PR reconciliation sweep (gh-1097 IT-1)', function () {
     });
 });
 
-// ── gh-155 — the stale review-carrier sweep (ai_reviewing latch expiry) ─────
+// ── gh-1555 — the stale review-carrier sweep (ai_reviewing latch expiry) ─────
 // Live incident: flutter_agent_harness#2469 (external, human-authored) sat
 // 8+ hours armed `agent:review` + a leaked `ai_reviewing` carrier whose leg
 // never ran (cancelled run — the stamp/clear both live inside the leg, so a
@@ -17395,7 +17395,7 @@ suite('smAgent: naked-PR reconciliation sweep (gh-1097 IT-1)', function () {
 // arming rule skips on the carrier → silent starvation. The sweep runs
 // post-lane on every tick: a carrier with NO active leg run on the head is
 // stale — cleared from the PR + linked issue(s), one audit comment per head.
-suite('smAgent: review-latch sweep (gh-155 IT-1)', function () {
+suite('smAgent: review-latch sweep (gh-1555 IT-1)', function () {
     function latchFixturePr(n, labels, ref, body) {
         return { number: n, state: 'open', draft: false,
             head: { sha: 'sha' + n, ref: ref }, user: { login: 'someone' },
@@ -17408,7 +17408,7 @@ suite('smAgent: review-latch sweep (gh-155 IT-1)', function () {
             items: [],
             prComments: [],
             prList: JSON.stringify([
-                // the gh-155 incident shape: external PR, arm + stale carrier
+                // the gh-1555 incident shape: external PR, arm + stale carrier
                 latchFixturePr(2469, ['agent:review', 'ai_pr_reviewed', 'review-round-1', 'ai_reviewing'], 'feat/addendum-9-gh2391'),
                 // machine PR with the carrier on both anchors (branch-linked issue)
                 latchFixturePr(77, ['ai_reviewing'], 'ai/gh-76')

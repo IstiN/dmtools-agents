@@ -299,7 +299,7 @@ function runNakedPrSweep(deps, repoInfo) {
     return [];
   }
 }
-// gh-155 — the stale review-carrier sweep: an `ai_reviewing` latch whose leg
+// gh-1555 — the stale review-carrier sweep: an `ai_reviewing` latch whose leg
 // never concludes (cancelled run, dead runner) starves the PR forever — every
 // review arming rule skips on the carrier. Runs post-lane (sibling of the
 // naked-PR sweep): a carrier with NO active leg run on the PR head is stale
