@@ -272,6 +272,9 @@ function buildWorkflowDispatchDeps() {
     var rvDeps = buildReworkVerdictsDeps(), pDeps = buildProbesDeps(), d = buildIoDeps();
     d.ruleBudgetRemaining = ruleBudgetRemaining;
     d.resolveHeadSha = resolveHeadShaForRepo;
+    // gh-1558 head-sha leg gate: the gh-798 head-ownership probe pair.
+    d.headWorkflowRunsSafe = function (r, sha) { return validationProbesModule.headWorkflowRunsSafe(pDeps, r, sha); };
+    d.hasActiveLegRun = workflowRunTrackingModule.hasActiveLegRun;
     d.dropOpenPrsCache = tickOrchestratorModule.dropOpenPrsCache;
     d.auditReworkConsumption = function (r, t, l, p) { reworkAndVerdictsModule.auditReworkConsumption(rvDeps, r, t, l, p); };
     d.stampValidationChecks = stampValidationChecksForModule;

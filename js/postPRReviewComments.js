@@ -3060,18 +3060,15 @@ function postErrorCommentQuietly(params, tracker, error) {
     postErrorCommentOnTracker(ticketKey, resolveErrorTracker(params, tracker), error);
 }
 
-/**
- * Top-level failure handler: log, best-effort error comment on the ticket
- * (via the run tracker when one was resolved, else a freshly probed one),
- * and the failure result.
- */
-function reportReviewError(params, tracker, error) {
+/** Top-level failure handler: log, best-effort error comment on the ticket, the gh-1558 carrier clear (fail-open, both anchors), and the failure result. */
+function reportReviewError(params, tracker, error, ctx) {
     console.error('❌ Error in postPRReviewComments:', error);
     try {
         postErrorCommentQuietly(params, tracker, error);
     } catch (commentError) {
         console.error('Failed to post error comment:', commentError);
     }
+    reviewCarrierModule.clearCarrierAfterError(ctx, params, tracker, discoverPullRequest, linkedIssueNumberFromPR);
     return {
         success: false,
         error: error.toString()
@@ -3281,7 +3278,7 @@ function action(params) {
             filterOutcome ? filterOutcome.stats : null);
 
     } catch (error) {
-        return reportReviewError(params, tracker, error);
+        return reportReviewError(params, tracker, error, ctx); // gh-1558: ctx may be undefined (throw preceded buildReviewContext)
     }
 }
 
@@ -3348,6 +3345,7 @@ if (typeof module !== 'undefined' && module.exports) {
         finishPRAnchoredReview,
         addReviewMarkers,
         handleMissingReviewData,
+        reportReviewError,
         runReworkLeg,
         resolveWipLabel,
         buildBitriseEnvVars,
