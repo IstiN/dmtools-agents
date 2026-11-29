@@ -58,6 +58,10 @@ var LAYERS = {
     'rework-on-red-gate-unlatched': 'L2',
     'rework-on-validation-failed': 'L2',
     'sweep-stale-validating': 'L2',
+    // gh-155: the review-twin orphaned-carrier cure — same L2 verdict layer
+    // as its validation sibling (sweep-stale-validating): it only strips a
+    // dead ai_reviewing carrier, never moves a head, never dispatches.
+    'sweep-stale-reviewing': 'L2',
     // L3 dispatch — CI validation arms + the green latch.
     'validate-armed': 'L3',
     'revalidate-armed': 'L3',

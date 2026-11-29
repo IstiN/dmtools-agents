@@ -61,6 +61,29 @@ suite('reviewLatchSweep predicates (gh-1555 UT-1..2)', function () {
     });
 });
 
+suite('reviewLatchSweep markerHead (gh-1555 UT-11..12)', function () {
+    function markerBody(json) {
+        return { body: '<!-- dmtools:review-latch-sweep ' + json + ' -->' };
+    }
+
+    test('valid marker yields its head; non-marker and absent bodies yield null', function () {
+        var m = latchMod();
+        assert.equal(m.markerHead(markerBody('{"pr":1,"issues":[1],"head":"h1"}')), 'h1');
+        assert.equal(m.markerHead({ body: 'plain comment text' }), null);
+        assert.equal(m.markerHead({ body: '' }), null);
+        assert.equal(m.markerHead({}), null);
+        assert.equal(m.markerHead(null), null, 'a null comment never throws');
+    });
+
+    test('malformed marker payloads yield null (never throw)', function () {
+        var m = latchMod();
+        assert.equal(m.markerHead(markerBody('not-json{')), null, 'corrupt JSON');
+        assert.equal(m.markerHead(markerBody('null')), null, 'JSON null payload');
+        assert.equal(m.markerHead(markerBody('{"pr":1}')), null, 'marker without a head');
+        assert.equal(m.markerHead(markerBody('{"pr":1,"head":""}')), null, 'empty head reads as absent');
+    });
+});
+
 suite('reviewLatchSweep planFor (gh-1555 UT-3..4)', function () {
     test('no carrier → null; live leg → null (the leg owns the carrier)', function () {
         var m = latchMod();
