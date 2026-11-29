@@ -161,15 +161,45 @@ function buildQuestionSearchFields(provider, answerField) {
     return ['key', 'summary', 'description', 'status', 'priority', answerField];
 }
 
-function extractLatestCommentAnswer(comments) {
-    var list = Array.isArray(comments) ? comments : [];
-    for (var i = list.length - 1; i >= 0; i--) {
-        var c = list[i];
-        if (c && typeof c.body === 'string' && c.body.trim().length > 0) {
-            return c.body;
+function nonEmptyCommentBody(comment) {
+    if (!comment || typeof comment.body !== 'string') return null;
+    return comment.body.trim().length > 0 ? comment.body : null;
+}
+
+function newestTimestampedAnswer(list) {
+    var best = null;
+    var bestTs = -Infinity;
+    for (var i = 0; i < list.length; i++) {
+        var body = nonEmptyCommentBody(list[i]);
+        if (body === null) continue;
+        var ts = list[i].created ? Date.parse(list[i].created) : NaN;
+        if (isNaN(ts)) continue;
+        if (ts >= bestTs) {
+            bestTs = ts;
+            best = body;
         }
     }
+    return best;
+}
+
+function legacyLastAnswer(list) {
+    for (var i = list.length - 1; i >= 0; i--) {
+        var body = nonEmptyCommentBody(list[i]);
+        if (body !== null) return body;
+    }
     return null;
+}
+
+function extractLatestCommentAnswer(comments) {
+    var list = Array.isArray(comments) ? comments : [];
+    // gh-1550: trackers return comments in different orders (ADO newest-first,
+    // Jira oldest-first). Scanning from the end assumes oldest-first and returns
+    // the OLDEST answer on ADO. When timestamps are available, pick the newest
+    // non-empty comment by `created`; fall back to the legacy last-non-empty
+    // scan only when no comment carries a parsable timestamp.
+    var timestamped = newestTimestampedAnswer(list);
+    if (timestamped !== null) return timestamped;
+    return legacyLastAnswer(list);
 }
 
 function fetchCommentAnswer(tracker, issueKey) {
