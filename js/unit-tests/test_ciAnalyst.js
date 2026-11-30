@@ -156,6 +156,69 @@ suite('ciAnalystContext.action', function() {
     });
 });
 
+// ── ciAnalystPost: customParams/response resolution + open incidents ─────────
+
+suite('ciAnalystPost.param resolution', function() {
+    test('resolveCustomParams: jobParams > params > global > {}', function() {
+        var mod = loadPost();
+        assert.equal(mod.resolveCustomParams({ jobParams: { customParams: { a: 1 } }, customParams: { b: 2 } }).a, 1);
+        assert.equal(mod.resolveCustomParams({ jobParams: {}, customParams: { b: 2 } }).b, 2);
+        assert.equal(mod.resolveCustomParams({}).hasOwnProperty('a'), false);
+        assert.equal(mod.resolveCustomParams(null).hasOwnProperty('b'), false);
+        var withGlobal = loadPost({ customParams: { g: 3 } });
+        assert.equal(withGlobal.resolveCustomParams({}).g, 3);
+        assert.equal(withGlobal.resolveCustomParams(null).g, 3);
+        // falsy jobParams.customParams falls through to params.customParams
+        assert.equal(mod.resolveCustomParams({ jobParams: { customParams: '' }, customParams: { b: 2 } }).b, 2);
+    });
+
+    test('resolveResponseText: jobParams.response > params.response > global response > ""', function() {
+        var mod = loadPost();
+        assert.equal(mod.resolveResponseText({ jobParams: { response: 'a' }, response: 'b' }), 'a');
+        assert.equal(mod.resolveResponseText({ jobParams: {}, response: 'b' }), 'b');
+        assert.equal(mod.resolveResponseText({ jobParams: {}, response: 42 }), '42'); // non-string coerced
+        assert.equal(mod.resolveResponseText({}), '');
+        assert.equal(mod.resolveResponseText(null), '');
+        var withGlobal = loadPost({ response: 'global-response' });
+        assert.equal(withGlobal.resolveResponseText({}), 'global-response');
+        assert.equal(withGlobal.resolveResponseText(null), 'global-response');
+    });
+
+    test('normalizeDryRun (post copy): boolean and string forms', function() {
+        var mod = loadPost();
+        assert.equal(mod.normalizeDryRun(true), true);
+        assert.equal(mod.normalizeDryRun('true'), true);
+        assert.equal(mod.normalizeDryRun('TRUE'), true);
+        assert.equal(mod.normalizeDryRun('True'), true);
+        assert.equal(mod.normalizeDryRun(false), false);
+        assert.equal(mod.normalizeDryRun('false'), false);
+        assert.equal(mod.normalizeDryRun(''), false);
+        assert.equal(mod.normalizeDryRun(null), false);
+        assert.equal(mod.normalizeDryRun(undefined), false);
+        assert.equal(mod.normalizeDryRun('yes'), false);
+    });
+});
+
+suite('ciAnalystPost.resolveOpenIncidents', function() {
+    test('context.openIncidents wins over customParams', function() {
+        var mod = loadPost();
+        var fromContext = [{ number: 41 }];
+        assert.deepEqual(mod.resolveOpenIncidents({ openIncidents: fromContext }, { openIncidents: [{ number: 1 }] }), fromContext);
+        // empty context array falls through to customParams
+        assert.deepEqual(mod.resolveOpenIncidents({ openIncidents: [] }, { openIncidents: [{ number: 2 }] }), [{ number: 2 }]);
+    });
+
+    test('customParams openIncidents: array, JSON string, invalid JSON, garbage, absent', function() {
+        var mod = loadPost();
+        assert.deepEqual(mod.resolveOpenIncidents({}, { openIncidents: [{ number: 3 }] }), [{ number: 3 }]);
+        assert.deepEqual(mod.resolveOpenIncidents({}, { openIncidents: '[{"number":4}]' }), [{ number: 4 }]);
+        assert.deepEqual(mod.resolveOpenIncidents({}, { openIncidents: 'not json' }), []);
+        assert.deepEqual(mod.resolveOpenIncidents({}, { openIncidents: { number: 5 } }), []); // non-array garbage
+        assert.deepEqual(mod.resolveOpenIncidents({}, {}), []);
+        assert.deepEqual(mod.resolveOpenIncidents({}, null), []);
+    });
+});
+
 // ── ciAnalystPost: parsing helpers ───────────────────────────────────────────
 
 suite('ciAnalystPost.parseVerdict', function() {
@@ -243,8 +306,8 @@ suite('ciAnalystPost.context + issue assembly', function() {
         assert.deepEqual(c.workflows, ['ci', 'release']);
         assert.deepEqual(c.previousIncidents, []);
         var junk = loadPost({ file_read: function() { return 'not json'; } });
-        assert.deepEqual(junk.parseContext('x'), { workflows: [], failingRuns: [], newestSha: null, previousIncidents: [] });
-        assert.deepEqual(mod.parseContext(null), { workflows: [], failingRuns: [], newestSha: null, previousIncidents: [] });
+        assert.deepEqual(junk.parseContext('x'), { workflows: [], failingRuns: [], newestSha: null, previousIncidents: [], openIncidents: [] });
+        assert.deepEqual(mod.parseContext(null), { workflows: [], failingRuns: [], newestSha: null, previousIncidents: [], openIncidents: [] });
     });
 
     test('parseContext passes previousIncidents through verbatim', function() {
@@ -351,6 +414,77 @@ suite('ciAnalystPost.context + issue assembly', function() {
         assert.equal(mod.issueUrlOf({ html_url: 'h' }), 'h');
         assert.equal(mod.issueUrlOf({ url: 'u' }), 'u');
         assert.equal(mod.issueUrlOf({}), null);
+    });
+
+    test('issueNumberOf falls back to a numeric id, then a key tail; junk keys yield null', function() {
+        var mod = loadPost();
+        assert.equal(mod.issueNumberOf({ id: 9 }), 9); // numeric id fallback
+        assert.equal(mod.issueNumberOf({}), null); // nothing usable
+        assert.equal(mod.issueNumberOf({ key: 'no-hash-here' }), null); // key without '#'
+        assert.equal(mod.issueNumberOf({ key: 'owner/repo#abc' }), null); // non-numeric tail
+        assert.equal(mod.issueNumberOf({ key: 'owner/repo#' }), null); // empty tail
+    });
+
+    test('resolveOwnerRepo accepts a repo key; malformed strings stay unbound', function() {
+        var mod = loadPost();
+        assert.deepEqual(mod.resolveOwnerRepo({ repo: 'o4/r4' }), { owner: 'o4', repo: 'r4' });
+        assert.deepEqual(mod.resolveOwnerRepo('plain-repo'), { owner: null, repo: null }); // no slash
+        assert.deepEqual(mod.resolveOwnerRepo('owner/'), { owner: null, repo: null }); // empty repo side
+        assert.deepEqual(mod.resolveOwnerRepo('/repo'), { owner: null, repo: null }); // empty owner side
+        assert.deepEqual(mod.resolveOwnerRepo({ repository: '  ' }), { owner: null, repo: null }); // blank object field
+    });
+
+    test('body: follow-up lines keep an already-prefixed #issue; unusable incidents are skipped', function() {
+        var mod = loadPost();
+        var body = mod.buildIssueBody(
+            { verdict: 'repo-fixable', classification: 'c', summary: 's', suspected_cause: 'c' },
+            { failingRuns: [] }, 'owner/repo',
+            [{ issue: '#15', closedByCommit: 'abc1234def' }, null, {}, { closedByCommit: 'abc' }]);
+        assert.contains(body, '- Follows up #15 (closed at abc1234)'); // no double '#'
+        assert.equal(body.match(/Follows up/g).length, 1); // null/empty/no-issue incidents produce no line
+    });
+
+    test('body: work list entries without url/sha degrade to plain labels', function() {
+        var mod = loadPost();
+        var lines = mod.buildWorkList([{ workflow: 'ci' }, { url: 'u', sha: 's1' }]);
+        assert.deepEqual(lines, [
+            '**Work list (live causes in the analyzed run window):**',
+            '',
+            '1. ci @ `n/a`',
+            '2. [workflow run](u) @ `s1`'
+        ]);
+        assert.deepEqual(mod.buildWorkList([]), []);
+        assert.deepEqual(mod.buildWorkList(null), []);
+    });
+
+    test('parseContext: a throwing/empty/non-object context degrades to the empty shape', function() {
+        var empty = { workflows: [], failingRuns: [], newestSha: null, previousIncidents: [], openIncidents: [] };
+        var throwing = loadPost({ file_read: function() { throw new Error('disk gone'); } });
+        assert.deepEqual(throwing.parseContext('ctx.json'), empty);
+        var emptyRaw = loadPost({ file_read: function() { return ''; } });
+        assert.deepEqual(emptyRaw.parseContext('ctx.json'), empty);
+        var nonObject = loadPost({ file_read: function() { return 'null'; } });
+        assert.deepEqual(nonObject.parseContext('ctx.json'), empty);
+        // openIncidents passes through verbatim like previousIncidents
+        var withOpen = loadPost({
+            file_read: function(o) { return o.path === 'ctx.json' ? JSON.stringify({ runs: [], openIncidents: [{ number: 8 }] }) : null; }
+        });
+        assert.deepEqual(withOpen.parseContext('ctx.json').openIncidents, [{ number: 8 }]);
+    });
+
+    test('linked comment: missing verdict fields fall back to placeholders', function() {
+        var mod = loadPost();
+        var comment = mod.buildLinkedComment({ verdict: 'repo-fixable' }, { failingRuns: [] });
+        assert.contains(comment, '(no summary)');
+        assert.contains(comment, '**Suspected cause:** (unknown)');
+        assert.contains(comment, '**Classification:** `unspecified`');
+        assert.notContains(comment, 'New evidence'); // no failing runs -> no evidence block
+        var withEvidence = mod.buildLinkedComment(
+            { verdict: 'repo-fixable', summary: 's', suspected_cause: 'c', classification: 'cl', reason: 'r' },
+            { failingRuns: [{ workflow: 'ci', url: 'u1', sha: 'aa' }, { url: 'u2' }] });
+        assert.contains(withEvidence, '**New evidence — failing runs under this root:**');
+        assert.contains(withEvidence, '- [ci](u1) (sha `aa`)');
+        assert.contains(withEvidence, '- [workflow](u2)'); // label fallback
     });
 });
 
@@ -729,6 +863,132 @@ suite('ciAnalystPost.action routing', function() {
             noReopenCalls(m.calls, 'verdict index ' + i);
         }
     });
+    test('dedupe search args scope to owner/repo when bound, stay global when unbound', function() {
+        var m = postModule({ files: baseFiles() });
+        runAction(m, { verdictLine: VERDICT_OK, dryRun: false, machineAuthor: 'm' });
+        var scoped = m.calls.filter(function(c) { return c.tool === 'github_search_issues'; })[0].args;
+        assert.equal(scoped.workspace, 'owner');
+        assert.equal(scoped.repository, 'repo');
+
+        var unbound = loadPost({
+            file_read: function(o) { return baseFiles()[o.path || o] !== undefined ? baseFiles()[o.path || o] : null; },
+            file_write: function() {},
+            github_search_issues: function(args) { m.calls.push({ tool: 'github_search_issues', args: args }); return { items: [] }; },
+            github_create_issue: function() { return { number: 1 }; },
+            github_add_labels: function() {},
+            github_assign_issue: function() {}
+        });
+        unbound.action({
+            jobParams: {
+                response: responseOf(VERDICT_OK),
+                customParams: { contextPath: 'input/ci_analyst_context.md', dryRun: false, machineAuthor: 'm', targetRepository: '' }
+            }
+        });
+        var global_ = m.calls.filter(function(c) { return c.tool === 'github_search_issues'; });
+        assert.equal(global_[global_.length - 1].args.workspace, undefined);
+        assert.equal(global_[global_.length - 1].args.repository, undefined);
+    });
+
+    test('bare-array search results and failed dedupe searches degrade to create', function() {
+        var calls = [];
+        var post = loadPost({
+            file_read: function(o) { return baseFiles()[o.path || o] !== undefined ? baseFiles()[o.path || o] : null; },
+            file_write: function(o) { calls.push({ tool: 'file_write', args: o }); },
+            // bare array (no .items wrapper)
+            github_search_issues: function() { return [{ number: 3, title: 'unrelated' }]; },
+            github_create_issue: function(args) { calls.push({ tool: 'github_create_issue', args: args }); return { number: 6 }; },
+            github_add_labels: function() {},
+            github_assign_issue: function() {}
+        });
+        var r = post.action({
+            jobParams: {
+                response: responseOf(VERDICT_OK),
+                customParams: { contextPath: 'input/ci_analyst_context.md', dryRun: false, machineAuthor: 'm', targetRepository: 'o/r' }
+            }
+        });
+        assert.equal(r, true);
+        assert.equal(calls.filter(function(c) { return c.tool === 'github_create_issue'; }).length, 1);
+
+        var calls2 = [];
+        var throwing = loadPost({
+            file_read: function(o) { return baseFiles()[o.path || o] !== undefined ? baseFiles()[o.path || o] : null; },
+            file_write: function(o) { calls2.push({ tool: 'file_write', args: o }); },
+            github_search_issues: function() { throw new Error('search down'); },
+            github_create_issue: function() { calls2.push({ tool: 'github_create_issue', args: {} }); return { number: 7 }; },
+            github_add_labels: function() {},
+            github_assign_issue: function() {}
+        });
+        assert.equal(throwing.action({
+            jobParams: {
+                response: responseOf(VERDICT_OK),
+                customParams: { contextPath: 'input/ci_analyst_context.md', dryRun: false, machineAuthor: 'm', targetRepository: 'o/r' }
+            }
+        }), true); // search failure logs and proceeds to create
+        assert.equal(calls2.filter(function(c) { return c.tool === 'github_create_issue'; }).length, 1);
+    });
+
+    test('label/assign tools entirely unavailable: issue still created; missing assignee is LOUD', function() {
+        var calls = [];
+        var post = loadPost({
+            file_read: function(o) { return baseFiles()[o.path || o] !== undefined ? baseFiles()[o.path || o] : null; },
+            file_write: function(o) { calls.push({ tool: 'file_write', args: o }); },
+            github_search_issues: function() { return { items: [] }; },
+            github_create_issue: function() { calls.push({ tool: 'github_create_issue', args: {} }); return { number: 8 }; }
+            // NO github_add_labels, NO github_assign_issue
+        });
+        assert.throws(function() {
+            post.action({
+                jobParams: {
+                    response: responseOf(VERDICT_OK),
+                    customParams: { contextPath: 'input/ci_analyst_context.md', dryRun: false, machineAuthor: 'm', targetRepository: 'o/r' }
+                }
+            });
+        }, 'repo-fixable without any assign tool must fail LOUD (unarmed issue)');
+        var result = writtenResult(calls);
+        assert.equal(result.issueCreated, true);
+        assert.equal(result.assignedTo, undefined);
+        // Realm-agnostic LOUD marker: node harness = "unavailable", dmtools = the
+        // unmocked-tool network guard naming github_assign_issue.
+        assert.ok(/unavailable|github_assign_issue/.test(String(result.assignError)),
+            'the LOUD failure must name the assign problem (tool absent or call failed)');
+
+        var calls2 = [];
+        var needsHuman = loadPost({
+            file_read: function(o) { return baseFiles()[o.path || o] !== undefined ? baseFiles()[o.path || o] : null; },
+            file_write: function(o) { calls2.push({ tool: 'file_write', args: o }); },
+            github_search_issues: function() { return { items: [] }; },
+            github_create_issue: function() { calls2.push({ tool: 'github_create_issue', args: {} }); return { number: 9 }; }
+            // needs-human does not assign — no throw expected
+        });
+        assert.equal(needsHuman.action({
+            jobParams: {
+                response: responseOf(VERDICT_NEEDS_HUMAN),
+                customParams: { contextPath: 'input/ci_analyst_context.md', dryRun: false, machineAuthor: '', targetRepository: 'o/r' }
+            }
+        }), true);
+        assert.equal(JSON.parse(calls2[calls2.length - 1].args.content).issueCreated, true);
+    });
+
+    test('failed label call records labelError but keeps the created issue', function() {
+        var calls = [];
+        var post = loadPost({
+            file_read: function(o) { return baseFiles()[o.path || o] !== undefined ? baseFiles()[o.path || o] : null; },
+            file_write: function(o) { calls.push({ tool: 'file_write', args: o }); },
+            github_search_issues: function() { return { items: [] }; },
+            github_create_issue: function() { return { number: 10 }; },
+            github_add_labels: function() { throw new Error('429 labels'); },
+            github_assign_issue: function() {}
+        });
+        assert.equal(post.action({
+            jobParams: {
+                response: responseOf(VERDICT_OK),
+                customParams: { contextPath: 'input/ci_analyst_context.md', dryRun: false, machineAuthor: 'm', targetRepository: 'o/r' }
+            }
+        }), true);
+        var result = writtenResult(calls);
+        assert.equal(result.issueCreated, true);
+        assert.ok(String(result.labelError).indexOf('429') !== -1);
+    });
 });
 
 // ── v0.0.3 linkage: same root cause comments on the OPEN issue ──────────────
@@ -881,5 +1141,10 @@ suite('ciAnalystPost.action linkage (v0.0.3)', function() {
         assert.equal(mod.isOpenIncident(open, 22), true);
         assert.equal(mod.isOpenIncident(open, 99), false);
         assert.equal(mod.isOpenIncident(null, 41), false);
+        assert.equal(mod.isOpenIncident(undefined, 41), false);
+        assert.equal(mod.isOpenIncident(open, null), false);
+        assert.equal(mod.isOpenIncident(open, undefined), false);
+        assert.equal(mod.isOpenIncident([{}], 41), false); // item without a number
+        assert.equal(mod.isOpenIncident([null], 41), false); // null item tolerated
     });
 });

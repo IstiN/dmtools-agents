@@ -46,21 +46,29 @@ function normalizeDryRun(value) {
 
 /** Read the context file: try the path as given, then relative to the repo root. */
 function readContextFile(contextPath, workingDirectory) {
-    var content = file_read({ path: contextPath });
-    if (content !== null && content !== undefined && String(content).length > 0) return String(content);
+    /** file_read wrapper: null on absence AND on throw (best effort). */
+    function tryRead(path) {
+        var content = file_read({ path: path });
+        if (content === null || content === undefined || String(content).length === 0) return null;
+        return String(content);
+    }
+    var content = tryRead(contextPath);
+    if (content !== null) return content;
     if (workingDirectory && contextPath && contextPath.indexOf('/') !== 0) {
-        var joined = workingDirectory + '/' + contextPath;
-        content = file_read({ path: joined });
-        if (content !== null && content !== undefined && String(content).length > 0) return String(content);
+        content = tryRead(workingDirectory + '/' + contextPath);
+        if (content !== null) return content;
     }
     return null;
 }
 
 function action(params) {
-    // The engine injects the repo root as the top-level `workingDirectory`
-    // global (CliAgent extra globals); a test harness may pass params.workingDirectory.
-    var workDir = (typeof workingDirectory !== 'undefined' && workingDirectory) ? String(workingDirectory) : null;
-    if (params && params.workingDirectory) workDir = String(params.workingDirectory);
+    /** The engine injects the repo root as the top-level `workingDirectory`
+     * global (CliAgent extra globals); a test harness may pass params.workingDirectory. */
+    function resolveWorkDir(params) {
+        if (params && params.workingDirectory) return String(params.workingDirectory);
+        return (typeof workingDirectory !== 'undefined' && workingDirectory) ? String(workingDirectory) : null;
+    }
+    var workDir = resolveWorkDir(params);
     var custom = resolveCustomParams(params);
 
     var contextPath = custom.contextPath;
