@@ -57,7 +57,7 @@ First line of `outputs/response.md`, strict JSON:
 - `verdict` — the routing key: `repo-fixable`, `needs-human`, `noise`.
 - `classification` — open value list: `test_regression`/`build_break`/`config_error` (repo-fixable); `workflow_infra`/`infra`/`token`/`flaky`/`external_dependency` (needs-human); `network_flake`/`runner_infra`/`cancelled`/`stale_red_sha_reset`/`rate_limit`/`intentional_red` (noise). The list is open — pick the most precise tag.
 
-A legacy v0.0.1 line carrying only `"repo-fixable": true|false` is still accepted
+A legacy boolean line carrying only `"repo-fixable": true|false` is still accepted
 (true → repo-fixable, false → noise).
 
 ## Routing (post action)
