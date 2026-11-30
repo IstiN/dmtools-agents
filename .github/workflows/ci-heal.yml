@@ -31,12 +31,23 @@ env:
   # probe (--branch), the HEAD comparison and every anchor check. Swap to
   # 'master' (or anything else) for repos whose default line differs.
   MONITORED_BRANCH: 'main'
-  # MVP scope: probe ONLY the lane that carries the main-branch health
-  # signal. quality.yml runs on every merge (merge-bot completion).
-  HEAL_ALLOW_MONITORED: 'quality.yml'
-  # Belt: never probe the loop itself, the factory conveyor or dispatch-only
-  # release/doc machinery (the allow-list already excludes them).
-  HEAL_EXCLUDE_MONITORED: 'ci-heal.yml ai-teammate.yml machine-sm.yml machine-merge.yml merge-trigger.yml factory-sm-kicker.yml factory-probe.yml agent-pack-release-kicker.yml agent-pack-release.yml agent-docs.yml pages.yml sm-merge-guard.yml'
+  # Default discovery = EVERY repo workflow, so the heal loop watches all
+  # main-anchored lanes (quality, pack release builds, docs, pages) — not
+  # only tests. HEAL_ALLOW_MONITORED stays empty on purpose.
+  HEAL_ALLOW_MONITORED: ''
+  # Excluded: only lanes that CANNOT be a main-branch health signal —
+  # conveyor/dev machinery driven by PR and issue events (their heads are PR
+  # branches, never the monitored line), the loop itself, and tick/trigger
+  # machinery whose failures are schedule/token noise (watched by
+  # factory-backstop-watch, not by a CI-failure analyst).
+  # Excluded: ci-heal.yml (the loop itself)
+  #            ai-teammate.yml (dev lane; issue-assignment driven)
+  #            machine-sm.yml, machine-merge.yml, merge-trigger.yml,
+  #            sm-merge-guard.yml (PR/label conveyor legs)
+  #            factory-sm-kicker.yml, factory-probe.yml,
+  #            agent-pack-release-kicker.yml (tick/trigger machinery;
+  #            agent-pack-release.yml itself IS monitored)
+  HEAL_EXCLUDE_MONITORED: 'ci-heal.yml ai-teammate.yml machine-sm.yml machine-merge.yml merge-trigger.yml factory-sm-kicker.yml factory-probe.yml agent-pack-release-kicker.yml sm-merge-guard.yml'
   # The login that arms a dev leg here (ai-teammate gates on issues assigned
   # to it). Override the config.js comma-list to keep assignment single-valued.
   MACHINE_AUTHOR: 'ai-teammate'
