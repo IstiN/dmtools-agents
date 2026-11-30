@@ -132,6 +132,16 @@ This document describes every agent in the `agents/` directory: what ticket it h
 - **Status moves**: `Solution Architecture` → `Ready For Development`
 - **Next**: `story_development` (optional auto-start) or SM rule 7
 
+#### `figma_designer.json` — UI screen design in Figma
+- **ContextId**: `figma_designer`
+- **Ticket type**: any ticket with a UI aspect (not in default `sm.json` — dispatch via a project rule, `localExecution: true`)
+- **Pre-actions**: `requireTicket.js`
+- **Post-action**: none (comment only)
+- **Outputs**: `outputs/figma_design.json` (manifest), `outputs/response.md` (comment with Figma deep links)
+- **Conditional prompts**: `figmaBridge` (`isFigmaPluginBridgeAvailable.js`) injects the canvas-editing contract only when the Figma plugin bridge is connected; otherwise wireframes in read-only mode
+- **Status moves**: —
+- **Next**: —
+
 ### Development
 
 #### `story_development.json` — Implement Story
