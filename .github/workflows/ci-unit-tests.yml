@@ -1,0 +1,57 @@
+# Unit-tests lane — the self-heal health signal for this repository.
+#
+# Runs the standalone GraalJS suite (dmtools run js/unit-tests/run_all.json,
+# 11037 tests, all dmtools globals mocked — no services touched).
+#
+# workflow_dispatch only: the self-heal probe needs >= 2 completed runs on the
+# monitored branch to judge a streak, so dispatch it after merges that touch
+# js/ or prompts/ (the factory conveyor or a human — one command:
+#   gh workflow run ci-unit-tests.yml
+# ). The ci-heal probe watches this lane via HEAL_ALLOW_MONITORED.
+name: Unit Tests
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-unit-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  unit-tests:
+    name: unit-tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install factory kit + dmtools CLI
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          DMTOOLS_VERSION: latest
+          DMTOOLS_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          KIT="$RUNNER_TEMP/factory-kit"
+          git init -q "$KIT"
+          git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
+          git -C "$KIT" fetch -q --depth 1 origin main
+          git -C "$KIT" checkout -q FETCH_HEAD
+          if [ "${DMTOOLS_VERSION}" = "latest" ]; then
+            export DMTOOLS_VERSION="$(gh release view --repo epam/dmtools-dart --json tagName --jq .tagName)"
+            echo "dmtools CLI: latest resolved to ${DMTOOLS_VERSION}"
+          fi
+          # FACTORY_ROOT: this checkout IS dmtools-agents and carries setup/.
+          export FACTORY_ROOT="$GITHUB_WORKSPACE"
+          bash "$KIT/scripts/install-dmtools-cli.sh"
+          echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
+
+      - name: Run the standalone suite
+        run: |
+          set -euo pipefail
+          dmtools run js/unit-tests/run_all.json
