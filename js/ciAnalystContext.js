@@ -44,7 +44,13 @@ function normalizeDryRun(value) {
 function readContextFile(contextPath, workingDirectory) {
     /** file_read wrapper: null on absence AND on throw (best effort). */
     function tryRead(path) {
-        var content = file_read({ path: path });
+        var content;
+        try {
+            content = file_read({ path: path });
+        } catch (readErr) {
+            console.error('ci_analyst: context read failed at "' + path + '" (' + readErr + ')');
+            return null;
+        }
         if (content === null || content === undefined || String(content).length === 0) return null;
         return String(content);
     }

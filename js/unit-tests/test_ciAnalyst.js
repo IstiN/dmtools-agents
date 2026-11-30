@@ -139,6 +139,39 @@ suite('ciAnalystContext.action', function() {
         assert.equal(r && r.success, false);
     });
 
+    test('a THROWING file_read backend degrades to null; action reports the business failure (no throw escapes)', function() {
+        var mod = loadContext({
+            file_read: function() { throw new Error('EACCES: permission denied'); },
+            file_write: function() {}
+        });
+        assert.equal(mod.readContextFile('ctx/locked.json', '/repo'), null); // throw-guard contract, not an exception
+        var r = mod.action({ jobParams: { customParams: { contextPath: 'ctx/locked.json' } }, workingDirectory: '/repo' });
+        assert.equal(r && r.success, false); // documented business failure, engine skips the CLI run
+        assert.ok(String(r && r.error).indexOf('not readable') !== -1);
+    });
+
+    test('a throwing first read still tries the repo-root fallback path', function() {
+        var mod = loadContext({
+            file_read: function(opts) {
+                if (opts.path === 'ctx/flaky.json') throw new Error('transient backend error');
+                return opts.path === '/repo/ctx/flaky.json' ? '{"runs":[]}' : null;
+            },
+            file_write: function() {}
+        });
+        assert.equal(mod.readContextFile('ctx/flaky.json', '/repo'), '{"runs":[]}'); // best effort continues
+        // and the full action succeeds through the fallback:
+        var staged = {};
+        var mod2 = loadContext({
+            file_read: function(opts) {
+                if (opts.path === 'ctx/flaky.json') throw new Error('transient backend error');
+                return opts.path === '/repo/ctx/flaky.json' ? '{"runs":[]}' : null;
+            },
+            file_write: function(opts) { staged[opts.path] = opts.content; }
+        });
+        assert.equal(mod2.action({ jobParams: { customParams: { contextPath: 'ctx/flaky.json' } }, workingDirectory: '/repo' }), true);
+        assert.equal(staged['input/ci_analyst_context.md'], '{"runs":[]}');
+    });
+
     test('resolves a repo-root-relative path when the bare path misses', function() {
         var written = {};
         var mod = loadContext({
