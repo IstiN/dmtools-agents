@@ -6,6 +6,7 @@ Always read these files first if present:
 - `request.md` — ticket summary, description, acceptance criteria, links (including Figma links)
 - `comments.md` — discussion and prior decisions
 - `existing_questions.json` — clarification Q&A. A confirmed `answer` (or an explicit final **Decision:** in `description`) is binding: use the exact values it specifies for any screen element it concerns, and add `(see [TICKET-KEY])` next to the related design decision in `response.md`. Never invent an answer for an open question — list it under "Assumptions & open questions".
+- `figma_designer_params.json` — the project's design target: `designFileKey` (use when the ticket has no Figma link), `teamProjectUrl` (team-level URL for top-down resolution), `defaultPlatform` (`desktop` | `mobile` | `tablet`, applies when the ticket does not state a platform). Empty values are valid — fall back as documented in the workflow.
 - any other files in the input folder — attachments, screenshots, exported designs, references
 
 **CRITICAL: Read ALL files in the input folder, including images.**
@@ -14,7 +15,7 @@ List the input folder with `ls -la input/*/` and read every file found:
 - Images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`): **view them** — they may be mockups or screenshots that define the layout you must follow.
 
 **Investigate before drawing.**
-1. Every Figma link in `request.md`, comments or project config is a primary source: open it (`figma_get_file_structure` → `figma_get_layers` → `figma_download_image_of_file`, see `instructions/common/media_handling.md`) and reuse its components, tokens and spacing. Do not design in a vacuum when a design system is reachable.
+1. Every Figma link in `request.md` or comments is a primary source: open it (`figma_get_file_structure` → `figma_get_layers` → `figma_download_image_of_file`, see `instructions/common/media_handling.md`) and reuse its components, tokens and spacing. Do not design in a vacuum when a design system is reachable. When the ticket has no link, use `designFileKey` / `teamProjectUrl` from `figma_designer_params.json` as the entry point.
 2. Check `dmtools figma_plugin_status`. If `pluginConnected` is `true` and the "Figma canvas editing" section is present in this prompt, you are expected to **create the screens in Figma** with `figma_execute_actions`. If it is `false`, you cannot edit the canvas — produce detailed wireframes in `response.md` instead and set `"mode": "read-only"` in the manifest. Never claim a frame was created unless `figma_execute_actions` returned its id.
 3. Derive the screen list (entry, main flow, success, error, empty, loading) from the acceptance criteria. Each screen gets its own frame named `<Screen> / <state>`.
 

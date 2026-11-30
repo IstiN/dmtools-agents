@@ -2,9 +2,9 @@
 
 ```mermaid
 flowchart TD
-    S1["1. Read input/<KEY>/: request.md, comments.md, existing_questions.json,<br/>attachments & images (view them)"]
-    S2["2. Resolve design context<br/>Figma links in ticket / project config<br/>→ figma_get_file_structure / figma_get_layers /<br/>figma_get_library_components / figma_download_image_of_file"]
-    S3["3. Scope screens & states<br/>entry, main flow, success, error, empty;<br/>platform from ticket or project config"]
+    S1["1. Read input/<KEY>/: request.md, comments.md, existing_questions.json,<br/>figma_designer_params.json, attachments & images (view them)"]
+    S2["2. Resolve design context<br/>Figma links in ticket, else designFileKey / teamProjectUrl<br/>from figma_designer_params.json<br/>→ figma_get_file_structure / figma_get_layers /<br/>figma_get_library_components / figma_download_image_of_file"]
+    S3["3. Scope screens & states<br/>entry, main flow, success, error, empty;<br/>platform from ticket, else defaultPlatform"]
     S4{"4. Bridge available?<br/>figma_plugin_status.pluginConnected"}
     S5["5a. Bridge: create page/section,<br/>build parent-first in batches ≤30,<br/>verify each screen via selection + image download"]
     S6["5b. Read-only: write structured wireframes<br/>(ASCII + layout spec) into response.md,<br/>set mode: read-only in manifest"]
@@ -18,11 +18,11 @@ flowchart TD
 
 ## Step details
 
-**1 — Context.** Same reading discipline as every content agent: read every file in the input folder, view images, honour confirmed answers in `existing_questions.json` (exact values, never defaults). Never fabricate UI copy that the ticket or its linked design already specifies.
+**1 — Context.** Same reading discipline as every content agent: read every file in the input folder, view images, honour confirmed answers in `existing_questions.json` (exact values, never defaults). Never fabricate UI copy that the ticket or its linked design already specifies. `figma_designer_params.json` carries the project's design target (`designFileKey`, `teamProjectUrl`, `defaultPlatform`) — empty values are normal and mean "fall back".
 
-**2 — Design context.** Follow `instructions/common/media_handling.md` for image downloads. If a team/project Figma URL is configured but no file matches the feature, say so explicitly in `response.md` instead of skipping silently.
+**2 — Design context.** Follow `instructions/common/media_handling.md` for image downloads. Entry point priority: Figma link on the ticket → `designFileKey` → `teamProjectUrl` (top-down via `figma_list_team_projects` → `figma_list_project_files`). If a team/project Figma URL is configured but no file matches the feature, say so explicitly in `response.md` instead of skipping silently.
 
-**3 — Scope.** Derive the screen list from the ticket's acceptance criteria and user flow. Decide platform (web desktop / mobile / both) from the ticket; when unclear, design desktop first and note the assumption. Target file: the one linked on the ticket, else the file named in project config; if neither exists and the bridge is connected, use the currently open file (read it via `figma_get_selection`) and record `fileName` in the manifest.
+**3 — Scope.** Derive the screen list from the ticket's acceptance criteria and user flow. Decide platform (web desktop / mobile / tablet) from the ticket; when unclear, use `defaultPlatform` from `figma_designer_params.json` and note the assumption. Target file: the one linked on the ticket, else `designFileKey`; if neither exists and the bridge is connected, use the currently open file (read it via `figma_get_selection`) and record `fileName` in the manifest.
 
 **4 — Bridge preflight.** Run `dmtools figma_plugin_status`. Only proceed with canvas editing when `pluginConnected: true` **and** the bridge instructions (`instructions/figma_designer/figma_bridge_actions.md`) are present in this prompt. If the ticket requires a real design and neither path is possible, write `outputs/blocked.json`.
 

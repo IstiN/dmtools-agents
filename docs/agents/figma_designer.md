@@ -24,6 +24,8 @@ No tracker field is written and no status transition is performed; the agent onl
 - `figma.teamProjectUrl` — team-level Figma URL for top-down resolution (`figma_list_team_projects` → `figma_list_project_files`) when only a team link is known.
 - `figma.defaultPlatform` — `desktop` (default) | `mobile` | `tablet` — used when the ticket does not state a platform.
 
+`preCliJSAction` (`js/figmaDesignerContext.js`) stages these into `input/figma_designer_params.json`, which the prompt and workflow read by name — `customParams` are a JS-runtime surface and never reach the CLI prompt on their own.
+
 ## Conditional prompt sections
 
 - `figmaBridge` (`js/conditions/isFigmaPluginBridgeAvailable.js`) — injects `instructions/figma_designer/figma_bridge_actions.md` only when `dmtools figma_plugin_status` reports the plugin connected, so runs without the bridge never attempt canvas edits.

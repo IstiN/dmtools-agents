@@ -58,6 +58,7 @@ function isFigmaPluginBridgeAvailable() {
 }
 
 function action() {
+    // Intentionally ignores params/workingDirectory: the probe is a cwd-independent loopback check.
     return isFigmaPluginBridgeAvailable();
 }
 

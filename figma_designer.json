@@ -14,6 +14,7 @@
     "skipAIProcessing": true,
     "alwaysPostComments": true,
     "preJSAction": "agents/js/requireTicket.js",
+    "preCliJSAction": "agents/js/figmaDesignerContext.js",
     "customParams": {
       "figma": {
         "designFileKey": "",
