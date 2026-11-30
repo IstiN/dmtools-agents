@@ -71,4 +71,15 @@ suite('isFigmaPluginBridgeAvailable condition', function () {
         assert.equal(mod.isPluginConnected({ pluginConnected: true, running: false }), false);
         assert.equal(mod.isPluginConnected(null), false);
     });
+
+    test('extractJson: pure JSON, JSON embedded in noise, and non-JSON all resolve without throwing', function () {
+        var mod = loadCondition();
+        assert.equal(mod.extractJson(null), null);
+        assert.equal(mod.extractJson(undefined), null);
+        assert.equal(mod.extractJson('   '), null);
+        assert.deepEqual(mod.extractJson('{"running":true}'), { running: true });
+        assert.deepEqual(mod.extractJson('[INFO] x\n{"a":1}\n[INFO] y'), { a: 1 });
+        assert.equal(mod.extractJson('bridge not configured'), null);
+        assert.equal(mod.extractJson('{not json'), null);
+    });
 });

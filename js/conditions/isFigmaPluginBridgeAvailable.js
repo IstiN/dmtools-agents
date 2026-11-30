@@ -22,15 +22,22 @@
 
 var STATUS_COMMAND = 'dmtools figma_plugin_status';
 
+function tryParse(s) {
+    try { return JSON.parse(s); } catch (e) { return undefined; }
+}
+
+/**
+ * Accepts pure JSON or the outermost `{...}` embedded in log noise; null when nothing parses.
+ */
 function extractJson(text) {
-    if (text === null || text === undefined) return null;
-    var s = String(text).trim();
-    if (!s) return null;
-    try { return JSON.parse(s); } catch (e) { /* not pure JSON — scan below */ }
+    var s = text === null || text === undefined ? '' : String(text).trim();
+    var whole = tryParse(s);
+    if (whole !== undefined) return whole;
     var start = s.indexOf('{');
     var end = s.lastIndexOf('}');
     if (start === -1 || end <= start) return null;
-    try { return JSON.parse(s.slice(start, end + 1)); } catch (e) { return null; }
+    var embedded = tryParse(s.slice(start, end + 1));
+    return embedded === undefined ? null : embedded;
 }
 
 function isPluginConnected(status) {
