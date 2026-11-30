@@ -90,7 +90,7 @@ post action structurally never calls a reopen/update-issue API.
 - `outputs/response.md` — verdict JSON line + human-readable per-run explanation with the enumerated live-cause work list (always).
 - `outputs/ci_analyst_result.json` — `{dryRun, verdictParsed, verdict, repo-fixable, classification?, issueCreated, duplicate, issueUrl?, issueNumber?, labels?, assignedTo?, needsHuman?, success?:false, error?/assignError?}`.
 
-## Prompt structure (v0.0.6)
+## Prompt structure
 
 `prompts/ci_analyst.md` is platform-neutral (no tracker/SCM brand names) and
 self-contained: Persona → **Hard rules** (classify-never-fix; zero side effects;
