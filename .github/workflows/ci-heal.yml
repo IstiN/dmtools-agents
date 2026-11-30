@@ -441,14 +441,6 @@ jobs:
           echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
 
-      - name: Compile the analyst pack (this repo is the source)
-        if: steps.anchors.outputs.todo != '' || steps.legs.outputs.found == 'true'
-        run: |
-          set -euo pipefail
-          mkdir -p .dmtools/packs
-          dmtools compile ci_analyst.json --version 0.0.7 --out .dmtools/packs
-          ls -la .dmtools/packs/
-
       - name: Run ci_analyst agent pack
         if: steps.anchors.outputs.todo != '' || steps.legs.outputs.found == 'true'
         env:
