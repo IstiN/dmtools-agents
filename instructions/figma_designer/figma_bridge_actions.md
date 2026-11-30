@@ -6,8 +6,12 @@ Canvas nodes **cannot** be edited through the Figma REST API. dmtools exposes ed
 
 ## CLI invocation
 
+Pass the JSON payload either through **stdin (heredoc)** or inline with **`--data`** — both are equivalent; prefer `--data` when a CLI build does not read stdin (symptom: `expectedFileName is required` although the payload was sent):
+
 ```bash
 dmtools figma_plugin_status            # { running, pluginConnected, lastPluginPoll, busy? }
+
+# form A — heredoc on stdin
 dmtools figma_get_selection <<EOF
 { "expectedFileName": "<exact open file name>" }
 EOF
@@ -17,6 +21,10 @@ dmtools figma_execute_actions <<EOF
   "actions": [ { "type": "create_node", "nodeType": "frame", "properties": { "name": "Login / Desktop" } } ]
 }
 EOF
+
+# form B — inline JSON (single line; shell-quote the whole payload)
+dmtools figma_get_selection --data '{"expectedFileName":"<exact open file name>"}'
+dmtools figma_execute_actions --data '{"expectedFileName":"<exact open file name>","actions":[{"type":"create_node","nodeType":"frame","properties":{"name":"Login / Desktop"}}]}'
 ```
 
 - `expectedFileName` must match the open Figma file name **exactly** (names are not unique — confirm the right document is open with the user / ticket first).
