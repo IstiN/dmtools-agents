@@ -635,5 +635,18 @@
       "source": "",
       "model": "glm-5.3-flash"
     }
+  ],
+  "pr-1567": [
+    {
+      "leg": "review",
+      "at": "2026-11-30T03:30:17Z",
+      "prompt": 98432,
+      "completion": 22117,
+      "total": 120549,
+      "cacheRead": 2221504,
+      "requests": 34,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    }
   ]
 }
