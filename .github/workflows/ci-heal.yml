@@ -31,10 +31,9 @@ env:
   # probe (--branch), the HEAD comparison and every anchor check. Swap to
   # 'master' (or anything else) for repos whose default line differs.
   MONITORED_BRANCH: 'main'
-  # MVP scope: probe ONLY the lanes that carry a real health signal here.
-  # quality.yml runs on every merge (merge-bot completion); ci-unit-tests.yml
-  # is the 11037-test suite lane (dispatch-only).
-  HEAL_ALLOW_MONITORED: 'quality.yml ci-unit-tests.yml'
+  # MVP scope: probe ONLY the lane that carries the main-branch health
+  # signal. quality.yml runs on every merge (merge-bot completion).
+  HEAL_ALLOW_MONITORED: 'quality.yml'
   # Belt: never probe the loop itself, the factory conveyor or dispatch-only
   # release/doc machinery (the allow-list already excludes them).
   HEAL_EXCLUDE_MONITORED: 'ci-heal.yml ai-teammate.yml machine-sm.yml machine-merge.yml merge-trigger.yml factory-sm-kicker.yml factory-probe.yml agent-pack-release-kicker.yml agent-pack-release.yml agent-docs.yml pages.yml sm-merge-guard.yml'

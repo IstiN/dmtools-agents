@@ -61,5 +61,3 @@ __pycache__/
 # local dev artifacts
 .idea/
 coverage/
-# compiled packs are consumer artifacts — built at runtime by ci-heal or by release jobs
-.dmtools/packs/
