@@ -269,6 +269,10 @@ var REAL_COMMON_MODULES = {
     config: 'js/config.js',
     wipSquash: 'js/common/wipSquash.js',
     ciClassification: 'js/common/ciClassification.js',
+    // ci-analyst dedup: customParams/dryRun primitives shared by the context
+    // pre-action and the issue-filing post action — pure module (the realm's
+    // injected `customParams` global rides in as a parameter), loaded for real.
+    ciAnalystParams: 'js/common/ciAnalystParams.js',
     // gh-1493: the terminal-signal delivery helpers are pure (no requires);
     // suites shim developBugAndCreatePR's siblings but resolve these for real.
     terminalDelivery: 'js/common/terminalDelivery.js'

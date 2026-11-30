@@ -41,14 +41,13 @@ var SKIP_LABEL = 'agent:skip';
 var VERDICT_CLASSES = ['repo-fixable', 'needs-human', 'noise'];
 var VERDICT_LEGACY_ALIASES = { 'adequate': 'repo-fixable' }; // v0.0.1..0.0.4 string verdict
 var VERDICT_KEYS = ['verdict', 'classification', 'reason', 'summary', 'suspected_cause', 'suggestedFix', 'adequate'];
+var ciAnalystParams = require('./common/ciAnalystParams.js');
 
 // ── customParams / response resolution (postBugCreation.js pattern) ──────────
 
+/** Delegates to the shared module; passes this realm's injected global. */
 function resolveCustomParams(params) {
-    if (params && params.jobParams && params.jobParams.customParams) return params.jobParams.customParams;
-    if (params && params.customParams) return params.customParams;
-    if (typeof customParams !== 'undefined' && customParams) return customParams;
-    return {};
+    return ciAnalystParams.resolveCustomParams(params, typeof customParams !== 'undefined' ? customParams : undefined);
 }
 
 function resolveResponseText(params) {
@@ -58,10 +57,9 @@ function resolveResponseText(params) {
     return '';
 }
 
+/** Delegates to the shared module (identical normalization in the context pre-action). */
 function normalizeDryRun(value) {
-    if (value === true) return true;
-    if (value === false || value === null || value === undefined || value === '') return false;
-    return String(value).toLowerCase() === 'true';
+    return ciAnalystParams.normalizeDryRun(value);
 }
 
 /** "owner/repo" | {repository|repo|full_name:"owner/repo"} | "" -> {owner, repo} (either may stay null). */
@@ -288,6 +286,13 @@ function isOpenIncident(openIncidents, number) {
     return false;
 }
 
+/** One bulleted failing-run evidence line (shared by the linked comment and the issue body). */
+function failingRunLine(run) {
+    var label = run.workflow || 'workflow';
+    var sha = run.sha ? ' (sha `' + run.sha + '`)' : '';
+    return '- [' + label + '](' + run.url + ')' + sha;
+}
+
 function buildLinkedComment(verdict, context) {
     /** Failing-run evidence block for the linked comment. */
     function pushLinkedEvidence(lines, context) {
@@ -295,10 +300,7 @@ function buildLinkedComment(verdict, context) {
         lines.push('');
         lines.push('**New evidence — failing runs under this root:**');
         for (var i = 0; i < context.failingRuns.length; i++) {
-            var run = context.failingRuns[i];
-            var label = run.workflow || 'workflow';
-            var sha = run.sha ? ' (sha `' + run.sha + '`)' : '';
-            lines.push('- [' + label + '](' + run.url + ')' + sha);
+            lines.push(failingRunLine(context.failingRuns[i]));
         }
     }
     var lines = [];
@@ -382,10 +384,7 @@ function buildIssueBody(verdict, context, targetRepository, previousIncidents) {
         if (context.failingRuns.length === 0) return;
         lines.push('**Failing runs:**');
         for (var i = 0; i < context.failingRuns.length; i++) {
-            var run = context.failingRuns[i];
-            var label = run.workflow || 'workflow';
-            var sha = run.sha ? ' (sha `' + run.sha + '`)' : '';
-            lines.push('- [' + label + '](' + run.url + ')' + sha);
+            lines.push(failingRunLine(context.failingRuns[i]));
         }
         lines.push('');
         var workList = buildWorkList(context.failingRuns);

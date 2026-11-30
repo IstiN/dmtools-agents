@@ -27,21 +27,17 @@
 
 var CI_CONTEXT_TARGET = 'input/ci_analyst_context.md';
 var CI_PARAMS_TARGET = 'input/ci_analyst_params.json';
+var ciAnalystParams = require('./common/ciAnalystParams.js');
 
 /** customParams live on jobParams in JSRunner runs and as a top-level global
- *  in CliAgent runs — resolve both (postBugCreation.js pattern). */
+ *  in CliAgent runs — delegates to the shared module with this realm's global. */
 function resolveCustomParams(params) {
-    if (params && params.jobParams && params.jobParams.customParams) return params.jobParams.customParams;
-    if (params && params.customParams) return params.customParams;
-    if (typeof customParams !== 'undefined' && customParams) return customParams;
-    return {};
+    return ciAnalystParams.resolveCustomParams(params, typeof customParams !== 'undefined' ? customParams : undefined);
 }
 
-/** dryRun arrives as a boolean or a string flag — normalize to a real boolean. */
+/** dryRun arrives as a boolean or a string flag — delegates to the shared module. */
 function normalizeDryRun(value) {
-    if (value === true) return true;
-    if (value === false || value === null || value === undefined || value === '') return false;
-    return String(value).toLowerCase() === 'true';
+    return ciAnalystParams.normalizeDryRun(value);
 }
 
 /** Read the context file: try the path as given, then relative to the repo root. */
