@@ -57,3 +57,6 @@ __pycache__/
 # pre-commit quality gate local tool & baseline cache
 .cache/
 
+
+# local dev artifacts
+.idea/
