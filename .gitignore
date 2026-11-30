@@ -60,4 +60,3 @@ __pycache__/
 
 # local dev artifacts
 .idea/
-coverage/

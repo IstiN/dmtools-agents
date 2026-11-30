@@ -47,7 +47,7 @@ env:
   #            factory-sm-kicker.yml, factory-probe.yml,
   #            agent-pack-release-kicker.yml (tick/trigger machinery;
   #            agent-pack-release.yml itself IS monitored)
-  HEAL_EXCLUDE_MONITORED: 'ci-heal.yml ai-teammate.yml machine-sm.yml machine-merge.yml merge-trigger.yml factory-sm-kicker.yml factory-probe.yml agent-pack-release-kicker.yml sm-merge-guard.yml'
+  HEAL_EXCLUDE_MONITORED: 'ci-heal.yml ai-teammate.yml machine-sm.yml machine-merge.yml merge-trigger.yml factory-sm-kicker.yml factory-probe.yml sm-merge-guard.yml'
   # The login that arms a dev leg here (ai-teammate gates on issues assigned
   # to it). Override the config.js comma-list to keep assignment single-valued.
   MACHINE_AUTHOR: 'ai-teammate'

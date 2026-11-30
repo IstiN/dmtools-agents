@@ -1,7 +1,6 @@
 # ci_analyst
 
-CI failure analyst leg — the first stage of the CI self-heal loop (state machine
-v2.3). It reads a prepared CI context file, classifies the failing workflow runs
+CI failure analyst leg — the first stage of the CI self-heal loop state machine. It reads a prepared CI context file, classifies the failing workflow runs
 with a three-way routing verdict — **repo-fixable** (root cause is in tracked repo files — a PR can close it; the repair agent gets
 an assigned work item), **needs-human** (infra/token/flaky, unassigned escalation
 issue), **noise** (silent close) — and emits a strict verdict JSON. The post
@@ -46,7 +45,7 @@ descendants (git compare) BEFORE the leg runs; the analyst treats failing runs a
 or below a `closedByCommit` as that incident's history (stale for the same cause)
 and only SHAs strictly newer than all closure commits as live evidence.
 
-## Verdict contract (v2.3)
+## Verdict contract
 
 First line of `outputs/response.md`, strict JSON:
 
