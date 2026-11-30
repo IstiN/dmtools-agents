@@ -113,29 +113,33 @@ function parseVerdict(responseText) {
         if (line.length < 2 || line.charAt(0) !== '{' || line.charAt(line.length - 1) !== '}') continue;
         if (line.indexOf('"verdict"') === -1 && line.indexOf('"adequate"') === -1 && line.indexOf('"repo-fixable"') === -1) continue;
         try {
-            var parsed = JSON.parse(line);
-            var verdictClass = resolveVerdictClass(parsed);
-            if (verdictClass !== null) {
-                var verdict = {
-                    verdict: verdictClass,
-                    classification: (typeof parsed.classification === 'string') ? parsed.classification : '',
-                    repoFixable: verdictClass === 'repo-fixable',
-                    line: i + 1
-                };
-                for (var k = 0; k < VERDICT_KEYS.length; k++) {
-                    var key = VERDICT_KEYS[k];
-                    if (key !== 'verdict' && key !== 'adequate' && key !== 'classification' && // 'adequate' = legacy key, still copied
-                        typeof parsed[key] === 'string') verdict[key] = parsed[key];
-                }
-                var linked = parsed.linksIssue !== undefined && parsed.linksIssue !== null ? parseInt(parsed.linksIssue, 10) : NaN;
-                if (!isNaN(linked) && linked > 0) verdict.linksIssue = linked;
-                return verdict;
-            }
+            var verdict = verdictFromParsed(JSON.parse(line), i + 1);
+            if (verdict) return verdict;
         } catch (e) {
             // not JSON — keep scanning
         }
     }
     return null;
+}
+
+/** Build the verdict object from a parsed strict-JSON line (null if it carries no verdict class). */
+function verdictFromParsed(parsed, lineNumber) {
+    var verdictClass = resolveVerdictClass(parsed);
+    if (verdictClass === null) return null;
+    var verdict = {
+        verdict: verdictClass,
+        classification: (typeof parsed.classification === 'string') ? parsed.classification : '',
+        repoFixable: verdictClass === 'repo-fixable',
+        line: lineNumber
+    };
+    for (var k = 0; k < VERDICT_KEYS.length; k++) {
+        var key = VERDICT_KEYS[k];
+        if (key !== 'verdict' && key !== 'adequate' && key !== 'classification' && // 'adequate' = legacy key, still copied
+            typeof parsed[key] === 'string') verdict[key] = parsed[key];
+    }
+    var linked = parsed.linksIssue !== undefined && parsed.linksIssue !== null ? parseInt(parsed.linksIssue, 10) : NaN;
+    if (!isNaN(linked) && linked > 0) verdict.linksIssue = linked;
+    return verdict;
 }
 
 // ── context file (workflow names + log tails for the issue body) ─────────────
@@ -144,7 +148,12 @@ function parseVerdict(responseText) {
 function parseContext(contextPath) {
     var empty = { workflows: [], failingRuns: [], newestSha: null, previousIncidents: [] };
     if (!contextPath) return empty;
-    var raw = file_read({ path: contextPath });
+    var raw;
+    try {
+        raw = file_read({ path: contextPath });
+    } catch (readErr) {
+        return empty; // best effort: an unreadable context still allows the issue
+    }
     if (!raw) return empty;
     var parsed;
     try {
@@ -261,7 +270,7 @@ function isOpenIncident(openIncidents, number) {
     return false;
 }
 
-function buildLinkedComment(verdict, context, linkedNumber) {
+function buildLinkedComment(verdict, context) {
     var lines = [];
     lines.push('## Analyst linkage (same root cause — no new issue filed)');
     lines.push('');
@@ -458,142 +467,92 @@ function findOpenDuplicate(ownerRepo, title) {
     return null;
 }
 
-// ── action ───────────────────────────────────────────────────────────────────
+// ── action helpers (extracted to keep control-flow nesting <= 5) ─────────────
 
-function action(params) {
-    var custom = resolveCustomParams(params);
-    var responseText = resolveResponseText(params);
-    var dryRun = normalizeDryRun(custom.dryRun);
-    var ownerRepo = resolveOwnerRepo(custom.targetRepository);
-    var contextPath = custom.contextPath ? String(custom.contextPath) : 'input/ci_analyst_context.md';
-
-    var verdict = parseVerdict(responseText);
-    var context = parseContext(contextPath);
-    var previousIncidents = resolvePreviousIncidents(context, custom);
-    var workflowNames = affectedWorkflows(context, verdict);
-    var verdictClass = verdict ? verdict.verdict : null;
-    var result = {
-        dryRun: dryRun,
-        verdictParsed: verdict !== null,
-        verdict: verdictClass,
-        repoFixable: verdict ? verdict.repoFixable : null,
-        issueCreated: false,
-        duplicate: false
-    };
-    if (verdict && verdict.classification) result.classification = verdict.classification;
-
-    function writeResult() {
-        file_write({ path: CI_RESULT_TARGET, content: JSON.stringify(result, null, 2) + '\n' });
-    }
-
-    if (!verdict) {
-        console.error('ci_analyst: no strict verdict JSON line found in outputs/response.md — skipping issue creation');
-        result.error = 'no verdict JSON line in response';
-        writeResult();
-        return true;
-    }
-
-    result.summary = verdict.summary;
-
-    if (verdictClass === 'noise') {
-        console.log('ci_analyst: verdict = noise — no issue created');
-        writeResult();
-        return true;
-    }
-    if (dryRun) {
-        console.log('ci_analyst: dryRun=true — verdict recorded, NO issue created');
-        writeResult();
-        return true;
-    }
-
-    // v0.0.3 linkage: same root cause as an OPEN incident -> comment on that
-    // issue instead of filing a duplicate. No assignment changes: the linked
-    // issue keeps owning the fix (its arm already stands). A failed comment
-    // is recorded but NOT fatal — the next kick re-detects the lane (its
-    // wf: label has no open issue yet) and re-links, so nothing stalls.
-    if (verdict.linksIssue !== undefined) {
-        var openIncidents = resolveOpenIncidents(context, custom);
-        var linkedNumber = verdict.linksIssue;
-        if (isOpenIncident(openIncidents, linkedNumber)) {
-            // github_create_comment addresses issues via pullRequestId
-            // (issues are PRs upstream in the GitHub integration). Runtime
-            // tool names differ across dmtools builds, and a typeof-check
-            // cannot be trusted (proxied globals report 'function' for
-            // unknown names) — so candidates are TRIED IN ORDER and a
-            // failed call falls through to the next name.
-            var commentArgs = githubIssueArgs(ownerRepo, null);
-            commentArgs.pullRequestId = String(linkedNumber);
-            commentArgs.body = buildLinkedComment(verdict, context, linkedNumber);
-            var commentCandidates = [];
-            if (typeof github_create_comment === 'function') commentCandidates.push(['github_create_comment', github_create_comment]);
-            if (typeof github_add_issue_comment === 'function') commentCandidates.push(['github_add_issue_comment', github_add_issue_comment]);
-            if (typeof github_add_pr_comment === 'function') commentCandidates.push(['github_add_pr_comment', github_add_pr_comment]);
-            var linkedVia = null;
-            var linkError = null;
-            for (var cand = 0; cand < commentCandidates.length; cand++) {
-                var name = commentCandidates[cand][0];
-                var fn = commentCandidates[cand][1];
-                try {
-                    fn(commentArgs);
-                    linkedVia = name;
-                    break;
-                } catch (candErr) {
-                    linkError = name + ': ' + candErr;
-                    console.error('ci_analyst: comment via ' + name + ' failed (' + candErr + ') — trying next candidate');
-                }
-            }
-            if (linkedVia !== null) {
-                result.linkedIssue = linkedNumber;
-                result.linked = true;
-                result.linkedVia = linkedVia;
-                // Extend the linked issue's lane coverage: the kicker's dedup
-                // keys on wf:<lane>, so the newly-hit lane must be labeled or
-                // every next kick re-detects it and re-links. Only wf:* labels
-                // move — the linked issue keeps its own routing labels.
-                var wfLabels = [];
-                for (var wli = 0; wli < workflowNames.length; wli++) {
-                    var wfLabel = 'wf:' + workflowNames[wli];
-                    if (wfLabels.indexOf(wfLabel) === -1) wfLabels.push(wfLabel);
-                }
-                if (wfLabels.length > 0 && typeof github_add_labels === 'function') {
-                    try {
-                        var linkLabelArgs = githubIssueArgs(ownerRepo, linkedNumber);
-                        linkLabelArgs.labels = wfLabels;
-                        github_add_labels(linkLabelArgs);
-                        result.linkLabels = wfLabels;
-                    } catch (linkLabelErr) {
-                        // Non-fatal: the next kick re-detects the lane and
-                        // re-links, which retries the label.
-                        result.linkLabelError = String(linkLabelErr);
-                        console.error('ci_analyst: wf labels on #' + linkedNumber + ' failed (' + linkLabelErr + ') — next kick will retry');
-                    }
-                }
-                console.log('ci_analyst: linked to open issue #' + linkedNumber + ' (same root cause, via ' + linkedVia + ') — no new issue filed');
-                writeResult();
-                return true;
-            }
-            // Every candidate failed: record loudly and fall through to
-            // normal filing — the duplicate is preferable to a silent loss
-            // of the evidence (the next kick will re-detect and re-link).
-            result.linkError = linkError;
-            console.error('ci_analyst: all comment candidates failed (' + linkError + ') — filing normally');
-        } else {
-            console.log('ci_analyst: linksIssue #' + linkedNumber + ' is not among open incidents — filing normally (re-broken after fix)');
+/** Try the runtime's comment globals in order; returns {via, error} — exactly one is set. */
+function postIssueComment(args, candidates) {
+    var lastError = null;
+    for (var cand = 0; cand < candidates.length; cand++) {
+        var name = candidates[cand][0];
+        var fn = candidates[cand][1];
+        try {
+            fn(args);
+            return { via: name, error: null };
+        } catch (candErr) {
+            lastError = name + ': ' + candErr;
+            console.error('ci_analyst: comment via ' + name + ' failed (' + candErr + ') — trying next candidate');
         }
     }
+    return { via: null, error: lastError };
+}
 
-    // LOUD business failure guard: repo-fixable + no machineAuthor = an unassigned
-    // issue nothing will ever arm on. Fail BEFORE any GitHub call.
-    var machineAuthor = custom.machineAuthor ? String(custom.machineAuthor).trim() : '';
-    if (verdictClass === 'repo-fixable' && machineAuthor === '') {
-        result.success = false;
-        result.machineAuthorMissing = true;
-        result.error = 'repo-fixable verdict requires customParams.machineAuthor — assignment is the dev-leg arming act; refusing to create a silent unassigned issue';
-        console.error('ci_analyst: ' + result.error);
-        writeResult();
-        throw new Error('ci_analyst: ' + result.error);
+/** Extend the linked issue's lane coverage (wf:* labels only — the linked
+ * issue keeps its own routing labels). Non-fatal on failure: the next kick
+ * re-detects the lane and re-links, which retries the label. */
+function addWorkflowLabels(ownerRepo, issueNumber, workflowNames, result) {
+    var wfLabels = [];
+    for (var wli = 0; wli < workflowNames.length; wli++) {
+        var wfLabel = 'wf:' + workflowNames[wli];
+        if (wfLabels.indexOf(wfLabel) === -1) wfLabels.push(wfLabel);
     }
+    if (wfLabels.length === 0 || typeof github_add_labels !== 'function') return;
+    try {
+        var linkLabelArgs = githubIssueArgs(ownerRepo, issueNumber);
+        linkLabelArgs.labels = wfLabels;
+        github_add_labels(linkLabelArgs);
+        result.linkLabels = wfLabels;
+    } catch (linkLabelErr) {
+        result.linkLabelError = String(linkLabelErr);
+        console.error('ci_analyst: wf labels on #' + issueNumber + ' failed (' + linkLabelErr + ') — next kick will retry');
+    }
+}
 
+/** v0.0.3 linkage: same root cause as an OPEN incident -> comment on that
+ * issue instead of filing a duplicate. No assignment changes: the linked
+ * issue keeps owning the fix (its arm already stands). A failed comment
+ * is recorded but NOT fatal — the next kick re-detects the lane (its
+ * wf: label has no open issue yet) and re-links, so nothing stalls.
+ * Returns true when the incident was linked (the caller stops filing). */
+function linkToOpenIncident(verdict, context, custom, ownerRepo, workflowNames, result) {
+    var openIncidents = resolveOpenIncidents(context, custom);
+    var linkedNumber = verdict.linksIssue;
+    if (!isOpenIncident(openIncidents, linkedNumber)) {
+        console.log('ci_analyst: linksIssue #' + linkedNumber + ' is not among open incidents — filing normally (re-broken after fix)');
+        return false;
+    }
+    // github_create_comment addresses issues via pullRequestId
+    // (issues are PRs upstream in the GitHub integration). Runtime
+    // tool names differ across dmtools builds, and a typeof-check
+    // cannot be trusted (proxied globals report 'function' for
+    // unknown names) — so candidates are TRIED IN ORDER and a
+    // failed call falls through to the next name.
+    var commentArgs = githubIssueArgs(ownerRepo, null);
+    commentArgs.pullRequestId = String(linkedNumber);
+    commentArgs.body = buildLinkedComment(verdict, context);
+    var commentCandidates = [];
+    if (typeof github_create_comment === 'function') commentCandidates.push(['github_create_comment', github_create_comment]);
+    if (typeof github_add_issue_comment === 'function') commentCandidates.push(['github_add_issue_comment', github_add_issue_comment]);
+    if (typeof github_add_pr_comment === 'function') commentCandidates.push(['github_add_pr_comment', github_add_pr_comment]);
+    var posted = postIssueComment(commentArgs, commentCandidates);
+    if (posted.via === null) {
+        // Every candidate failed: record loudly and fall through to
+        // normal filing — the duplicate is preferable to a silent loss
+        // of the evidence (the next kick will re-detect and re-link).
+        result.linkError = posted.error;
+        console.error('ci_analyst: all comment candidates failed (' + posted.error + ') — filing normally');
+        return false;
+    }
+    result.linkedIssue = linkedNumber;
+    result.linked = true;
+    result.linkedVia = posted.via;
+    addWorkflowLabels(ownerRepo, linkedNumber, workflowNames, result);
+    console.log('ci_analyst: linked to open issue #' + linkedNumber + ' (same root cause, via ' + posted.via + ') — no new issue filed');
+    return true;
+}
+
+/** File the heal work item (duplicate/dry-run guards already passed).
+ * Returns true; throws loudly when creation/assignment breaks the contract. */
+function fileHealIssue(verdict, verdictClass, context, custom, ownerRepo, workflowNames, previousIncidents, machineAuthor, result, writeResult) {
     var title = buildIssueTitle(workflowNames, verdictClass);
     var duplicate = findOpenDuplicate(ownerRepo, title);
     if (duplicate) {
@@ -601,7 +560,6 @@ function action(params) {
         result.issueUrl = issueUrlOf(duplicate);
         console.log('ci_analyst: open ci-heal issue already exists for this title — not creating a second one' +
             (result.issueUrl ? ' (' + result.issueUrl + ')' : ''));
-        writeResult();
         return true;
     }
 
@@ -657,6 +615,81 @@ function action(params) {
             console.error('ci_analyst: github_assign_issue unavailable — issue created without assignee');
         }
     }
+    return true;
+}
+
+
+// ── action ───────────────────────────────────────────────────────────────────
+
+function action(params) {
+    var custom = resolveCustomParams(params);
+    var responseText = resolveResponseText(params);
+    var dryRun = normalizeDryRun(custom.dryRun);
+    var ownerRepo = resolveOwnerRepo(custom.targetRepository);
+    var contextPath = custom.contextPath ? String(custom.contextPath) : 'input/ci_analyst_context.md';
+
+    var verdict = parseVerdict(responseText);
+    var context = parseContext(contextPath);
+    var previousIncidents = resolvePreviousIncidents(context, custom);
+    var workflowNames = affectedWorkflows(context, verdict);
+    var verdictClass = verdict ? verdict.verdict : null;
+    var result = {
+        dryRun: dryRun,
+        verdictParsed: verdict !== null,
+        verdict: verdictClass,
+        repoFixable: verdict ? verdict.repoFixable : null,
+        issueCreated: false,
+        duplicate: false
+    };
+    if (verdict && verdict.classification) result.classification = verdict.classification;
+
+    function writeResult() {
+        file_write({ path: CI_RESULT_TARGET, content: JSON.stringify(result, null, 2) + '\n' });
+    }
+
+    if (!verdict) {
+        console.error('ci_analyst: no strict verdict JSON line found in outputs/response.md — skipping issue creation');
+        result.error = 'no verdict JSON line in response';
+        writeResult();
+        return true;
+    }
+
+    result.summary = verdict.summary;
+
+    if (verdictClass === 'noise') {
+        console.log('ci_analyst: verdict = noise — no issue created');
+        writeResult();
+        return true;
+    }
+    if (dryRun) {
+        console.log('ci_analyst: dryRun=true — verdict recorded, NO issue created');
+        writeResult();
+        return true;
+    }
+
+    // v0.0.3 linkage: same root cause as an OPEN incident -> comment on that
+    // issue instead of filing a duplicate. No assignment changes: the linked
+    // issue keeps owning the fix (its arm already stands). A failed comment
+    // is recorded but NOT fatal — the next kick re-detects the lane (its
+    // wf: label has no open issue yet) and re-links, so nothing stalls.
+    if (verdict.linksIssue !== undefined &&
+        linkToOpenIncident(verdict, context, custom, ownerRepo, workflowNames, result)) {
+        writeResult();
+        return true;
+    }
+    // LOUD business failure guard: repo-fixable + no machineAuthor = an unassigned
+    // issue nothing will ever arm on. Fail BEFORE any GitHub call.
+    var machineAuthor = custom.machineAuthor ? String(custom.machineAuthor).trim() : '';
+    if (verdictClass === 'repo-fixable' && machineAuthor === '') {
+        result.success = false;
+        result.machineAuthorMissing = true;
+        result.error = 'repo-fixable verdict requires customParams.machineAuthor — assignment is the dev-leg arming act; refusing to create a silent unassigned issue';
+        console.error('ci_analyst: ' + result.error);
+        writeResult();
+        throw new Error('ci_analyst: ' + result.error);
+    }
+
+    fileHealIssue(verdict, verdictClass, context, custom, ownerRepo, workflowNames, previousIncidents, machineAuthor, result, writeResult);
     // needs-human: deliberately NO assignment (unassigned matches dev-on-assignment
     // on nothing; agent:skip additionally guards a manual assignment).
 

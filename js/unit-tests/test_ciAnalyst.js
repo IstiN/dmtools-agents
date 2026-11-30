@@ -257,7 +257,7 @@ suite('ciAnalystPost.context + issue assembly', function() {
     });
 
     test('affected workflows prefer failing runs over the monitored set', function() {
-        var mod = loadPost();
+        var mod = loadPost({ file_read: function() { return null; } });
         var c = mod.parseContext('ignored'); // empty
         assert.deepEqual(mod.affectedWorkflows({ workflows: ['ci'], failingRuns: [{ workflow: 'release' }] }, null), ['release']);
         assert.deepEqual(mod.affectedWorkflows(c, null), []);
