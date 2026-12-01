@@ -1,0 +1,111 @@
+# token_burn_defender
+
+Token-burn defender — the deterministic watchdog for the "agent works, tokens
+burn, result never lands" defect class in the dark-factory loop. Every tick it
+re-derives per-(key, legType) strike streaks from run history (no durable
+state), evaluates the P1–P6 landing predicates over workflow runs ×
+factory-data token rows × landing evidence, and files ONE deliberately
+unassigned needs-human issue per burned key — `agent:skip` sits in the
+factory's notLabels, so nothing arms on it; only a human triages.
+
+JSRunner-type agent (pure GraalJS via `action(params)`, machine-SM precedent):
+**no AI CLI, no input folder, no tracker context anywhere** — the defender is
+GitHub-only and runs from a cron kicker workflow.
+
+## Detection contract (predicates.md §0–§5)
+
+- key = run displayTitle first token (`gh-<n>` / `pr-<n>`); token-row map key
+  `issue-<n>` / `pr-<n>` on the `factory-data` data branch.
+- legType = matched token row's `leg` ONLY — the run-title tail renders raw
+  template junk and is never parsed.
+- Concluded runs only (success | failure | timed_out); cancelled/queued never
+  count NOR reset. Strike = the latest `strikeThreshold` concluded runs of the
+  same (key, legType) ALL violating; a landing between violations resets the
+  streak; the whole thing is derived from run history every tick.
+- `graceMinutes` absorbs token-row landing lag (`at` ∈ [runEnd −
+  `rowWindowBeforeMinutes`, runEnd + grace], closest row wins).
+
+| id | Fires when | Threshold |
+|---|---|---|
+| P1 | success ∧ leg=dev ∧ no PR on `ai/gh-<n>` ∧ no branch commit in window ∧ no `ai_developed` | strikeThreshold |
+| P2 | success ∧ leg=review ∧ no review object (ANY state incl. COMMENTED) ∧ no verdict comment | strikeThreshold |
+| P3 | success ∧ leg=rework ∧ no head-branch commit ∧ not merged ∧ no cycle-closing comment | strikeThreshold |
+| P4a | latest `strikeThreshold` rows of (key, leg) all `source:""` (`estimated`/`reported` are legitimate) | strikeThreshold |
+| P4b | latest `strikeThreshold` concluded runs of the key all rowless, older than grace | strikeThreshold |
+| P5 | row.requests ≥ caps[leg], or short run at half-cap, ∧ no landing; storms (≥ caps × `stormMultiplier`) fire on one row | strikeThreshold / 1 |
+| P6 | red (failure/timed_out) ∧ requests ≥ caps[leg] ∧ no landing (reds stay ci-heal's unless spend-stranded) | 1 |
+
+Default `observeOnly: {P4a, P5, P6 = true}` — those strikes are recorded in
+the verdict but not filed during the first week (cap tuning).
+
+## Reaction
+
+- ONE unassigned issue per key per tick: `[token-burn] <key> <leg>: <reason>
+  (needs-human)`; several strikes of a key are grouped, title from the
+  highest-priority strike, body lists every strike (run urls, token-row JSON,
+  missing-postcondition list). No `Closes`, no assignee — ever.
+- Labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`.
+- Dedup: an open issue labeled `tb:<key>` suppresses the filing; for red
+  (P6) keys an open issue labeled `wf:<workflowFile>` suppresses it too
+  (that surface is ci-heal's).
+- `dryRun` (default `true`) emits the verdict only — no search, no create,
+  no labels.
+- A factory-data fetch miss skips the whole tick (tokens are decorative —
+  a transient data-branch failure must never storm P4b false strikes).
+
+## Parameters (customParams.tokenBurnDefender)
+
+Every value is patchable from the consuming repo's `.dmtools/config.js`:
+`tokenBurnDefender: {...}` (project section — wins), or
+`jobParamPatches.token_burn_defender.customParams.tokenBurnDefender` (the
+per-agent patch route), or CLI `--customParams` overrides. Arrays replace
+wholesale; plain objects deep-merge knob by knob.
+
+| Param | Default | Meaning |
+|---|---|---|
+| `dryRun` | `true` | Verdict only; never file. |
+| `graceMinutes` | `15` | Token-row landing lag + landing-evidence window extension. |
+| `strikeThreshold` | `2` | Consecutive violating runs/rows per (key, legType). |
+| `evalWindowRuns` | `10` | Per-key history depth (ci-heal `-L` parity). |
+| `caps` | `{dev:60, review:40, rework:50}` | Requests per leg for P5/P6. |
+| `stormMultiplier` | `2` | P5 single-row fire at caps × this. |
+| `volumeShortRunMinutes` | `20` | Short-run proxy bound for P5. |
+| `observeOnly` | `{P4a,P5,P6:true}` | Strike recorded, never filed, per predicate. |
+| `excludeWorkflows` | `[token-burn.yml, ci-chaos.yml, ci-code-chaos.yml]` | Chaos/self/other-lane exclusion. |
+| `workflowFile` | `ai-teammate.yml` | Scope filter: only factory legs are monitored (@fa sessions and other workflows never enter the frame). |
+| `maxKeysPerTick` | `25` | Evidence-gathering cap (bounded API calls). |
+| `perPage` | `100` | Run-listing page size. |
+| `maxRunAgeDays` | `7` | Lookback bound for runs. |
+| `rowWindowBeforeMinutes` | `2` | P4b row-join window before run end. |
+| `dataBranch` | `factory-data` | Branch carrying the token-row asset. |
+| `tokensAsset` | `agents-tokens.json` | Row map asset (never the legacy fa-tokens asset). |
+| `verdictCommentMarkers` | `['Automated PR Review Completed']` | Comment bodies that count as landing evidence. |
+| `devBranchPrefix` | `ai/gh-` | Dev-branch shape for P1 branch probes. |
+| `devLandedLabel` | `ai_developed` | Dev-landing label evidence. |
+| `titlePrefix` | `[token-burn]` | Issue title prefix. |
+| `commitsPerPage` | `10` | Branch-commit probe size. |
+
+`jobParams.repo` (`owner/repo`) — or `.dmtools/config.js repository` — names
+the monitored repository. `jobParams.ioOverrides` is a test seam
+(machine-SM `ghRunner` parity): object whose members replace the io adapter's
+methods; production runs never set it.
+
+## Output
+
+`outputs/token_burn_defender_result.json` + console summary + the action
+return value:
+
+```json
+{
+  "success": true,
+  "dryRun": false,
+  "repository": "owner/name",
+  "window": {"runsScanned": 40, "keysScanned": 12, "evalWindowRuns": 10,
+             "graceMinutes": 15, "strikeThreshold": 2},
+  "strikes": [{"key": "gh-123", "legType": "dev", "predicate": "P1",
+               "streak": 2, "threshold": 2, "runs": [], "rows": [],
+               "missingPostconditions": ["no PR with head ai/gh-123"]}],
+  "filed": [], "duplicates": [], "suppressedCiHeal": [],
+  "observed": [], "planned": []
+}
+```
