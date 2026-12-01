@@ -1,0 +1,278 @@
+/**
+ * tokenBurnReaction — needs-human issue filing for the token-burn defender.
+ *
+ * Reuses the ciAnalystPost needs-human contract verbatim (feasibility §4):
+ *   - ONE unassigned issue per key per tick: `[token-burn] <key> <leg>:
+ *     <reason> (needs-human)` — several strikes of the same key are grouped,
+ *     the title comes from the highest-priority strike (P1 → P6), the body
+ *     lists every strike of that key with run urls, token-row JSON and the
+ *     missing-postcondition list;
+ *   - labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`
+ *     (the tb: label mirrors ci-heal's wf:<name> dedup label);
+ *   - NO assignee: dev-on-assignment arms on nothing, `agent:skip` guards a
+ *     manual assignment (ciAnalystPost's deliberately-unassigned shape) —
+ *     `github_assign_issue` is never part of this reaction, and no `Closes`
+ *     instruction is ever emitted (never auto-close, §5.4);
+ *   - dedup: an OPEN issue labeled `tb:<key>` suppresses the filing; when the
+ *     primary strike is red-after-spend (P6), an OPEN issue labeled
+ *     `wf:<workflowFile>` suppresses it too — that surface is ci-heal's
+ *     (FP guard 'ci-heal-owned reds');
+ *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
+ *   - dryRun touches NO GitHub call at all — the verdict annotates what
+ *     would have been filed.
+ *
+ * I/O is injected (`io`, methods take cfg first — tokenBurnIo.defaultIo()
+ * shape): { searchOpenIssuesByLabel(cfg, label) → [issue],
+ * createIssue(cfg, {title, body, labels}) → {number, url} }. The
+ * dmtools-globals adapter lives in tokenBurnIo.js; tests pass mocks.
+ *
+ * GraalJS-compatible: var/plain functions, JSON-safe, no template literals.
+ */
+
+'use strict';
+
+var PREDICATE_ORDER = ['P1', 'P2', 'P3', 'P4a', 'P4b', 'P5', 'P6'];
+var LABEL_TOKEN_BURN = 'token-burn';
+var LABEL_NEEDS_HUMAN = 'needs-human';
+var LABEL_AGENT_SKIP = 'agent:skip';
+var DEFAULT_TITLE_PREFIX = '[token-burn]';
+var DEFAULT_WORKFLOW_FILE = 'ai-teammate.yml';
+
+var REASONS = {
+    P1: 'green but no landing',
+    P2: 'green review with no review artifact',
+    P3: 'green rework with no head movement',
+    P4a: 'token row with empty source',
+    P4b: 'concluded run with no token row',
+    P5: 'heavy request volume without landing',
+    P6: 'red run after heavy spend'
+};
+
+function observeOnlyFor(cfg, predicate) {
+    var map = (cfg && cfg.observeOnly) || {};
+    return map[predicate] === true;
+}
+
+function predicateRank(predicate) {
+    var idx = PREDICATE_ORDER.indexOf(predicate);
+    return idx === -1 ? PREDICATE_ORDER.length : idx;
+}
+
+/** Highest-priority strike of a key's group (P1 → P6; P6 last: reds are the
+ * ci-heal-adjacent surface and must never title over a green-burn strike). */
+function primaryStrike(strikes) {
+    var primary = null;
+    for (var i = 0; i < strikes.length; i++) {
+        if (primary === null ||
+            predicateRank(strikes[i].predicate) < predicateRank(primary.predicate)) {
+            primary = strikes[i];
+        }
+    }
+    return primary;
+}
+
+function legText(strike) {
+    return strike.legType ? String(strike.legType) : 'unknown-leg';
+}
+
+function buildTitle(strike, cfg) {
+    var prefix = (cfg && cfg.titlePrefix) || DEFAULT_TITLE_PREFIX;
+    return prefix + ' ' + strike.key + ' ' + legText(strike) + ': ' +
+        (REASONS[strike.predicate] || strike.predicate) + ' (needs-human)';
+}
+
+function buildLabels(strike) {
+    return [LABEL_TOKEN_BURN, LABEL_NEEDS_HUMAN, LABEL_AGENT_SKIP, 'tb:' + strike.key];
+}
+
+function strikeSection(strike) {
+    var lines = [];
+    lines.push('### ' + strike.predicate + ' — ' + legText(strike) +
+        ' (' + (REASONS[strike.predicate] || strike.predicate) + ')');
+    lines.push('');
+    lines.push('- streak: ' + strike.streak + ' violating (threshold ' + strike.threshold + ')' +
+        (strike.storm ? ' — STORM row (single row over cap × multiplier)' : ''));
+    if (strike.runs && strike.runs.length > 0) {
+        lines.push('- runs:');
+        for (var i = 0; i < strike.runs.length; i++) {
+            var run = strike.runs[i] || {};
+            lines.push('  - ' + (run.url ? run.url : '(run url unavailable)') +
+                ' — conclusion `' + run.conclusion + '`, ended ' +
+                (run.endedAt || '?') + ', duration ' + run.durationMinutes + ' min');
+        }
+    }
+    if (strike.rows && strike.rows.length > 0) {
+        lines.push('- token rows:');
+        for (var r = 0; r < strike.rows.length; r++) {
+            lines.push('  - ```json');
+            lines.push('  ' + JSON.stringify(strike.rows[r]));
+            lines.push('  ```');
+        }
+    }
+    if (strike.missingPostconditions && strike.missingPostconditions.length > 0) {
+        lines.push('- missing postconditions:');
+        for (var m = 0; m < strike.missingPostconditions.length; m++) {
+            lines.push('  - ' + strike.missingPostconditions[m]);
+        }
+    }
+    return lines.join('\n');
+}
+
+/** The issue body: escalation paragraph, per-strike sections, no `Closes`. */
+function buildBody(strikes, cfg) {
+    var primary = primaryStrike(strikes);
+    var lines = [];
+    lines.push('The token-burn defender detected factory legs that burned tokens but ' +
+        'never produced their landing artifact (' + primary.predicate + ', key `' +
+        primary.key + '`).');
+    lines.push('');
+    lines.push('This issue is deliberately **unassigned** — `agent:skip` sits in the ' +
+        'factory\'s notLabels, so no dev leg arms on it. A human must triage: ' +
+        'fix the underlying producer defect or close the issue once the landing ' +
+        'artifact is verified. The defender never auto-closes issues.');
+    lines.push('');
+    for (var i = 0; i < strikes.length; i++) {
+        lines.push(strikeSection(strikes[i]));
+        lines.push('');
+    }
+    lines.push('_Dedup label: `' + 'tb:' + primary.key + '`. Strikes observed on tick ' +
+        (cfg && cfg.generatedAtIso ? cfg.generatedAtIso : '(time unavailable)') +
+        ' for repository ' + (cfg && cfg.repository ? cfg.repository : '(unknown)') + '._');
+    return lines.join('\n');
+}
+
+function groupByStrikeKey(strikes) {
+    var groups = {};
+    var order = [];
+    for (var i = 0; i < strikes.length; i++) {
+        var key = strikes[i].key;
+        if (!groups[key]) {
+            groups[key] = [];
+            order.push(key);
+        }
+        groups[key].push(strikes[i]);
+    }
+    return { groups: groups, order: order };
+}
+
+function record(kind, key, strike, extra) {
+    var entry = { key: key, predicate: strike ? strike.predicate : null, action: kind };
+    if (extra) {
+        for (var field in extra) {
+            if (extra.hasOwnProperty(field)) entry[field] = extra[field];
+        }
+    }
+    return entry;
+}
+
+/**
+ * File the reaction for a strike list.
+ * @param {Array}  strikes findStrikes() output
+ * @param {Object} cfg     resolved defender config (+ repository, dryRun)
+ * @param {Object} io      { searchOpenIssuesByLabel, createIssue }
+ * @param {number} nowMs   tick time (verdict stamping only)
+ * @returns {Object} { filed, duplicates, suppressedCiHeal, observed, planned }
+ */
+function fileIssues(strikes, cfg, io, nowMs) {
+    var result = { filed: [], duplicates: [], suppressedCiHeal: [], observed: [], planned: [] };
+    if (!Array.isArray(strikes) || strikes.length === 0) return result;
+
+    var grouped = groupByStrikeKey(strikes);
+    var dryRun = cfg && cfg.dryRun === true;
+
+    for (var g = 0; g < grouped.order.length; g++) {
+        var key = grouped.order[g];
+        var keyStrikes = grouped.groups[key];
+        var primary = primaryStrike(keyStrikes);
+
+        var filing = [];
+        for (var s = 0; s < keyStrikes.length; s++) {
+            if (observeOnlyFor(cfg, keyStrikes[s].predicate)) {
+                result.observed.push(record('observe-only', key, keyStrikes[s]));
+            } else {
+                filing.push(keyStrikes[s]);
+            }
+        }
+        if (filing.length === 0) continue;
+
+        var title = buildTitle(primary, cfg);
+        var body = buildBody(filing, cfg);
+        var labels = buildLabels(primary);
+
+        if (dryRun) {
+            result.planned.push(record('would-file', key, primary,
+                { title: title, labels: labels }));
+            continue;
+        }
+
+        var duplicate = null;
+        try {
+            var open = (io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, 'tb:' + key)) || [];
+            if (open.length > 0) duplicate = open[0];
+        } catch (eSearch) {
+            console.error('token-burn: dedup search failed for ' + key +
+                ' — proceeding to create (' + eSearch + ')');
+        }
+        if (duplicate) {
+            result.duplicates.push(record('duplicate', key, primary, {
+                existingIssue: duplicate.number !== undefined && duplicate.number !== null
+                    ? duplicate.number : null,
+                existingTitle: duplicate.title || null
+            }));
+            continue;
+        }
+
+        if (primary.predicate === 'P6') {
+            var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
+            var covered = false;
+            try {
+                covered = ((io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, wfLabel)) || []).length > 0;
+            } catch (eWf) {
+                console.error('token-burn: wf dedup search failed (' + eWf + ')');
+            }
+            if (covered) {
+                result.suppressedCiHeal.push(record('suppressed-ci-heal', key, primary,
+                    { coveredByLabel: wfLabel }));
+                continue;
+            }
+        }
+
+        var created = null;
+        var createError = null;
+        try {
+            created = io.createIssue(cfg, { title: title, body: body, labels: labels }) || null;
+        } catch (eCreate) {
+            createError = String(eCreate);
+        }
+        if (createError !== null || !created) {
+            console.error('token-burn: issue creation failed for ' + key +
+                (createError ? ' (' + createError + ')' : ' (no result)'));
+            result.planned.push(record('file-failed', key, primary,
+                { title: title, error: createError || 'no result from createIssue' }));
+            continue;
+        }
+        result.filed.push(record('filed', key, primary, {
+            title: title,
+            issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
+            url: created.url || null
+        }));
+    }
+    return result;
+}
+
+// ── exports ──────────────────────────────────────────────────────────────────
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        LABEL_TOKEN_BURN: LABEL_TOKEN_BURN,
+        LABEL_NEEDS_HUMAN: LABEL_NEEDS_HUMAN,
+        LABEL_AGENT_SKIP: LABEL_AGENT_SKIP,
+        REASONS: REASONS,
+        PREDICATE_ORDER: PREDICATE_ORDER,
+        primaryStrike: primaryStrike,
+        buildTitle: buildTitle,
+        buildLabels: buildLabels,
+        buildBody: buildBody,
+        fileIssues: fileIssues
+    };
+}
