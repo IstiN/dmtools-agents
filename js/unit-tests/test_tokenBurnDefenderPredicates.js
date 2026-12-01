@@ -1,0 +1,569 @@
+/**
+ * Unit tests for js/common/tokenBurnPredicates.js — P1–P6 fires and
+ * non-fires, plus all nine §4 false-positive guards.
+ *
+ * Fixtures are generic (gh-123 / pr-45 / acme) and every piece of landing
+ * evidence is hand-built into the evidence map — the predicates are pure,
+ * so no dmtools/github global is ever touched here.
+ */
+/* global suite, test, assert, loadModule, makeRequire */
+
+var predicates = loadModule('js/common/tokenBurnPredicates.js',
+    makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({}), {}) }), {});
+
+var NOW = Date.parse('2026-12-01T12:00:00Z');
+
+function cfgOf(overrides) {
+    var cfg = {
+        graceMinutes: 15,
+        strikeThreshold: 2,
+        evalWindowRuns: 10,
+        caps: { dev: 60, review: 40, rework: 50 },
+        stormMultiplier: 2,
+        volumeShortRunMinutes: 20,
+        observeOnly: {},
+        excludeWorkflows: ['token-burn.yml', 'ci-chaos.yml', 'ci-code-chaos.yml'],
+        workflowFile: 'ai-teammate.yml',
+        maxKeysPerTick: 25,
+        perPage: 100,
+        maxRunAgeDays: 7,
+        rowWindowBeforeMinutes: 2,
+        verdictCommentMarkers: ['Automated PR Review Completed'],
+        devBranchPrefix: 'ai/gh-',
+        devLandedLabel: 'ai_developed'
+    };
+    for (var k in (overrides || {})) {
+        if (overrides.hasOwnProperty(k)) cfg[k] = overrides[k];
+    }
+    return cfg;
+}
+
+function iso(minuteOffsetFromNow) {
+    return new Date(NOW + minuteOffsetFromNow * 60000).toISOString();
+}
+
+/** A concluded run 60→50 minutes ago (outside grace by default). */
+function run(id, key, leg, conclusion, startMin, endMin) {
+    return {
+        id: id,
+        displayTitle: key + ' ' + (leg || 'leg'),
+        conclusion: conclusion || 'success',
+        status: 'completed',
+        createdAt: iso(startMin !== undefined ? startMin : -60),
+        updatedAt: iso(endMin !== undefined ? endMin : -50),
+        url: 'https://example.com/acme/acme-org/actions/runs/' + id,
+        workflowName: 'ai-teammate.yml'
+    };
+}
+
+function row(leg, atMin, requests, source) {
+    return { leg: leg, at: iso(atMin !== undefined ? atMin : -49),
+        requests: requests === undefined ? 10 : requests,
+        source: source === undefined ? 'reported' : source,
+        total: 1000, prompt: 800, completion: 200, cacheRead: 0, model: 'acme-model' };
+}
+
+function pr(number, head, state, mergedAtMin) {
+    return {
+        number: number,
+        headRefName: head,
+        state: state || 'OPEN',
+        mergedAt: mergedAtMin === undefined ? null : iso(mergedAtMin),
+        url: 'https://example.com/acme/acme-org/pull/' + number
+    };
+}
+
+function review(state, submittedMin) {
+    return { state: state, submittedAt: iso(submittedMin === undefined ? -45 : submittedMin) };
+}
+
+function comment(body, createdMin) {
+    return { body: body, createdAt: iso(createdMin === undefined ? -45 : createdMin) };
+}
+
+function commit(sha, dateMin) {
+    return { sha: sha, date: iso(dateMin), message: 'acme work' };
+}
+
+function evidenceOf(overrides) {
+    var evidence = {
+        prs: { byNumber: {}, byHead: {} },
+        labels: {},
+        reviews: {},
+        comments: {},
+        commits: {}
+    };
+    var extra = overrides || {};
+    for (var section in extra) {
+        if (!extra.hasOwnProperty(section)) continue;
+        if (section === 'prList') {
+            for (var i = 0; i < extra.prList.length; i++) {
+                var p = extra.prList[i];
+                evidence.prs.byNumber[String(p.number)] = p;
+                (evidence.prs.byHead[p.headRefName] = evidence.prs.byHead[p.headRefName] || []).push(p);
+            }
+        } else {
+            evidence[section] = extra[section];
+        }
+    }
+    return evidence;
+}
+
+/** Full probe of a synthetic tick: frame → predicates → strikes. */
+function strikesOf(runs, rowsMap, evidenceOverrides, cfgOverrides) {
+    var evalFrame = loadModule('js/common/tokenBurnEval.js', makeRequire({}), {});
+    var frame = evalFrame.buildFrame({
+        runs: runs, rowsMap: rowsMap, cfg: cfgOf(cfgOverrides), nowMs: NOW });
+    return predicates.findStrikes(frame, evidenceOf(evidenceOverrides), cfgOf(cfgOverrides));
+}
+
+function predicateIds(strikes) {
+    var ids = {};
+    for (var i = 0; i < strikes.length; i++) ids[strikes[i].predicate] = true;
+    return ids;
+}
+
+// ── P1 dev-landing ──────────────────────────────────────────────────────────
+
+suite('P1 — dev green but no landing', function() {
+
+    function devTick(extraEvidence) {
+        var runs = [
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ];
+        var rowsMap = { 'issue-123': [row('dev', -109), row('dev', -49)] };
+        return strikesOf(runs, rowsMap, extraEvidence || {}, {});
+    }
+
+    test('fires: two consecutive green dev legs with no landing artifact', function() {
+        var strikes = devTick();
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P1, 'P1 strike expected, got ' + JSON.stringify(Object.keys(ids)));
+        var strike = strikes.filter(function (s) { return s.predicate === 'P1'; })[0];
+        assert.equal(strike.key, 'gh-123');
+        assert.equal(strike.legType, 'dev');
+        assert.equal(strike.streak, 2);
+        assert.equal(strike.runs.length, 2);
+        assert.ok(strike.missingPostconditions.length >= 3, 'all three postconditions missing');
+        assert.ok(strike.missingPostconditions.join(' ').indexOf('no PR with head ai/gh-123') !== -1);
+        assert.ok(strike.runs[0].url.indexOf('example.com') !== -1, 'generic fixture urls only');
+    });
+
+    test('does not fire: PR with head ai/gh-N exists (any state)', function() {
+        assert.equal(predicateIds(devTick({
+            prList: [pr(77, 'ai/gh-123', 'MERGED', -40)]
+        })).P1, undefined);
+    });
+
+    test('does not fire: a commit on the branch inside the run window', function() {
+        assert.equal(predicateIds(devTick({
+            commits: { 'ai/gh-123': [commit('abc', -55)] }
+        })).P1, undefined);
+    });
+
+    test('does not fire: ai_developed stamped on the issue', function() {
+        assert.equal(predicateIds(devTick({
+            labels: { '123': ['ai_developed'] }
+        })).P1, undefined);
+    });
+
+    test('does not fire: commit OUTSIDE the run window (older than start)', function() {
+        var ids = predicateIds(devTick({
+            commits: { 'ai/gh-123': [commit('abc', -240)] }
+        }));
+        assert.ok(ids.P1, 'stale commit is not landing evidence');
+    });
+
+    test('first run of a key never fires (FP guard 4: not enough history)', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'success', -60, -50)],
+            { 'issue-123': [row('dev', -49)] }, {}, {});
+        assert.equal(predicateIds(strikes).P1, undefined);
+    });
+
+    test('landing between violations resets the streak (§5.2)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -300, -290),
+            run(2, 'gh-123', 'dev', 'success', -120, -110),
+            run(3, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -288), row('dev', -109, 10), row('dev', -49)] },
+        { commits: { 'ai/gh-123': [commit('abc', -115)] } }, {});
+        assert.equal(predicateIds(strikes).P1, undefined,
+            'landed middle run (commit -115 in its window) resets the streak');
+    });
+
+    test('a dev miss and a review miss are NOT a streak (§5.1 same leg)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -109), row('review', -49)] }, {}, {});
+        var ids = predicateIds(strikes);
+        assert.equal(ids.P1, undefined);
+        assert.equal(ids.P2, undefined);
+    });
+});
+
+// ── P2 review-landing ───────────────────────────────────────────────────────
+
+suite('P2 — review green but no review artifact', function() {
+
+    function reviewTick(extraEvidence) {
+        var runs = [
+            run(1, 'gh-123', 'review', 'success', -120, -110),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ];
+        var rowsMap = { 'issue-123': [row('review', -109), row('review', -49)] };
+        return strikesOf(runs, rowsMap, extraEvidence || {}, {});
+    }
+
+    test('fires: two green review legs, no review object, no verdict comment', function() {
+        var ids = predicateIds(reviewTick());
+        assert.ok(ids.P2, 'P2 strike expected');
+    });
+
+    test('does not fire: COMMENTED review after run start (FP guard 1: comment-only)', function() {
+        assert.equal(predicateIds(reviewTick({
+            prList: [pr(77, 'ai/gh-123', 'OPEN')],
+            reviews: { '77': [review('COMMENTED', -45)] }
+        })).P2, undefined);
+    });
+
+    test('does not fire: verdict comment on the ticket after run start', function() {
+        assert.equal(predicateIds(reviewTick({
+            comments: { '123': [comment('## 🔍 Automated PR Review Completed\n✅ APPROVED', -45)] }
+        })).P2, undefined);
+    });
+
+    test('verdict comment BEFORE run start is not evidence', function() {
+        var ids = predicateIds(reviewTick({
+            comments: { '123': [comment('## 🔍 Automated PR Review Completed', -200)] }
+        }));
+        assert.ok(ids.P2, 'pre-run comment must not mask the missing landing');
+    });
+
+    test('APPROVED is not required — any review state counts (FP guard 1)', function() {
+        assert.equal(predicateIds(reviewTick({
+            prList: [pr(77, 'ai/gh-123', 'OPEN')],
+            reviews: { '77': [review('CHANGES_REQUESTED', -45)] }
+        })).P2, undefined);
+    });
+
+    test('pr-N keys review their own PR', function() {
+        var strikes = strikesOf([
+            run(1, 'pr-45', 'review', 'success', -120, -110),
+            run(2, 'pr-45', 'review', 'success', -60, -50)
+        ], { 'pr-45': [row('review', -109), row('review', -49)] }, {}, {});
+        assert.ok(predicateIds(strikes).P2, 'pr-key review leg with no review object fires');
+        var withReview = strikesOf([
+            run(1, 'pr-45', 'review', 'success', -120, -110),
+            run(2, 'pr-45', 'review', 'success', -60, -50)
+        ], { 'pr-45': [row('review', -109), row('review', -49)] },
+        { reviews: { '45': [review('APPROVED', -45)] } }, {});
+        assert.equal(predicateIds(withReview).P2, undefined);
+    });
+});
+
+// ── P3 rework-landing ───────────────────────────────────────────────────────
+
+suite('P3 — rework green but no head movement', function() {
+
+    function reworkTick(extraEvidence) {
+        var runs = [
+            run(1, 'pr-45', 'rework', 'success', -120, -110),
+            run(2, 'pr-45', 'rework', 'success', -60, -50)
+        ];
+        var rowsMap = { 'pr-45': [row('rework', -109), row('rework', -49)] };
+        return strikesOf(runs, rowsMap, extraEvidence || {}, {});
+    }
+
+    test('fires: two green rework legs with no commits, no merge, no verdict', function() {
+        var ids = predicateIds(reworkTick());
+        assert.ok(ids.P3, 'P3 strike expected');
+    });
+
+    test('does not fire: head branch moved inside the run window', function() {
+        assert.equal(predicateIds(reworkTick({
+            prList: [pr(45, 'acme/fix-45', 'OPEN')],
+            commits: { 'acme/fix-45': [commit('abc', -55)] }
+        })).P3, undefined);
+    });
+
+    test('does not fire: PR merged in the window (terminus)', function() {
+        assert.equal(predicateIds(reworkTick({
+            prList: [pr(45, 'acme/fix-45', 'MERGED', -40)]
+        })).P3, undefined);
+    });
+
+    test('does not fire: cycle-closing verdict comment since run start', function() {
+        assert.equal(predicateIds(reworkTick({
+            comments: { '45': [comment('## 🔍 Automated PR Review Completed', -45)] }
+        })).P3, undefined);
+    });
+
+    test('head-sha evidence tolerates pr records with snake_case heads', function() {
+        var strikes = strikesOf([
+            run(1, 'pr-45', 'rework', 'success', -120, -110),
+            run(2, 'pr-45', 'rework', 'success', -60, -50)
+        ], { 'pr-45': [row('rework', -109), row('rework', -49)] },
+        { prList: [{ number: 45, head: { ref: 'acme/fix-45' }, state: 'OPEN', mergedAt: null }],
+          commits: { 'acme/fix-45': [commit('abc', -55)] } }, {});
+        assert.equal(predicateIds(strikes).P3, undefined);
+    });
+});
+
+// ── P4 token-row integrity ──────────────────────────────────────────────────
+
+suite('P4a — rows with empty source', function() {
+
+    test('fires: two consecutive rows with source "" on the same (key, leg)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -109, 10, ''), row('dev', -49, 10, '')] }, {}, {});
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P4a, 'P4a strike expected');
+        var strike = strikes.filter(function (s) { return s.predicate === 'P4a'; })[0];
+        assert.equal(strike.rows.length, 2);
+        assert.equal(strike.rows[0].source, '');
+    });
+
+    test('does not fire: estimated is a legitimate source (FP guard 9)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -109, 10, ''), row('dev', -49, 10, 'estimated')] }, {}, {});
+        assert.equal(predicateIds(strikes).P4a, undefined);
+    });
+
+    test('does not fire: a single empty row (not enough history)', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'success', -60, -50)],
+            { 'issue-123': [row('dev', -49, 10, '')] }, {}, {});
+        assert.equal(predicateIds(strikes).P4a, undefined);
+    });
+
+    test('strikes pair by legType: two empty review rows do not join empty dev rows', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -109, 10, ''), row('review', -49, 10, '')] }, {}, {});
+        assert.equal(predicateIds(strikes).P4a, undefined);
+    });
+});
+
+suite('P4b — concluded runs with no token row', function() {
+
+    test('fires: two consecutive rowless runs older than grace', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -300, -290),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], {}, {}, {});
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P4b, 'P4b strike expected');
+        var strike = strikes.filter(function (s) { return s.predicate === 'P4b'; })[0];
+        assert.equal(strike.legType, null, 'no row → no legType');
+        assert.equal(strike.streak, 2);
+    });
+
+    test('does not fire: rowless run still inside grace (row may land)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -12, -8)
+        ], {}, {}, {});
+        assert.equal(predicateIds(strikes).P4b, undefined);
+    });
+
+    test('does not fire: a run WITH a row resets the walk (§5.2)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -300, -290),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -49)] }, {}, {});
+        assert.equal(predicateIds(strikes).P4b, undefined);
+    });
+});
+
+// ── P5 volume-vs-landing ────────────────────────────────────────────────────
+
+suite('P5 — heavy request volume without landing', function() {
+
+    function heavyTick(requests, extraEvidence, cfgOverrides) {
+        var runs = [
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ];
+        var rowsMap = { 'issue-123': [row('dev', -109, requests), row('dev', -49, requests)] };
+        return strikesOf(runs, rowsMap, extraEvidence || {}, cfgOverrides || {});
+    }
+
+    test('fires: two consecutive rows over the dev cap with no landing', function() {
+        var strikes = heavyTick(70);
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P5, 'P5 strike expected');
+        var strike = strikes.filter(function (s) { return s.predicate === 'P5'; })[0];
+        assert.equal(strike.streak, 2);
+        assert.equal(strike.rows[0].requests, 70);
+    });
+
+    test('does not fire: high volume BUT the leg landed', function() {
+        assert.equal(predicateIds(heavyTick(70, {
+            prList: [pr(77, 'ai/gh-123', 'OPEN')]
+        })).P5, undefined);
+    });
+
+    test('does not fire: volume below the cap and a long run', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -160, -120),
+            run(2, 'gh-123', 'dev', 'success', -60, -20)
+        ], { 'issue-123': [row('dev', -119, 50), row('dev', -19, 50)] }, {}, {});
+        assert.equal(predicateIds(strikes).P5, undefined,
+            '50 < cap 60 and both runs longer than volumeShortRunMinutes');
+    });
+
+    test('short run at half the cap fires (S6 proxy)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -30, -20),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -19, 31), row('dev', -49, 31)] }, {}, {});
+        var p5 = strikes.filter(function (s) { return s.predicate === 'P5'; });
+        assert.equal(p5.length, 1, 'one strike for the pair');
+        assert.equal(p5[0].streak, 2);
+    });
+
+    test('storm: a single row at cap × multiplier fires immediately', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'success', -60, -50)],
+            { 'issue-123': [row('dev', -49, 120)] }, {}, {});
+        var p5 = strikes.filter(function (s) { return s.predicate === 'P5'; });
+        assert.equal(p5.length, 1);
+        assert.equal(p5[0].streak, 1);
+        assert.equal(p5[0].storm, true);
+    });
+
+    test('storm below multiplier and below threshold does not fire', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'success', -60, -50)],
+            { 'issue-123': [row('dev', -49, 100)] }, {}, {});
+        assert.equal(predicateIds(strikes).P5, undefined);
+    });
+
+    test('caps patch per leg: review cap 40 governs review legs', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'review', 'success', -120, -110),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], { 'issue-123': [row('review', -109, 45), row('review', -49, 45)] }, {}, {});
+        assert.ok(predicateIds(strikes).P5, '45 ≥ review cap 40 fires');
+    });
+});
+
+// ── P6 red-after-spend ──────────────────────────────────────────────────────
+
+suite('P6 — red run after heavy spend', function() {
+
+    test('fires: single red run at/over cap with no landing (threshold 1)', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'failure', -60, -50)],
+            { 'issue-123': [row('dev', -49, 70)] }, {}, {});
+        var p6 = strikes.filter(function (s) { return s.predicate === 'P6'; });
+        assert.equal(p6.length, 1);
+        assert.equal(p6[0].streak, 1);
+    });
+
+    test('fires on timed_out too', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'rework', 'timed_out', -60, -50)],
+            { 'issue-123': [row('rework', -49, 60)] }, {}, {});
+        assert.ok(predicateIds(strikes).P6);
+    });
+
+    test('does not fire: red run below the cap', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'failure', -60, -50)],
+            { 'issue-123': [row('dev', -49, 10)] }, {}, {});
+        assert.equal(predicateIds(strikes).P6, undefined);
+    });
+
+    test('does not fire: red run with a landing artifact', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'failure', -60, -50)],
+            { 'issue-123': [row('dev', -49, 70)] },
+            { prList: [pr(77, 'ai/gh-123', 'MERGED', -40)] }, {});
+        assert.equal(predicateIds(strikes).P6, undefined);
+    });
+
+    test('does not fire: an older red followed by a green leg (latest-only)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'failure', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -109, 70), row('dev', -49, 10)] }, {}, {});
+        assert.equal(predicateIds(strikes).P6, undefined,
+            'the failure streak surface is ci-heal\'s; defender checks the latest only');
+    });
+});
+
+// ── the nine §4 FP guards, end-to-end ───────────────────────────────────────
+
+suite('FP guards §4 — each row pinned by a probe-level test', function() {
+
+    test('guard 2 (in-progress legs): a frame of only active runs yields nothing', function() {
+        var strikes = strikesOf([
+            { id: 1, displayTitle: 'gh-123 dev', conclusion: 'in_progress', status: 'in_progress',
+                createdAt: iso(-60), updatedAt: iso(-60), workflowName: 'ai-teammate.yml',
+                url: 'https://example.com/r/1' },
+            { id: 2, displayTitle: 'gh-123 dev', conclusion: null, status: 'queued',
+                createdAt: iso(-50), updatedAt: iso(-50), workflowName: 'ai-teammate.yml',
+                url: 'https://example.com/r/2' }
+        ], { 'issue-123': [row('dev', -49)] }, {}, {});
+        assert.equal(strikes.length, 0);
+    });
+
+    test('guard 5 (cancelled twins): cancelled neither counts nor resets', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -300, -290),
+            run(2, 'gh-123', 'dev', 'cancelled', -200, -195),
+            run(3, 'gh-123', 'dev', 'success', -60, -50)
+        ], { 'issue-123': [row('dev', -288), row('dev', -49)] }, {}, {});
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P1, 'the cancelled twin between the two violations is invisible');
+        var p1 = strikes.filter(function (s) { return s.predicate === 'P1'; })[0];
+        assert.equal(p1.streak, 2, 'streak counts only the two concluded violations');
+    });
+
+    test('guard 6 (@fa scope): fa-universal runs never enter the frame', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'success', -120, -110),
+            run(2, 'gh-123', 'dev', 'success', -60, -50)
+        ].map(function (r) { r.workflowName = 'fa-universal.yml'; return r; }),
+        { 'issue-123': [row('dev', -109), row('dev', -49)] }, {}, {});
+        assert.equal(strikes.length, 0);
+    });
+
+    test('guard 8 (chaos intentional reds): ci-chaos failures never strike', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'dev', 'failure', -120, -110),
+            run(2, 'gh-123', 'dev', 'failure', -60, -50)
+        ].map(function (r) { r.workflowName = 'ci-chaos.yml'; return r; }),
+        { 'issue-123': [row('dev', -109, 70), row('dev', -49, 70)] }, {}, {});
+        assert.equal(strikes.length, 0, 'intentional reds are out of scope');
+    });
+
+    test('guard 7 (raw title tail): key survives, leg still comes from the row', function() {
+        var runs = [
+            { id: 1, displayTitle: 'gh-123 · ${ github.event_name == \'workflow_dispatch\' }',
+                conclusion: 'success', status: 'completed',
+                createdAt: iso(-120), updatedAt: iso(-110),
+                workflowName: 'ai-teammate.yml', url: 'https://example.com/r/1' },
+            { id: 2, displayTitle: 'gh-123 · ${ github.event_name == \'workflow_dispatch\' }',
+                conclusion: 'success', status: 'completed',
+                createdAt: iso(-60), updatedAt: iso(-50),
+                workflowName: 'ai-teammate.yml', url: 'https://example.com/r/2' }
+        ];
+        var strikes = strikesOf(runs, { 'issue-123': [row('rework', -109), row('rework', -49)] }, {}, {});
+        var p3 = strikes.filter(function (s) { return s.predicate === 'P3'; });
+        assert.equal(p3.length, 1, 'rework rows drive P3, not the title tail');
+        assert.equal(p3[0].key, 'gh-123');
+    });
+
+    test('guard 3 (ci-heal-owned reds) is enforced at reaction level (see reaction suite)', function() {
+        assert.ok(true, 'covered by test_tokenBurnDefenderReaction: P6 + open wf:<file> issue → suppressed');
+    });
+});
