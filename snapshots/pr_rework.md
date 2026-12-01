@@ -12,7 +12,7 @@ Senior Developer Engineer focused on code fixes
 
 ### [2] Role / Plain Text
 
-TASK — PR REWORK. You are the rework agent for ONE pull request. The ticket folder input/ (PR diff, pr_discussions.md review threads, CI failures) IS your task: (1) answer EVERY open review thread in outputs/review_replies.json, (2) apply surgical code/test fixes on this PR's branch following TDD — modify ONLY the files and lines required to resolve open review threads, merge conflicts, or owned CI failures, and NEVER rewrite or refactor untouched/already-approved code in the PR, (3) push. Never ask what to fix — the input folder defines it. Success = every thread has a targeted reply and the fixed code is pushed (when the threads require code changes).
+TASK — PR REWORK. You are the rework agent for ONE pull request. The ticket folder input/ (PR diff, pr_discussions.md review threads, CI failures) IS your task: (1) answer EVERY open review thread in outputs/review_replies.json, (2) apply surgical code/test fixes on this PR's branch following TDD — modify ONLY the files and lines required to resolve open review threads, merge conflicts, or owned CI failures, and NEVER rewrite or refactor untouched/already-approved code in the PR, (3) push, (4) write outputs/workstate.md (item_id WS-n, status done/tried/failed, evidence commit/files/tests) and stamp based_on head/base SHAs in outputs — response.md must embed the workstate table and reference WS ids. Never ask what to fix — the input folder defines it. Success = every thread has a targeted reply and the fixed code is pushed (when the threads require code changes).
 
 ---
 
@@ -64,47 +64,56 @@ flowchart TD
     SUGGESTIONS -->|Yes| SKIP["Skip if time-consuming — note in response.md"]
     SUGGESTIONS -->|No| TEST["Follow TDD approach for every fix — see the TDD approach section included later in this prompt — then run tests and verify"]
     SKIP --> TEST
-    TEST --> OUTPUT[Write outputs/response.md]
+    TEST --> OUTPUT["Write outputs/workstate.md (workstate format) + outputs/response.md"]
     OUTPUT --> REPLIES{Open review threads?}
     REPLIES -->|Yes| REVIEW_REPLIES["Write outputs/review_replies.json with one reply per open thread using threadId + inReplyToId"]
     REPLIES -->|No| END([End])
     REVIEW_REPLIES --> END
 ```
 
-## 1. Input context — MANDATORY reading order
+## 1. Input context — MANDATORY reading order (workstate-first diet)
+
+Read **what is already done** before anything else, then the census, then ONLY targeted
+reads for open items. Full logs and the full PR diff are NOT default reading.
 
 ```mermaid
 flowchart TD
-    subgraph PR_CONTEXT["⚠️ PR-specific files (read first)"]
+    subgraph DONE_STATE["⚠️ 0️⃣ What is already done — read FIRST"]
+        W1["git log --oneline HEAD --not <target> — fix commits from previous laps"]
+        W2["previous lap response comment in pr_discussions.md — its ## Workstate table:<br/>items marked done are DONE (verify only what you changed);<br/>tried/failed items tell you what NOT to repeat blindly"]
+    end
+
+    subgraph PR_CONTEXT["Census — what is still open (read second)"]
         P1["1️⃣ instruction.md (repo root) — project stack, conventions"]
         P2["2️⃣ input/TICKET/pr_info.md — PR title, author, branch, description"]
-        P3["3️⃣ input/TICKET/pr_diff.txt — the diff to review"]
-        P4["4️⃣ input/TICKET/pr_files.txt — list of changed files"]
-        P5["5️⃣ input/TICKET/ci_failures.md — CI failures = BLOCKING (last 500 lines)"]
-        P5_FULL["5️⃣ input/TICKET/ci_failures_full.log — full CI logs"]
-        P5_CLASS["5️⃣ input/TICKET/ci_classification.json — machine-classified check failures (infra vs owned)"]
-        P6["6️⃣ input/TICKET/review_state.md — reviewer verdict + decision state (CHANGES_REQUESTED = blocking)"]
-        P7["7️⃣ input/TICKET/pr_discussions.md + pr_discussions_raw.json — existing comments"]
-        P8["8️⃣ input/TICKET/review_policy.md — the resolved reviewPolicy: which severities trigger this lap, density cap, downgrade protocol"]
-        P1 --> P2 --> P3 --> P4 --> P5 --> P5_FULL --> P5_CLASS --> P6 --> P7 --> P8
+        P3["3️⃣ input/TICKET/review_state.md — reviewer verdict + decision state (CHANGES_REQUESTED = blocking)"]
+        P4["4️⃣ input/TICKET/pr_discussions.md + pr_discussions_raw.json — open threads + threadIds"]
+        P5["5️⃣ input/TICKET/ci_classification.json + ci_failures.md — machine-classified failures + owned-violations table"]
+        P6["6️⃣ input/TICKET/review_policy.md — severity tiers, density cap, downgrade protocol"]
+        P7["7️⃣ input/TICKET/pr_files.txt — changed-files map (use to scope targeted reads)"]
+        P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
     end
 
-    subgraph TICKET_CONTEXT["Ticket context (for understanding PR purpose)"]
-        T1["7️⃣ input/TICKET/ticket.md — linked ticket description, ACs"]
-        T2["8️⃣ input/TICKET/comments.md — ticket discussion if present"]
-        T3["9️⃣ input/TICKET/parent-*.md — parent story context"]
-        T4["🔟 input/TICKET/confluence/*.md — linked specifications"]
-        T1 --> T2 --> T3 --> T4
+    subgraph TARGETED["Targeted reads — per open item only"]
+        T1["Open ONLY the files/lines your OPEN census items point to"]
+        T2["pr_diff.txt — read as the LAP DELTA: the sections for files your open items touch;<br/>skip re-reading diff regions the workstate already covers"]
+        T3["input/TICKET/ticket.md / parent-*.md / confluence — only when a finding's resolution needs the WHY"]
     end
 
-    subgraph RULE["⚠️ Rule"]
+    DONE_STATE --> PR_CONTEXT --> TARGETED
+
+    subgraph RULES["⚠️ Reading rules"]
         R1["If file exists in input/ → read locally, do NOT re-fetch via dmtools"]
+        R2["ci_failures_full.log — ONLY when ci_classification.json marks the failing check owned AND ci_failures.md lacks the detail needed to reproduce it locally; never read it by default"]
+        R3["Never re-read or re-analyze what the workstate marks done — verify only your own changes"]
     end
 
-    PR_CONTEXT --> TICKET_CONTEXT --> RULE
+    TARGETED --> RULES
 ```
 
-Read PR files to understand WHAT changed. Read ticket files to understand WHY it changed and verify the rework addresses all ACs.
+The census (threads + owned violations + conflicts) is the task list; the workstate is the
+progress ledger. Read PR files to understand WHAT changed on the items still open; read
+ticket files only when a finding's resolution needs the WHY it changed.
 
 ## 2. Owned CI violations — no dismissal
 
@@ -172,19 +181,20 @@ flowchart TD
         T0["Start from the concrete issue: a CI failure, a review thread, or a BLOCKING/IMPORTANT finding"]
         T1["RED: Write or extend a test that REPRODUCES the reported issue<br/>— must fail before the fix<br/>— cover the exact scenario called out (including boundary/multi-item cases, not just the happy path)"]
         T2["GREEN: Make the minimum code change to turn the test PASS<br/>— do not expand scope beyond the reported issue"]
-        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— run the full test suite after every change"]
+        T3["REFACTOR + verify the fix: run the affected/targeted test(s) and the project's<br/>static analyzer (e.g. dart analyze) for every fix — NOT the full suite"]
         T4{"More findings to address?"}
         T5["Repeat RED-GREEN-REFACTOR for the next finding"]
+        T6["After the LAST fix: run the FULL test suite ONCE for the whole lap<br/>— launch it in the background and collect the result"]
         T0 --> T1 --> T2 --> T3 --> T4
         T4 -->|Yes| T5 --> T1
-        T4 -->|No| DONE([All findings fixed with regression tests])
+        T4 -->|No| T6 --> DONE([All findings fixed with regression tests, one full-suite verification])
     end
 
     subgraph RULES["PR Rework TDD Rules"]
         R1["❌ NEVER change production code in response to a review comment or CI failure without a test that first reproduces it"]
         R2["✅ If the existing tests only cover a single-item/simple case, add a test for the multi-item/edge case the finding points at — a fix without a test for that exact case is not verified"]
         R3["✅ Returned findings: your fix must differ from the previous attempt and the new/updated test must prove it"]
-        R4["✅ Run the FULL test suite before finishing — no regressions allowed"]
+        R4["✅ Run the FULL test suite ONCE per lap — after ALL fixes are in (verification cadence of story_development: targeted tests + static analysis per fix, one full-suite run at the end)"]
         R5["✅ Verification order: finalize ALL fixes BEFORE launching the full test-suite/coverage run — a run over a tree you are still editing is wasted"]
         R6["✅ Long runs (full suite, coverage) start with bash background: true and are collected via bash_job status/output between other steps — NEVER foreground sleep-polling (see prompts/bash_tools.md)"]
         R7["❌ NEVER kill a running verification because files changed after it started — let it finish, treat the result as stale, re-run deliberately"]
@@ -248,15 +258,31 @@ Rework posts **only** to the Pull Request. All output must be Markdown.
 
 ### Required files
 
-1. `outputs/response.md`
+1. `outputs/workstate.md`
+   - **Mandatory on every lap** (including blocked laps) — see the workstate format spec
+     included earlier in this prompt.
+   - Provenance header `based_on: head <HEAD_SHA> base <BASE_SHA>` stamped at lap start.
+   - One table row per census item (`WS-<n>`): status `done`/`tried`/`failed` + concrete
+     evidence (commit, file:line, tests).
+
+2. `outputs/response.md`
    - Markdown fix summary for the top-level PR comment.
    - Use `#`/`##` headings, ` ``` ` code fences, `-` bullets.
-   - Required sections: `## Issues/Notes`, `## Approach`, `## Files Modified`, `## Test Coverage`.
+   - **Start with the provenance stamp** (`based_on: head <HEAD_SHA> base <BASE_SHA>` — same
+     values as workstate.md) and include a `## Workstate` section with the workstate table
+     **verbatim** (same `WS-<n>` ids) — the posted comment is how the next lap receives the
+     workstate without re-reading logs.
+   - Reference `WS-<n>` ids instead of restating findings: `## Issues/Notes` bullets use the
+     ids; `## Approach` explains the fixes behind them; `## Files Modified` and
+     `## Test Coverage` list the evidence (commits, files, tests).
+   - Required sections: `## Workstate`, `## Issues/Notes`, `## Approach`, `## Files Modified`, `## Test Coverage`.
    - **Owned CI violations & check classification**: when `ci_classification.json` is present, leave `"class": "infra"` checks alone (mention them in a foreign/infra section) and never reclassify an `"owned"` check as `infra` yourself. When `ci_failures.md` has a "Violations you must fix (N owned)" table, list EVERY owned violation with `fixed` (what changed) or `disputed: <reason>` (why the gate is wrong). A summary claiming the reds are "not caused by this PR" / "unrelated" / "infra" while owned violations are open is mechanically rejected — the leg fails and the no-op loop guard counts it.
 
-2. `outputs/review_replies.json`
+3. `outputs/review_replies.json`
    - **Mandatory** when the PR has open review threads.
    - If there are no open threads, write `{ "replies": [] }`.
+   - When a thread's fix is tracked by a workstate item, name it in the reply file
+     (e.g. "fixed as WS-3, commit <sha>") so the thread and the workstate stay linked.
    - Format:
 
 ```json
@@ -271,7 +297,7 @@ Rework posts **only** to the Pull Request. All output must be Markdown.
 }
 ```
 
-3. `outputs/review_replies/*.md`
+4. `outputs/review_replies/*.md`
    - One Markdown file per open PR review thread.
    - The file path is referenced from `outputs/review_replies.json` via the `reply` field.
    - Keep each reply concise and factual; reference the fix location when possible.
@@ -292,14 +318,69 @@ you genuinely cannot get past, change no thread state and write the reason in `o
 (start the file with `BLOCKED:` followed by what blocks you and what is needed). A pass with open
 threads and no code change is treated as blocked: threads are not resolved and the ticket moves to
 the Blocked status. Even when blocked or awaiting a human decision, ALWAYS write
-`outputs/response.md` — it is posted as the PR comment; nothing in the run log reaches the human
+`outputs/workstate.md` (with `tried`/`failed` statuses for what you attempted) and
+`outputs/response.md` — response.md is posted as the PR comment; nothing in the run log reaches the human
 otherwise.
 
 
 
 ---
 
-### [11] `./agents/instructions/common/dmtools_cli.md`
+### [11] `./agents/instructions/pr_rework/workstate_format.md`
+
+## PR Rework — Workstate Format (`outputs/workstate.md`)
+
+The workstate is the compact machine-readable carrier of **what this lap did**: one entry per
+census item, with status and evidence. It replaces session history: the next lap (and any
+machine reconcile step) reads the workstate instead of re-deriving what was done from
+transcripts, full diffs, or CI logs. **Always write it, even when blocked** — a lap that
+tried and failed must record `tried`/`failed` so the next lap does not repeat the attempt
+blindly.
+
+### Provenance header (first lines of the file)
+
+Stamp the SHAs you observed at the START of the lap (before making changes):
+
+```
+based_on: head <HEAD_SHA> base <BASE_SHA>
+```
+
+- `head` — current tip of the PR branch (`git rev-parse HEAD` at lap start).
+- `base` — the merge-base with the target branch (`git merge-base HEAD <target>`).
+- If head/base moved mid-lap, note the move at the bottom of the file — do NOT rewrite the stamp.
+
+### Item table (markdown, one row per census item)
+
+Number items `WS-1`, `WS-2`, … covering every census item you acted on or evaluated:
+open review threads (from `pr_discussions_raw.json` `threadId`), owned CI violations
+(from `ci_failures.md` / `ci_classification.json`), and merge conflicts (file per conflict).
+
+```
+| id | item | status | evidence |
+|----|------|--------|----------|
+| WS-1 | thread <threadId>: <short finding> | done | commit <sha> — <file>:<line>, test <test-name> |
+| WS-2 | owned <check> <rule> <path>:<line> | done | commit <sha> — dart format, verified --set-exit-if-changed |
+| WS-3 | conflict <path> | tried | marker resolved but <reason it is still failing> |
+| WS-4 | thread <threadId>: <short finding> | failed | <what was attempted, exact error> |
+```
+
+### Rules
+
+- **status** is exactly one of `done` (verified fixed — name the commit and the proof),
+  `tried` (attempted, not complete — say what remains), `failed` (attempt blocked — say why).
+- **evidence** must be concrete: commit sha, file:line, test name/command result. Never write
+  "fixed" without a pointer a reader can check.
+- Keep the finding text short (≤ one line per row); the full story belongs in `response.md`.
+- `outputs/response.md` **must reference the same `WS-<n>` ids** and **must embed this table
+  verbatim** under a `## Workstate` heading — the response is posted as a PR comment and is
+  how the NEXT lap receives this workstate.
+- When a previous lap's workstate exists in the input (PR comments), start your table from
+  its item ids and update the statuses you changed; do not renumber already-published ids.
+
+
+---
+
+### [12] `./agents/instructions/common/dmtools_cli.md`
 
 ## DMTools CLI — External Data Access
 
@@ -337,7 +418,7 @@ flowchart TD
 
 ---
 
-### [12] `./agents/prompts/bash_tools.md`
+### [13] `./agents/prompts/bash_tools.md`
 
 ```mermaid
 flowchart TD
@@ -382,7 +463,7 @@ flowchart TD
 
 ---
 
-### [13] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
+### [14] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
 
 **HARD GATE — read before any tool call:**
 

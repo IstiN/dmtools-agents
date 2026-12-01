@@ -4,15 +4,31 @@ Rework posts **only** to the Pull Request. All output must be Markdown.
 
 ### Required files
 
-1. `outputs/response.md`
+1. `outputs/workstate.md`
+   - **Mandatory on every lap** (including blocked laps) — see the workstate format spec
+     included earlier in this prompt.
+   - Provenance header `based_on: head <HEAD_SHA> base <BASE_SHA>` stamped at lap start.
+   - One table row per census item (`WS-<n>`): status `done`/`tried`/`failed` + concrete
+     evidence (commit, file:line, tests).
+
+2. `outputs/response.md`
    - Markdown fix summary for the top-level PR comment.
    - Use `#`/`##` headings, ` ``` ` code fences, `-` bullets.
-   - Required sections: `## Issues/Notes`, `## Approach`, `## Files Modified`, `## Test Coverage`.
+   - **Start with the provenance stamp** (`based_on: head <HEAD_SHA> base <BASE_SHA>` — same
+     values as workstate.md) and include a `## Workstate` section with the workstate table
+     **verbatim** (same `WS-<n>` ids) — the posted comment is how the next lap receives the
+     workstate without re-reading logs.
+   - Reference `WS-<n>` ids instead of restating findings: `## Issues/Notes` bullets use the
+     ids; `## Approach` explains the fixes behind them; `## Files Modified` and
+     `## Test Coverage` list the evidence (commits, files, tests).
+   - Required sections: `## Workstate`, `## Issues/Notes`, `## Approach`, `## Files Modified`, `## Test Coverage`.
    - **Owned CI violations & check classification**: when `ci_classification.json` is present, leave `"class": "infra"` checks alone (mention them in a foreign/infra section) and never reclassify an `"owned"` check as `infra` yourself. When `ci_failures.md` has a "Violations you must fix (N owned)" table, list EVERY owned violation with `fixed` (what changed) or `disputed: <reason>` (why the gate is wrong). A summary claiming the reds are "not caused by this PR" / "unrelated" / "infra" while owned violations are open is mechanically rejected — the leg fails and the no-op loop guard counts it.
 
-2. `outputs/review_replies.json`
+3. `outputs/review_replies.json`
    - **Mandatory** when the PR has open review threads.
    - If there are no open threads, write `{ "replies": [] }`.
+   - When a thread's fix is tracked by a workstate item, name it in the reply file
+     (e.g. "fixed as WS-3, commit <sha>") so the thread and the workstate stay linked.
    - Format:
 
 ```json
@@ -27,7 +43,7 @@ Rework posts **only** to the Pull Request. All output must be Markdown.
 }
 ```
 
-3. `outputs/review_replies/*.md`
+4. `outputs/review_replies/*.md`
    - One Markdown file per open PR review thread.
    - The file path is referenced from `outputs/review_replies.json` via the `reply` field.
    - Keep each reply concise and factual; reference the fix location when possible.
@@ -48,6 +64,7 @@ you genuinely cannot get past, change no thread state and write the reason in `o
 (start the file with `BLOCKED:` followed by what blocks you and what is needed). A pass with open
 threads and no code change is treated as blocked: threads are not resolved and the ticket moves to
 the Blocked status. Even when blocked or awaiting a human decision, ALWAYS write
-`outputs/response.md` — it is posted as the PR comment; nothing in the run log reaches the human
+`outputs/workstate.md` (with `tried`/`failed` statuses for what you attempted) and
+`outputs/response.md` — response.md is posted as the PR comment; nothing in the run log reaches the human
 otherwise.
 
