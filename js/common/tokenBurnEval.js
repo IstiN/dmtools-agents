@@ -27,7 +27,13 @@ var CONCLUDED_CONCLUSIONS = { success: true, failure: true, timed_out: true };
 var RED_CONCLUSIONS = { failure: true, timed_out: true };
 var DEFAULT_ROW_WINDOW_BEFORE_MINUTES = 2;
 var DEFAULT_GRACE_MINUTES = 15;
+var DEFAULT_WORKFLOW_FILE = 'ai-teammate.yml';
 var MS_PER_MINUTE = 60000;
+
+/** gh-N / pr-N keys only — anything else cannot join rows (MINOR-3). */
+function evalFrameKeyValid(key) {
+    return keyKind(key) !== null;
+}
 
 // ── key / row-key shapes ─────────────────────────────────────────────────────
 
@@ -134,17 +140,19 @@ function normalizeRun(raw) {
     };
 }
 
-/** FP guard 'session-only @fa legs': keep the monitored workflow only —
- * runs that carry no workflow name pass (the listing is already scoped by
- * workflowId); runs from other workflows must be in excludeWorkflows. */
+/** FP guard 'session-only @fa legs': keep the monitored workflow only.
+ * A run without a workflow name is dropped (fail-closed — the guard would
+ * otherwise void to API-level scoping alone); runs from other workflows
+ * must be in excludeWorkflows. An empty/absent workflowFile config keeps
+ * the default (MINOR-3: patching '' must not void the guard). */
 function runInScope(run, cfg) {
     var name = String(run.workflowName || '');
+    if (!name) return false;
     var excluded = (cfg && cfg.excludeWorkflows) || [];
     for (var i = 0; i < excluded.length; i++) {
-        if (name && name === String(excluded[i])) return false;
+        if (name === String(excluded[i])) return false;
     }
-    var monitored = String((cfg && cfg.workflowFile) || '');
-    if (!name || !monitored) return true;
+    var monitored = String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
     return name === monitored || name === monitored.replace(/\.yml$/, '');
 }
 
@@ -157,7 +165,10 @@ function runWithinLookback(run, cfg, nowMs) {
     return (nowMs - ended) <= maxAgeDays * 24 * 60 * MS_PER_MINUTE;
 }
 
-/** Concluded + scoped + lookback-bounded runs, normalized, id-deduped. */
+/** Concluded + scoped + lookback-bounded runs, normalized, id-deduped.
+ * Only gh-N / pr-N run-name keys enter the frame (MINOR-3): any other
+ * first-token shape can never join rows or postconditions and would
+ * fabricate junk P4b strikes. */
 function scopedRuns(rawRuns, cfg, nowMs) {
     var seen = {};
     var out = [];
@@ -165,6 +176,7 @@ function scopedRuns(rawRuns, cfg, nowMs) {
     for (var i = 0; i < list.length; i++) {
         var run = normalizeRun(list[i]);
         if (!run) continue;
+        if (!evalFrameKeyValid(run.key)) continue;  // MINOR-3: gh-/pr- keys only
         if (!isConcluded(run.conclusion)) continue; // FP guard: active legs
         if (!runInScope(run, cfg)) continue;        // FP guard: @fa / chaos
         if (!runWithinLookback(run, cfg, nowMs)) continue;

@@ -295,6 +295,50 @@ suite('tokenBurnDefender — action flow', function() {
         assert.equal(result.strikes.length, 0);
         assert.equal(result.filed.length, 0);
     });
+
+    test('MAJOR-1: an uncovered key gets no landing strike and shows in the verdict', function() {
+        var recorded = { searches: [], creates: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {
+                gatherEvidence: function (cfg, keyFrames) {
+                    // Simulates the cap cutting this key off entirely.
+                    return { prs: { byNumber: {}, byHead: {} }, labels: {}, reviews: {},
+                        comments: {}, commits: {}, coveredKeys: {} };
+                }
+            })
+        }));
+        assert.equal(result.strikes.length, 0, 'no strike without probed evidence');
+        assert.deepEqual(result.window.keysWithoutEvidence, ['gh-123'],
+            'the verdict names the evidence blind spot');
+    });
+
+    test('MAJOR-1: a covered key still strikes normally', function() {
+        var recorded = { searches: [], creates: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {
+                gatherEvidence: function () {
+                    return { prs: { byNumber: {}, byHead: {} }, labels: {}, reviews: {},
+                        comments: {}, commits: {}, coveredKeys: { 'gh-123': true } };
+                }
+            })
+        }));
+        assert.equal(result.strikes.length, 1);
+        assert.deepEqual(result.window.keysWithoutEvidence, []);
+    });
+
+    test('MINOR-3: an empty patched workflowFile keeps the default', function() {
+        var e = makeEntry({});
+        var cfg = e.entry.resolveConfig(paramsOf({
+            customParams: { tokenBurnDefender: { workflowFile: '' } }
+        }), {});
+        assert.equal(cfg.workflowFile, 'ai-teammate.yml');
+    });
 });
 
 // ── io adapter payload shapes (globals mocked) ──────────────────────────────
@@ -427,6 +471,21 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(io.searchOpenIssuesByLabel(cfg(), 'tb:gh-123').length, 1);
     });
 
+    test('searchOpenIssuesByTitle queries the exact title (MAJOR-2 fallback)', function() {
+        var io = ioWith({
+            github_search_issues: function (args) {
+                assert.equal(args.query,
+                    'is:open is:issue in:title "[token-burn] gh-123 dev: green but no landing (needs-human)"');
+                assert.equal(args.workspace, 'acme');
+                return { items: [{ number: 8, title: '[token-burn] gh-123 …' }] };
+            }
+        });
+        var hits = io.searchOpenIssuesByTitle(cfg(),
+            '[token-burn] gh-123 dev: green but no landing (needs-human)');
+        assert.equal(hits.length, 1);
+        assert.equal(hits[0].number, 8);
+    });
+
     test('createIssue creates THEN labels, never assigns', function() {
         var recorded = { labeled: [], assigned: 0 };
         var io = ioWith({
@@ -505,5 +564,22 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         });
         io.gatherEvidence(Object.assign(cfg(), { maxKeysPerTick: 5 }), keyFrames);
         assert.equal(labelCalls, 5, 'evidence gathering stops at maxKeysPerTick keys');
+    });
+
+    test('MAJOR-1: gatherEvidence exposes the covered-key set beyond the cap', function() {
+        var keyFrames = [];
+        for (var i = 0; i < 26; i++) {
+            keyFrames.push({ key: 'gh-' + (100 + i), kind: 'issue', number: 100 + i, rows: [], runs: [] });
+        }
+        var io = ioWith({
+            github_list_prs: function () { return []; },
+            github_get_issue: function () { return { labels: [] }; },
+            github_get_pr_comments: function () { return []; },
+            cli_execute_command: function () { return { output: '[]' }; }
+        });
+        var evidence = io.gatherEvidence(Object.assign(cfg(), { maxKeysPerTick: 25 }), keyFrames);
+        assert.equal(Object.keys(evidence.coveredKeys).length, 25, '25 keys probed');
+        assert.equal(evidence.coveredKeys['gh-124'], true, 'the last covered key');
+        assert.notOk(evidence.coveredKeys['gh-125'], 'key #26 is NOT covered');
     });
 });

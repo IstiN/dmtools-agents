@@ -33,29 +33,19 @@ var evalFrame = require('./tokenBurnEval.js');
 
 var PREDICATE_ORDER = ['P1', 'P2', 'P3', 'P4a', 'P4b', 'P5', 'P6'];
 var DEFAULT_STRIKE_THRESHOLD = 2;
-var LEGS_WITH_CAPS = ['dev', 'review', 'rework'];
 
 function strikeThreshold(cfg) {
     var n = cfg && cfg.strikeThreshold;
     return (typeof n === 'number' && n >= 1) ? n : DEFAULT_STRIKE_THRESHOLD;
 }
 
-/** Spend cap per leg (predicates.md §0 config block); unknown leg → null. */
+/** Spend cap per leg (predicates.md §0 config block); a leg without its
+ * own cap (unknown leg) gets null — P5/P6 then never fire for it
+ * (MINOR-1: the maxCap fallback used to fabricate unknown-leg strikes). */
 function capFor(cfg, legType) {
     var caps = (cfg && cfg.caps) || {};
     var cap = caps[String(legType)];
     return (typeof cap === 'number' && cap > 0) ? cap : null;
-}
-
-/** Highest cap — fallback volume for legs without their own cap. */
-function maxCap(cfg) {
-    var caps = (cfg && cfg.caps) || {};
-    var max = null;
-    for (var i = 0; i < LEGS_WITH_CAPS.length; i++) {
-        var cap = caps[LEGS_WITH_CAPS[i]];
-        if (typeof cap === 'number' && (max === null || cap > max)) max = cap;
-    }
-    return max;
 }
 
 // ── evidence probes (pure reads of the evidence map) ─────────────────────────
@@ -283,7 +273,7 @@ function requestsOf(obs) {
 }
 
 function volumeOverCap(cfg, legType, requests) {
-    var cap = capFor(cfg, legType) || maxCap(cfg);
+    var cap = capFor(cfg, legType);
     if (cap === null || requests === null) return { over: false, storm: false };
     var stormMultiplier = (cfg && cfg.stormMultiplier) || 2;
     return {
@@ -295,7 +285,7 @@ function volumeOverCap(cfg, legType, requests) {
 }
 
 function isShortHighVolume(cfg, obs, requests) {
-    var cap = capFor(cfg, obs.legType) || maxCap(cfg);
+    var cap = capFor(cfg, obs.legType);
     if (cap === null || requests === null) return false;
     var shortMinutes = (cfg && cfg.volumeShortRunMinutes) || 20;
     return obs.durationMinutes > 0 && obs.durationMinutes < shortMinutes && requests >= cap / 2;
@@ -480,29 +470,50 @@ function groupByLegType(observations) {
 }
 
 /**
+ * Which keys have probed landing evidence (MAJOR-1): absent coveredKeys
+ * (hand-built evidence in tests/manual callers) means "everything covered";
+ * an explicit set restricts the landing predicates to probed keys only.
+ */
+function coveredKeysOf(evidence) {
+    var covered = evidence && evidence.coveredKeys;
+    if (!covered || typeof covered !== 'object') return null;
+    return covered;
+}
+
+/**
  * Evaluate every key frame and return the strikes (one per key × predicate
  * × legType), each carrying its run/row evidence and missing postconditions.
+ *
+ * Coverage-aware (MAJOR-1): keys WITHOUT probed evidence (beyond
+ * maxKeysPerTick in gatherEvidence) skip P1/P2/P3/P5/P6 entirely — their
+ * empty evidence maps would read as "nothing landed" and fabricate strikes.
+ * P4a/P4b stay: both walk tick-wide data (the rowsMap / run list), which
+ * needs no per-key probing.
  */
 function findStrikes(frame, evidence, cfg) {
     var strikes = [];
+    var covered = coveredKeysOf(evidence);
     var keyList = (frame && frame.keyList) || [];
     for (var k = 0; k < keyList.length; k++) {
         var keyFrame = frame.keys[keyList[k]];
+        var landingAllowed = covered === null ? true : covered[keyFrame.key] === true;
         var i;
         for (i = 0; i < keyFrame.runs.length; i++) {
             evaluateObservation(keyFrame, keyFrame.runs[i], evidence, cfg);
         }
 
-        var pairs = groupByLegType(keyFrame.runs);
-        for (var leg in pairs) {
-            if (!pairs.hasOwnProperty(leg)) continue;
-            var observations = pairs[leg];
-            var s;
-            if ((s = landingStrike(keyFrame, observations, 'P1', cfg)) !== null) strikes.push(s);
-            if ((s = landingStrike(keyFrame, observations, 'P2', cfg)) !== null) strikes.push(s);
-            if ((s = landingStrike(keyFrame, observations, 'P3', cfg)) !== null) strikes.push(s);
-            if ((s = volumeStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
-            if ((s = redAfterSpendStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
+        if (landingAllowed) {
+            var pairs = groupByLegType(keyFrame.runs);
+            for (var leg in pairs) {
+                if (!pairs.hasOwnProperty(leg)) continue;
+                var observations = pairs[leg];
+                var s;
+                if ((s = landingStrike(keyFrame, observations, 'P1', cfg)) !== null) strikes.push(s);
+                if ((s = landingStrike(keyFrame, observations, 'P2', cfg)) !== null) strikes.push(s);
+                if ((s = landingStrike(keyFrame, observations, 'P3', cfg)) !== null) strikes.push(s);
+                if ((s = volumeStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
+                if ((s = redAfterSpendStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
+            }
         }
 
         var p4a = emptySourceRowStrike(keyFrame, cfg);
@@ -520,7 +531,6 @@ if (typeof module !== 'undefined' && module.exports) {
         PREDICATE_ORDER: PREDICATE_ORDER,
         strikeThreshold: strikeThreshold,
         capFor: capFor,
-        maxCap: maxCap,
         landingEvidence: landingEvidence,
         evaluateObservation: evaluateObservation,
         landingStrike: landingStrike,
@@ -528,6 +538,7 @@ if (typeof module !== 'undefined' && module.exports) {
         redAfterSpendStrike: redAfterSpendStrike,
         emptySourceRowStrike: emptySourceRowStrike,
         rowlessRunStrike: rowlessRunStrike,
+        coveredKeysOf: coveredKeysOf,
         findStrikes: findStrikes,
         headBranchFor: headBranchFor,
         hasMarkerCommentSince: hasMarkerCommentSince,

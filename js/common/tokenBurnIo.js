@@ -223,9 +223,31 @@ function searchOpenIssuesByLabel(cfg, label) {
     }
 }
 
-/** Create the needs-human issue, then label it (non-fatal: the issue exists;
- * a label failure is recorded, the next tick re-dedups). NO assignee —
- * unassigned IS the contract; github_assign_issue is never called. */
+/** Open issues whose title contains the exact phrase (quoted) — the
+ * label-miss dedup fallback (ciAnalystPost findOpenDuplicate parity): an
+ * issue created last tick whose github_add_labels FAILED carries no tb:
+ * label and would otherwise be re-created every tick. */
+function searchOpenIssuesByTitle(cfg, title) {
+    if (typeof github_search_issues !== 'function') return [];
+    try {
+        var parsed = mcpParse.parseMcp(github_search_issues({
+            query: 'is:open is:issue in:title "' + String(title) + '"',
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg)
+        }));
+        return asList(parsed.items || parsed);
+    } catch (e) {
+        console.error('token-burn: title search failed (' + e + ')');
+        return [];
+    }
+}
+
+/** Create the needs-human issue, then label it. The label call is
+ * non-fatal (the issue exists), but it is NOT self-healing: an unlabeled
+ * issue is invisible to the tb: label dedup, so the reaction's dedup
+ * falls back to the exact-title search (searchOpenIssuesByTitle,
+ * ciAnalystPost findOpenDuplicate parity). NO assignee — unassigned IS
+ * the contract; github_assign_issue is never called. */
 function createIssue(cfg, args) {
     if (typeof github_create_issue !== 'function') {
         throw new Error('github_create_issue unavailable');
@@ -251,7 +273,7 @@ function createIssue(cfg, args) {
             });
         } catch (eLabel) {
             console.error('token-burn: labeling #' + number + ' failed (' + eLabel + ')' +
-                ' — the next tick re-dedups on tb: and re-labels');
+                ' — the next tick\'s exact-title dedup will find this unlabeled issue instead of creating a duplicate');
         }
     }
     return { number: number, url: created.html_url || created.url || null };
@@ -272,7 +294,15 @@ function gatherEvidence(cfg, keyList) {
         labels: {},
         reviews: {},
         comments: {},
-        commits: {}
+        commits: {},
+        // MAJOR-1 (review): the coverage set — keys the predicates may
+        // evaluate landing evidence for. Keys beyond maxKeysPerTick are
+        // NOT covered: their P1/P2/P3/P5/P6 checks would read empty
+        // evidence as "nothing landed" and fabricate strikes. findStrikes
+        // skips landing predicates for uncovered keys (P4a/P4b stay —
+        // tick-wide rowsMap needs no per-key probing). Absent coveredKeys
+        // (hand-built evidence) means "everything covered".
+        coveredKeys: {}
     };
     var cap = (cfg && cfg.maxKeysPerTick) || 25;
     var keys = Array.isArray(keyList) ? keyList : [];
@@ -280,6 +310,7 @@ function gatherEvidence(cfg, keyList) {
         var keyFrame = keys[i];
         var n = keyFrame.number;
         if (n === null || n === undefined) continue;
+        evidence.coveredKeys[keyFrame.key] = true;
         if (evidence.labels[String(n)] === undefined) {
             evidence.labels[String(n)] = fetchIssueLabels(cfg, n);
         }
@@ -317,6 +348,7 @@ function defaultIo() {
         fetchComments: function (cfg, n) { return fetchComments(cfg, n); },
         fetchBranchCommits: function (cfg, branch) { return fetchBranchCommits(cfg, branch); },
         searchOpenIssuesByLabel: function (cfg, label) { return searchOpenIssuesByLabel(cfg, label); },
+        searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
         gatherEvidence: function (cfg, keyList) { return gatherEvidence(cfg, keyList); }
     };
@@ -335,6 +367,7 @@ if (typeof module !== 'undefined' && module.exports) {
         fetchComments: fetchComments,
         fetchBranchCommits: fetchBranchCommits,
         searchOpenIssuesByLabel: searchOpenIssuesByLabel,
+        searchOpenIssuesByTitle: searchOpenIssuesByTitle,
         createIssue: createIssue,
         gatherEvidence: gatherEvidence,
         prHeadRefOf: prHeadRefOf

@@ -128,6 +128,11 @@ function resolveConfig(params, projectConfig) {
         section);
     if (cfg.dryRun === 'true') cfg.dryRun = true;
     if (cfg.dryRun === 'false') cfg.dryRun = false;
+    // MINOR-3 (review): an empty/blank workflowFile must not void the
+    // workflow scope guard — keep the default instead.
+    if (!String(cfg.workflowFile || '').trim()) {
+        cfg.workflowFile = DEFAULT_CONFIG.workflowFile;
+    }
     return cfg;
 }
 
@@ -165,7 +170,10 @@ function summarize(verdict) {
         ', duplicates ' + verdict.duplicates.length +
         ', ci-heal-suppressed ' + verdict.suppressedCiHeal.length +
         ', observe-only ' + verdict.observed.length +
-        (verdict.planned.length > 0 ? ', would-file ' + verdict.planned.length : ''));
+        (verdict.planned.length > 0 ? ', would-file ' + verdict.planned.length : '') +
+        (verdict.window.keysWithoutEvidence && verdict.window.keysWithoutEvidence.length > 0
+            ? ', EVIDENCE-BLIND keys ' + verdict.window.keysWithoutEvidence.join(',')
+            : ''));
     for (var i = 0; i < verdict.strikes.length; i++) {
         var strike = verdict.strikes[i];
         console.log('  ⚠️ ' + strike.predicate + ' ' + strike.key +
@@ -220,6 +228,14 @@ function action(params) {
     var strikes = tokenBurnPredicates.findStrikes(frame, evidence, cfg);
     var reaction = tokenBurnReaction.fileIssues(strikes, cfg, io, nowMs);
 
+    // MAJOR-1 (review) observability: keys whose landing evidence was NOT
+    // probed this tick (beyond maxKeysPerTick) — their landing predicates
+    // were skipped (P4a/P4b still ran), so the verdict shows the blind spot.
+    var coveredKeys = (evidence && evidence.coveredKeys) || null;
+    var keysWithoutEvidence = coveredKeys
+        ? frame.keyList.filter(function (k) { return coveredKeys[k] !== true; })
+        : [];
+
     var verdict = {
         success: true,
         dryRun: cfg.dryRun === true,
@@ -231,6 +247,8 @@ function action(params) {
                 return sum + frame.keys[k].runs.length;
             }, 0),
             keysScanned: frame.keyList.length,
+            keysWithoutEvidence: keysWithoutEvidence,
+            maxKeysPerTick: cfg.maxKeysPerTick,
             evalWindowRuns: cfg.evalWindowRuns,
             graceMinutes: cfg.graceMinutes,
             strikeThreshold: cfg.strikeThreshold

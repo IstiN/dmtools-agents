@@ -13,10 +13,13 @@
  *     manual assignment (ciAnalystPost's deliberately-unassigned shape) —
  *     `github_assign_issue` is never part of this reaction, and no `Closes`
  *     instruction is ever emitted (never auto-close, §5.4);
- *   - dedup: an OPEN issue labeled `tb:<key>` suppresses the filing; when the
- *     primary strike is red-after-spend (P6), an OPEN issue labeled
- *     `wf:<workflowFile>` suppresses it too — that surface is ci-heal's
- *     (FP guard 'ci-heal-owned reds');
+ *   - dedup: an OPEN issue labeled `tb:<key>` suppresses the filing; when
+ *     that label probe misses, an OPEN issue with the EXACT title suppresses
+ *     it too (a created-but-unlabeled issue from a failed github_add_labels
+ *     must not be re-created every tick — ciAnalystPost findOpenDuplicate
+ *     parity); when the key's strikes include red-after-spend (P6), an OPEN
+ *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
+ *     is ci-heal's (FP guard 'ci-heal-owned reds');
  *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
@@ -206,23 +209,52 @@ function fileIssues(strikes, cfg, io, nowMs) {
         }
 
         var duplicate = null;
+        var duplicateVia = null;
         try {
             var open = (io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, 'tb:' + key)) || [];
-            if (open.length > 0) duplicate = open[0];
+            if (open.length > 0) {
+                duplicate = open[0];
+                duplicateVia = 'tb:' + key;
+            }
         } catch (eSearch) {
             console.error('token-burn: dedup search failed for ' + key +
                 ' — proceeding to create (' + eSearch + ')');
+        }
+        // MAJOR-2 (review): the tb: label probe alone is non-atomic with
+        // labeling — an issue whose github_add_labels failed carries no
+        // tb: label and would be re-created EVERY tick. Fall back to the
+        // exact-title search (ciAnalystPost findOpenDuplicate parity).
+        if (!duplicate && title) {
+            try {
+                var byTitle = (io.searchOpenIssuesByTitle && io.searchOpenIssuesByTitle(cfg, title)) || [];
+                if (byTitle.length > 0) {
+                    duplicate = byTitle[0];
+                    duplicateVia = 'title';
+                }
+            } catch (eTitle) {
+                console.error('token-burn: title dedup search failed for ' + key +
+                    ' (' + eTitle + ')');
+            }
         }
         if (duplicate) {
             result.duplicates.push(record('duplicate', key, primary, {
                 existingIssue: duplicate.number !== undefined && duplicate.number !== null
                     ? duplicate.number : null,
-                existingTitle: duplicate.title || null
+                existingTitle: duplicate.title || null,
+                matchedBy: duplicateVia
             }));
             continue;
         }
 
-        if (primary.predicate === 'P6') {
+        // MINOR-2 (review): the ci-heal surface covers the key when ANY of
+        // its strikes is red-after-spend — not just the primary. A {P5
+        // fileable, P6} group must not file the P6 section just because P5
+        // outranks it.
+        var hasRedStrike = false;
+        for (var r = 0; r < keyStrikes.length; r++) {
+            if (keyStrikes[r].predicate === 'P6') hasRedStrike = true;
+        }
+        if (hasRedStrike) {
             var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
             var covered = false;
             try {

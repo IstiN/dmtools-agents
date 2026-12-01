@@ -133,6 +133,35 @@ suite('tokenBurnEval — scopedRuns (FP guards 2, 6, 8)', function() {
         assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-126']);
     });
 
+    test('an empty patched workflowFile keeps the default scope (MINOR-3)', function() {
+        var runs = [
+            run(1, 'gh-123', 'failure', iso(-60), iso(-50), 'ai-teammate.yml'),
+            run(2, 'gh-124', 'failure', iso(-60), iso(-50), 'fa-universal.yml')
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({ workflowFile: '' }), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-123'],
+            'workflowFile:"" must not void the scope guard');
+    });
+
+    test('nameless runs are dropped (fail-closed, MINOR-3)', function() {
+        var nameless = run(1, 'gh-123', 'failure', iso(-60), iso(-50));
+        delete nameless.workflowName;
+        var emptyName = run(2, 'gh-124', 'failure', iso(-60), iso(-50), '');
+        var named = run(3, 'gh-125', 'failure', iso(-60), iso(-50), 'ai-teammate.yml');
+        var out = tokenBurnEval.scopedRuns([nameless, emptyName, named], cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-125']);
+    });
+
+    test('non gh-/pr- run-name keys never enter the frame (MINOR-3)', function() {
+        var runs = [
+            run(1, 'param-x', 'failure', iso(-60), iso(-50)),
+            run(2, 'weird-9', 'failure', iso(-60), iso(-50)),
+            run(3, 'gh-123', 'failure', iso(-60), iso(-50))
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-123']);
+    });
+
     test('runs older than the lookback window are dropped', function() {
         var runs = [
             run(1, 'gh-123', 'success', '2026-11-01T10:00:00Z', '2026-11-01T10:10:00Z'),

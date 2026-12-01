@@ -163,6 +163,45 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         assert.deepEqual(h.calls.searches, ['tb:gh-123']);
     });
 
+    test('MAJOR-2: same-title open issue with NO tb: label dedups (labeling failure recovery)', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        h.io.searchOpenIssuesByTitle = function (cfg, title) {
+            h.calls.titleSearches = (h.calls.titleSearches || 0) + 1;
+            h.calls.lastTitle = title;
+            return [{ number: 8, title: '[token-burn] gh-123 dev: green but no landing (needs-human)' }];
+        };
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0, 'no duplicate issue created');
+        assert.equal(result.duplicates.length, 1);
+        assert.equal(result.duplicates[0].existingIssue, 8);
+        assert.equal(result.duplicates[0].matchedBy, 'title');
+        assert.equal(h.calls.creates.length, 0);
+        assert.equal(h.calls.titleSearches, 1, 'title fallback consulted only after the tb: miss');
+        assert.contains(h.calls.lastTitle, '[token-burn] gh-123 dev: green but no landing (needs-human)');
+    });
+
+    test('MAJOR-2: the title fallback is consulted only on a tb: miss', function() {
+        var h = ioOf({ 'tb:gh-123': [{ number: 5, title: 'x' }] });
+        h.io.searchOpenIssuesByTitle = function () {
+            h.calls.titleSearches = (h.calls.titleSearches || 0) + 1;
+            return [];
+        };
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(h.calls.titleSearches, undefined, 'labeled hit short-circuits the title probe');
+    });
+
+    test('MINOR-2: a P6 strike anywhere in the group consults the wf: surface', function() {
+        var h = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
+        var cfg = cfgOf({ observeOnly: {} }); // P5 files in this scenario
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P5', 'dev'), strike('gh-123', 'P6', 'review',
+                { missingPostconditions: [] })],
+            cfg, h.io, NOW);
+        assert.equal(result.filed.length, 0, 'the P6 section must not file under a P5 title');
+        assert.equal(result.suppressedCiHeal.length, 1, 'ci-heal owns the whole key once a red strike exists');
+        assert.deepEqual(h.calls.searches, ['tb:gh-123', 'wf:ai-teammate.yml']);
+    });
+
     test('red (P6) keys also dedup against open wf:<workflowFile> issues (FP guard 3)', function() {
         var h = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
         var result = reaction.fileIssues([strike('gh-123', 'P6', 'dev',

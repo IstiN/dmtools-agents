@@ -500,6 +500,83 @@ suite('P6 — red run after heavy spend', function() {
     });
 });
 
+// ── MAJOR-1 — evidence coverage gates the landing predicates ────────────────
+
+suite('coverage (MAJOR-1) — uncovered keys never fabricate landing strikes', function() {
+
+    function twoGreenDevRuns(key, idBase) {
+        return [
+            run(idBase, key, 'dev', 'success', -120, -110),
+            run(idBase + 1, key, 'dev', 'success', -60, -50)
+        ];
+    }
+
+    test('beyond-cap key: landed key gets NO strike; covered broken key still strikes', function() {
+        // gh-126 is "key #26" — really landed (PR open), but BEYOND the
+        // evidence cap (coveredKeys lacks it); gh-100 is covered with no
+        // landing evidence at all.
+        var runs = twoGreenDevRuns('gh-100', 1).concat(twoGreenDevRuns('gh-126', 9));
+        var strikes = strikesOf(runs,
+            { 'issue-100': [row('dev', -109), row('dev', -49)],
+              'issue-126': [row('dev', -109), row('dev', -49)] },
+            { coveredKeys: { 'gh-100': true },
+              prList: [pr(178, 'ai/gh-126', 'OPEN')] },
+            {});
+        var p1 = strikes.filter(function (s) { return s.predicate === 'P1'; });
+        assert.equal(p1.length, 1, 'exactly one P1 strike');
+        assert.equal(p1[0].key, 'gh-100', 'the covered key strikes; the unprobed key never does');
+    });
+
+    test('P4a/P4b still run for uncovered keys (tick-wide data)', function() {
+        var runs = twoGreenDevRuns('gh-126', 9);
+        var strikes = strikesOf(runs, {}, { coveredKeys: {} }, {});
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P4b, 'rowless-run integrity needs no per-key probing');
+        assert.equal(ids.P1, undefined, 'landing predicates suppressed when unprobed');
+        var p4aStrikes = strikesOf([
+            run(1, 'gh-126', 'dev', 'success', -120, -110),
+            run(2, 'gh-126', 'dev', 'success', -60, -50)
+        ], { 'issue-126': [row('dev', -109, 10, ''), row('dev', -49, 10, '')] },
+        { coveredKeys: {} }, {});
+        assert.ok(predicateIds(p4aStrikes).P4a, 'P4a likewise survives without coverage');
+    });
+
+    test('absent coveredKeys (hand-built evidence) means fully covered', function() {
+        var strikes = strikesOf(twoGreenDevRuns('gh-100', 1),
+            { 'issue-100': [row('dev', -109), row('dev', -49)] }, {}, {});
+        assert.ok(predicateIds(strikes).P1, 'manual evidence maps keep the legacy behavior');
+    });
+});
+
+// ── MINOR-1 — unknown legs carry no cap ⇒ no P5/P6 ──────────────────────────
+
+suite('unknown-leg volume (MINOR-1)', function() {
+
+    test('no P5/P6 for a leg without its own cap, whatever the volume', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'analyst', 'failure', -60, -50)],
+            { 'issue-123': [row('analyst', -49, 999)] }, {}, {});
+        var ids = predicateIds(strikes);
+        assert.equal(ids.P5, undefined, 'no maxCap fallback');
+        assert.equal(ids.P6, undefined, 'red-after-spend needs a capped leg too');
+    });
+
+    test('no P5 for an unknown leg even on a short high-volume run', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'analyst', 'success', -30, -20)],
+            { 'issue-123': [row('analyst', -19, 999)] }, {}, {});
+        assert.equal(predicateIds(strikes).P5, undefined);
+    });
+
+    test('capped legs still fire exactly as before (dev cap 60)', function() {
+        var strikes = strikesOf(
+            [run(1, 'gh-123', 'dev', 'failure', -60, -50)],
+            { 'issue-123': [row('dev', -49, 70)] }, {}, {});
+        assert.ok(predicateIds(strikes).P6, 'capped leg red-after-spend unchanged');
+    });
+});
+
+
 // ── the nine §4 FP guards, end-to-end ───────────────────────────────────────
 
 suite('FP guards §4 — each row pinned by a probe-level test', function() {
