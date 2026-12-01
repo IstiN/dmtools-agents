@@ -46,6 +46,23 @@ P1–P3 and P5/P6 run only for keys whose landing evidence was actually probed
 this tick (`evidence.coveredKeys`; keys beyond `maxKeysPerTick` are skipped
 and reported in the verdict). P4a/P4b always run — they walk tick-wide data.
 
+**Post-merge landing-history anchor (drill night):** a MERGED PR is the
+strongest landing evidence a review/rework leg can have — it resets the whole
+key's streak (§5.2). Post-merge the formal review objects become invisible to
+the API and gate-skipped no-op legs cannot commit, so without the anchor a
+landed-clean key re-flagged as violations on every tick; with it, merged keys
+are silent. Exact merged state at any time counts (runs started after the
+merge are as terminal as those that predate it). P1 is unaffected — merged
+dev PRs remain visible in the PR index.
+
+**Verdict determinism:** every verdict is a pure function of the tick's
+inputs (runs × token rows × landing evidence) — no durable state, identical
+inputs reproduce identical strikes. Verdict changes BETWEEN ticks are always
+data-driven (a newer concluded run, a landing row, a review object, a merge);
+there is no other flip path. P6 is latest-observation-only (threshold 1); P5
+is the streak walk with landing reset — the drill's pr-156 "observed 2 → 0"
+flip is exactly the machine's clean review leg concluding between ticks.
+
 Default `observeOnly: {P4a, P5, P6 = true}` — those strikes are recorded in
 the verdict but not filed during the first week (cap tuning).
 
@@ -94,7 +111,7 @@ wholesale; plain objects deep-merge knob by knob.
 | `rowWindowBeforeMinutes` | `2` | P4b row-join window before run end. |
 | `dataBranch` | `factory-data` | Branch carrying the token-row asset. |
 | `tokensAsset` | `agents-tokens.json` | Row map asset (never the legacy fa-tokens asset). |
-| `verdictCommentMarkers` | `['Automated PR Review Completed']` | Comment bodies that count as landing evidence. |
+| `verdictCommentMarkers` | `['Automated PR Review Completed', 'Automated Code Review']` | Comment bodies that count as landing evidence (both verified live machine-verdict comments). |
 | `devBranchPrefix` | `ai/gh-` | Dev-branch shape for P1 branch probes. |
 | `devLandedLabel` | `ai_developed` | Dev-landing label evidence. |
 | `titlePrefix` | `[token-burn]` | Issue title prefix. |
@@ -187,7 +204,8 @@ _Human doc: [`agents/docs/agents/token_burn_defender.md`](agents/docs/agents/tok
     "dataBranch": "factory-data",
     "tokensAsset": "agents-tokens.json",
     "verdictCommentMarkers": [
-      "Automated PR Review Completed"
+      "Automated PR Review Completed",
+      "Automated Code Review"
     ],
     "devBranchPrefix": "ai/gh-",
     "devLandedLabel": "ai_developed",
