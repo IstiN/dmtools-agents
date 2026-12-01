@@ -53,9 +53,10 @@ the verdict but not filed during the first week (cap tuning).
 - A factory-data fetch miss skips the whole tick (tokens are decorative —
   a transient data-branch failure must never storm P4b false strikes).
 
-## Parameters (customParams.tokenBurnDefender)
+## Parameters (the `tokenBurnDefender` customParams block)
 
-Every value is patchable from the consuming repo's `.dmtools/config.js`:
+Every value of the `tokenBurnDefender` block is patchable from the consuming
+repo's `.dmtools/config.js`:
 `tokenBurnDefender: {...}` (project section — wins), or
 `jobParamPatches.token_burn_defender.customParams.tokenBurnDefender` (the
 per-agent patch route), or CLI `--customParams` overrides. Arrays replace
