@@ -1,0 +1,14 @@
+{
+  "name": "JSRunner",
+  "params": {
+    "jsPath": "js/unit-tests/testRunner.js",
+    "jobParams": {
+      "testFiles": [
+        "js/unit-tests/test_tokenBurnDefenderEval.js",
+        "js/unit-tests/test_tokenBurnDefenderPredicates.js",
+        "js/unit-tests/test_tokenBurnDefenderReaction.js",
+        "js/unit-tests/test_tokenBurnDefenderAgent.js"
+      ]
+    }
+  }
+}
