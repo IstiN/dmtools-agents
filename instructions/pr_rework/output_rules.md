@@ -6,16 +6,17 @@ Rework posts **only** to the Pull Request. All output must be Markdown.
 
 1. `outputs/workstate.md`
    - **Mandatory on every lap** (including blocked laps) — see the workstate format spec
-     included earlier in this prompt.
+     included later in this prompt.
    - Provenance header `based_on: head <HEAD_SHA> base <BASE_SHA>` stamped at lap start.
-   - One table row per census item (`WS-<n>`): status `done`/`tried`/`failed` + concrete
+   - One table row per census item (`WS-<n>`): status `done`/`tried`/`failed`/`disputed` + concrete
      evidence (commit, file:line, tests).
 
 2. `outputs/response.md`
    - Markdown fix summary for the top-level PR comment.
    - Use `#`/`##` headings, ` ``` ` code fences, `-` bullets.
-   - **Start with the provenance stamp** (`based_on: head <HEAD_SHA> base <BASE_SHA>` — same
-     values as workstate.md) and include a `## Workstate` section with the workstate table
+   - **On a blocked lap `BLOCKED:` stays the literal first line; on every lap the
+     provenance stamp comes immediately after it** (`based_on: head <HEAD_SHA> base <BASE_SHA>`
+     — same values as workstate.md). Then include a `## Workstate` section with the workstate table
      **verbatim** (same `WS-<n>` ids) — the posted comment is how the next lap receives the
      workstate without re-reading logs.
    - Reference `WS-<n>` ids instead of restating findings: `## Issues/Notes` bullets use the
@@ -65,6 +66,7 @@ you genuinely cannot get past, change no thread state and write the reason in `o
 threads and no code change is treated as blocked: threads are not resolved and the ticket moves to
 the Blocked status. Even when blocked or awaiting a human decision, ALWAYS write
 `outputs/workstate.md` (with `tried`/`failed` statuses for what you attempted) and
-`outputs/response.md` — response.md is posted as the PR comment; nothing in the run log reaches the human
-otherwise.
+`outputs/response.md` — on a blocked lap `BLOCKED:` is the literal FIRST line of
+response.md, the `based_on` provenance stamp comes immediately after it. response.md is
+posted as the PR comment; nothing in the run log reaches the human otherwise.
 

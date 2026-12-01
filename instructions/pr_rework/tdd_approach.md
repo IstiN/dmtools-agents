@@ -17,7 +17,7 @@ flowchart TD
         R1["❌ NEVER change production code in response to a review comment or CI failure without a test that first reproduces it"]
         R2["✅ If the existing tests only cover a single-item/simple case, add a test for the multi-item/edge case the finding points at — a fix without a test for that exact case is not verified"]
         R3["✅ Returned findings: your fix must differ from the previous attempt and the new/updated test must prove it"]
-        R4["✅ Run the FULL test suite ONCE per lap — after ALL fixes are in (verification cadence of story_development: targeted tests + static analysis per fix, one full-suite run at the end)"]
+        R4["✅ Run the FULL test suite ONCE per lap — after ALL fixes are in (verification cadence of story_development: targeted tests + static analysis per fix, one planned full-suite run at the end). The deliberate RE-RUN required by R7 for a stale/invalidated run is not a second cadence run — it is how R4's one run actually completes"]
         R5["✅ Verification order: finalize ALL fixes BEFORE launching the full test-suite/coverage run — a run over a tree you are still editing is wasted"]
         R6["✅ Long runs (full suite, coverage) start with bash background: true and are collected via bash_job status/output between other steps — NEVER foreground sleep-polling (see prompts/bash_tools.md)"]
         R7["❌ NEVER kill a running verification because files changed after it started — let it finish, treat the result as stale, re-run deliberately"]

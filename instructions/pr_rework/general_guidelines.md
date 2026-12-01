@@ -35,9 +35,9 @@ reads for open items. Full logs and the full PR diff are NOT default reading.
 
 ```mermaid
 flowchart TD
-    subgraph DONE_STATE["⚠️ 0️⃣ What is already done — read FIRST"]
-        W1["git log --oneline HEAD --not <target> — fix commits from previous laps"]
-        W2["previous lap response comment in pr_discussions.md — its ## Workstate table:<br/>items marked done are DONE (verify only what you changed);<br/>tried/failed items tell you what NOT to repeat blindly"]
+    subgraph DONE_STATE["⚠️ 0️⃣ What is already done — read FIRST (lap ≥ 2; on lap 1 skip to the census)"]
+        W1["git log --oneline <prev_head>..HEAD — fix commits since the last lap<br/>(prev_head = the `head` of the previous `based_on` stamp;<br/>on lap 1 nothing exists yet — do not search for it)"]
+        W2["previous lap response comment in pr_discussions.md — WHEN PRESENT, its ## Workstate table:<br/>items marked done are DONE (verify only what you changed);<br/>tried/failed items tell you what NOT to repeat blindly.<br/><target> = the PR's target branch from pr_info.md (used for base computations)"]
     end
 
     subgraph PR_CONTEXT["Census — what is still open (read second)"]
@@ -62,7 +62,7 @@ flowchart TD
     subgraph RULES["⚠️ Reading rules"]
         R1["If file exists in input/ → read locally, do NOT re-fetch via dmtools"]
         R2["ci_failures_full.log — ONLY when ci_classification.json marks the failing check owned AND ci_failures.md lacks the detail needed to reproduce it locally; never read it by default"]
-        R3["Never re-read or re-analyze what the workstate marks done — verify only your own changes"]
+        R3["Never re-read or re-analyze what the workstate marks done — verify only your own changes.<br/>This NEVER exempts replying: answer every open thread (TASK step 1);<br/>R3 only forbids re-implementing or re-litigating a fix the workstate marks done"]
     end
 
     TARGETED --> RULES
