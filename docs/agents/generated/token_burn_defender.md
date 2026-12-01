@@ -32,8 +32,12 @@ GitHub-only and runs from a cron kicker workflow.
 | P3 | success ∧ leg=rework ∧ no head-branch commit ∧ not merged ∧ no cycle-closing comment | strikeThreshold |
 | P4a | latest `strikeThreshold` rows of (key, leg) all `source:""` (`estimated`/`reported` are legitimate) | strikeThreshold |
 | P4b | latest `strikeThreshold` concluded runs of the key all rowless, older than grace | strikeThreshold |
-| P5 | row.requests ≥ caps[leg], or short run at half-cap, ∧ no landing; storms (≥ caps × `stormMultiplier`) fire on one row | strikeThreshold / 1 |
-| P6 | red (failure/timed_out) ∧ requests ≥ caps[leg] ∧ no landing (reds stay ci-heal's unless spend-stranded) | 1 |
+| P5 | row.requests ≥ caps[leg], or short run at half-cap, ∧ no landing; storms (≥ caps × `stormMultiplier`) fire on one row; capped legs only | strikeThreshold / 1 |
+| P6 | red (failure/timed_out) ∧ requests ≥ caps[leg] ∧ no landing (reds stay ci-heal's unless spend-stranded; capped legs only) | 1 |
+
+P1–P3 and P5/P6 run only for keys whose landing evidence was actually probed
+this tick (`evidence.coveredKeys`; keys beyond `maxKeysPerTick` are skipped
+and reported in the verdict). P4a/P4b always run — they walk tick-wide data.
 
 Default `observeOnly: {P4a, P5, P6 = true}` — those strikes are recorded in
 the verdict but not filed during the first week (cap tuning).
@@ -45,9 +49,12 @@ the verdict but not filed during the first week (cap tuning).
   highest-priority strike, body lists every strike (run urls, token-row JSON,
   missing-postcondition list). No `Closes`, no assignee — ever.
 - Labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`.
-- Dedup: an open issue labeled `tb:<key>` suppresses the filing; for red
-  (P6) keys an open issue labeled `wf:<workflowFile>` suppresses it too
-  (that surface is ci-heal's).
+- Dedup: an open issue labeled `tb:<key>` suppresses the filing; when that
+  label probe misses, an open issue with the exact title suppresses it too
+  (a created-but-unlabeled issue from a failed `github_add_labels` must not
+  be re-created every tick — `findOpenDuplicate` parity with ciAnalystPost).
+  When the key's strikes include red-after-spend (P6), an open issue labeled
+  `wf:<workflowFile>` suppresses the whole key (that surface is ci-heal's).
 - `dryRun` (default `true`) emits the verdict only — no search, no create,
   no labels.
 - A factory-data fetch miss skips the whole tick (tokens are decorative —
@@ -74,7 +81,7 @@ wholesale; plain objects deep-merge knob by knob.
 | `observeOnly` | `{P4a,P5,P6:true}` | Strike recorded, never filed, per predicate. |
 | `excludeWorkflows` | `[token-burn.yml, ci-chaos.yml, ci-code-chaos.yml]` | Chaos/self/other-lane exclusion. |
 | `workflowFile` | `ai-teammate.yml` | Scope filter: only factory legs are monitored (@fa sessions and other workflows never enter the frame). |
-| `maxKeysPerTick` | `25` | Evidence-gathering cap (bounded API calls). |
+| `maxKeysPerTick` | `25` | Evidence-gathering cap; keys beyond it are evidence-blind — their P1/P2/P3/P5/P6 checks are skipped (P4a/P4b still run) and the verdict names them in `window.keysWithoutEvidence`. |
 | `perPage` | `100` | Run-listing page size. |
 | `maxRunAgeDays` | `7` | Lookback bound for runs. |
 | `rowWindowBeforeMinutes` | `2` | P4b row-join window before run end. |
