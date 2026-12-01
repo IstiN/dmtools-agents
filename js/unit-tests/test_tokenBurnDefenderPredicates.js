@@ -614,6 +614,131 @@ suite('real bridge shape — strikes still evaluate (live-scope fix)', function(
     });
 });
 
+// ── drill night (fix round 3) — post-merge landing-history anchor ───────────
+
+suite('drill night — post-merge keys never re-flag (DEFECT #1)', function() {
+
+    /** Drill-recorded live shape: two dead reviews (46711259988,
+     * 46711872544), the machine's clean retry (46713178863) whose formal
+     * review is INVISIBLE post-merge, a gate-skipped no-row leg (46713905052) that
+     * joins the neighbor row, and PR #155 machine-merged mid-drill. */
+    function pr155Runs() {
+        return [
+            run(46711259988, 'pr-155', 'review', 'success', -120, -110),
+            run(46711872544, 'pr-155', 'review', 'success', -60, -50),
+            run(46713178863, 'pr-155', 'review', 'success', -12, -10),
+            run(46713905052, 'pr-155', 'review', 'success', -6, -5)
+        ];
+    }
+
+    function pr155Rows() {
+        // dead1 7 req, dead2 5 req, cleanRetry 8 req; the gate-skipped leg
+        // has NO row of its own — its window overlaps the retry's row and
+        // joins it (the drill's "skipped legs join neighbor rows").
+        return { 'pr-155': [row('review', -109, 7), row('review', -49, 5), row('review', -9, 8)] };
+    }
+
+    test('merged key: landed-clean runs never re-flag (P2 streak stays dead)', function() {
+        var strikes = strikesOf(pr155Runs(), pr155Rows(), {
+            coveredKeys: { 'pr-155': true },
+            prList: [pr(155, 'acme/review-155', 'MERGED', -7)]
+            // reviews/comments EMPTY — post-merge evidence loss is the defect
+        }, {});
+        var p2 = strikes.filter(function (s) { return s.predicate === 'P2'; });
+        assert.equal(p2.length, 0,
+            'the merge is landing-history for the key: no re-file on enforcing ticks');
+        assert.equal(strikes.length, 0, 'the merged key is fully silent');
+    });
+
+    test('the same dead pair on an OPEN PR still strikes (no over-masking)', function() {
+        var strikes = strikesOf(pr155Runs().slice(0, 2), {
+            'pr-155': [row('review', -109, 7), row('review', -49, 5)]
+        }, {
+            coveredKeys: { 'pr-155': true },
+            prList: [pr(155, 'acme/review-155', 'OPEN')]
+        }, {});
+        var p2 = strikes.filter(function (s) { return s.predicate === 'P2'; });
+        assert.equal(p2.length, 1, 'open-PR dead reviews still fire');
+        assert.equal(p2[0].streak, 2);
+    });
+
+    test('P3 symmetric: a merged PR terminates the rework surface', function() {
+        var runs = [
+            run(46714276077, 'pr-157', 'rework', 'success', -120, -110),
+            run(46715087413, 'pr-157', 'rework', 'success', -60, -50)
+        ];
+        var rowsMap = { 'pr-157': [row('rework', -109, 4), row('rework', -49, 3)] };
+        var merged = strikesOf(runs, rowsMap, {
+            coveredKeys: { 'pr-157': true },
+            prList: [pr(157, 'acme/fix-157', 'MERGED', -40)]
+        }, {});
+        assert.equal(predicateIds(merged).P3, undefined,
+            'post-merge head movement is unobservable — the merge is the landing');
+        var open = strikesOf(runs, rowsMap, {
+            coveredKeys: { 'pr-157': true },
+            prList: [pr(157, 'acme/fix-157', 'OPEN')]
+        }, {});
+        assert.ok(predicateIds(open).P3, 'open-PR no-op rework still fires');
+    });
+});
+
+// ── drill night (fix round 3) — pr-156 clearance determinism (OBSERVATION #2) ─
+
+suite('drill night — pr-156 P5/P6 clearance is deterministic', function() {
+
+    /** S5 shapes from notes-drills.md: v1 green under-cap-but-short run
+     * (46711966321, 33 req), the engineered red leg (46714822874, failure,
+     * 47 req ≥ cap 40), and the machine's clean review leg (4671549810)
+     * that landed 18:34 — after the raced tick 46715915142. */
+    function pr156StateA() {
+        return [
+            run(46711966321, 'pr-156', 'review', 'success', -60, -50),
+            run(46714822874, 'pr-156', 'review', 'failure', -30, -20)
+        ];
+    }
+
+    function pr156RowsA() {
+        return { 'pr-156': [row('review', -49, 33), row('review', -21, 47)] };
+    }
+
+    test('state A (raced tick): P5 strike + P6 observed strike on the red leg', function() {
+        var strikes = strikesOf(pr156StateA(), pr156RowsA(), {
+            coveredKeys: { 'pr-156': true }, prList: [pr(156, 'acme/review-156', 'OPEN')]
+        }, {});
+        var ids = predicateIds(strikes);
+        assert.ok(ids.P6, 'red-after-spend captured (observe-only in production)');
+        assert.ok(ids.P5, 'short-run/high-volume proxy rides the same rows');
+        var p6 = strikes.filter(function (s) { return s.predicate === 'P6'; })[0];
+        assert.equal(p6.streak, 1);
+        assert.equal(p6.runs[0].conclusion, 'failure');
+        assert.equal(p6.rows[0].requests, 47);
+    });
+
+    test('state B (closing tick): the landed clean review clears BOTH deterministically', function() {
+        var runs = pr156StateA().concat([
+            run(4671549810, 'pr-156', 'review', 'success', -12, -8)
+        ]);
+        var rowsMap = { 'pr-156': [row('review', -49, 33), row('review', -21, 47), row('review', -7, 12)] };
+        var strikes = strikesOf(runs, rowsMap, {
+            coveredKeys: { 'pr-156': true },
+            prList: [pr(156, 'acme/review-156', 'OPEN')],
+            reviews: { '156': [review('COMMENTED', -7)] },
+            comments: { '156': [comment('## Automated Code Review — APPROVE', -8)] }
+        }, {});
+        var ids = predicateIds(strikes);
+        assert.equal(ids.P6, undefined, 'P6 is latest-only: the newest leg is green');
+        assert.equal(ids.P5, undefined, 'P5 streak resets on the landed clean leg');
+        assert.equal(strikes.length, 0, 'pr-156 fully cleared — the observed 2 → 0 flip');
+    });
+
+    test('verdicts are a pure function of the tick inputs (same input → same strikes)', function() {
+        var evidence = { coveredKeys: { 'pr-156': true }, prList: [pr(156, 'acme/review-156', 'OPEN')] };
+        var one = strikesOf(pr156StateA(), pr156RowsA(), evidence, {});
+        var two = strikesOf(pr156StateA(), pr156RowsA(), evidence, {});
+        assert.deepEqual(one, two, 'no hidden state — reruns reproduce byte-identical verdicts');
+    });
+});
+
 // ── the nine §4 FP guards, end-to-end ───────────────────────────────────────
 
 suite('FP guards §4 — each row pinned by a probe-level test', function() {

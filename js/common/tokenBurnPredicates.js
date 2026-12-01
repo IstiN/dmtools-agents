@@ -177,6 +177,29 @@ function headBranchFor(keyFrame, evidence, cfg) {
     return String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + keyFrame.number;
 }
 
+/** The key's PR objects (pr-N: its own PR; gh-N: the linked dev PR(s) on
+ * head ai/gh-N) — the landing-history anchor reads merged state from these. */
+function keyPrs(keyFrame, evidence) {
+    if (keyFrame.kind === 'pr') {
+        var own = prByNumber(evidence, keyFrame.number);
+        return own ? [own] : [];
+    }
+    return prsByHead(evidence, 'ai/gh-' + keyFrame.number);
+}
+
+/** Landing-history anchor: is any of the key's PRs MERGED? Any-time merged
+ * state counts — a run started after the merge (gate-skipped no-op legs)
+ * is as terminal as one that predates it, so post-merge keys never
+ * re-flag. */
+function keyPrMerged(keyFrame, evidence, cfg) {
+    void cfg;
+    var prs = keyPrs(keyFrame, evidence);
+    for (var i = 0; i < prs.length; i++) {
+        if (prIsMerged(prs[i])) return true;
+    }
+    return false;
+}
+
 function issueNumberFor(keyFrame) {
     return keyFrame.number; // gh-N IS the issue; pr-N's ticket number is the PR
 }
@@ -189,7 +212,8 @@ function issueNumberFor(keyFrame) {
 function landingEvidence(legType, keyFrame, obs, evidence, cfg) {
     var startedMs = obs.startedMs;
     var endedMs = obs.endedMs;
-    var markers = (cfg && cfg.verdictCommentMarkers) || ['Automated PR Review Completed'];
+    var markers = (cfg && cfg.verdictCommentMarkers) ||
+        ['Automated PR Review Completed', 'Automated Code Review'];
     var grace = ((cfg && cfg.graceMinutes) || 15) * 60000;
     var landedWindowEnd = endedMs === null ? null : endedMs + grace;
     var missing = [];
@@ -234,6 +258,18 @@ function landingEvidence(legType, keyFrame, obs, evidence, cfg) {
         } else {
             missing.push('no verdict comment (' + markers.join(' / ') + ') since run start');
         }
+        // Landing-history anchor (drill-night DEFECT #1): a MERGED PR is the
+        // strongest landing evidence a review leg can have — the machine
+        // merges only gated work, and post-merge the formal review objects
+        // become invisible to the API, so without this anchor a landed-clean
+        // key re-flagged as violations and would re-file needs-human issues
+        // on every enforcing tick (streak grew 2→4 on the drill's merged
+        // key). The merge resets the whole key's streak (predicates.md §5.2).
+        if (keyPrMerged(keyFrame, evidence, cfg)) {
+            landed = true;
+        } else {
+            missing.push('PR not merged yet (no landing history)');
+        }
         return { landed: landed, missing: missing };
     }
 
@@ -244,13 +280,14 @@ function landingEvidence(legType, keyFrame, obs, evidence, cfg) {
         } else {
             missing.push('no commits on ' + (headBranch || '<unknown branch>') + ' in run window');
         }
-        var pr = prByNumber(evidence, keyFrame.kind === 'pr' ? keyFrame.number : null);
-        var merged = pr && prMergedAtMs(pr) !== null &&
-            (startedMs === null || prMergedAtMs(pr) >= startedMs);
-        if (merged) {
+        // Same post-merge anchor, symmetric with review (fix round 3): a
+        // merged PR terminates the rework surface — head branches can be
+        // deleted and gate-skipped post-merge legs cannot commit, so the
+        // merged state counts as landing-history for the key's runs.
+        if (keyPrMerged(keyFrame, evidence, cfg)) {
             landed = true;
         } else {
-            missing.push('PR not merged in run window');
+            missing.push('PR not merged yet (no landing history)');
         }
         if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), markers, startedMs)) {
             landed = true;
@@ -539,6 +576,7 @@ if (typeof module !== 'undefined' && module.exports) {
         emptySourceRowStrike: emptySourceRowStrike,
         rowlessRunStrike: rowlessRunStrike,
         coveredKeysOf: coveredKeysOf,
+        keyPrMerged: keyPrMerged,
         findStrikes: findStrikes,
         headBranchFor: headBranchFor,
         hasMarkerCommentSince: hasMarkerCommentSince,

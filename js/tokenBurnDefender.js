@@ -78,7 +78,10 @@ var DEFAULT_CONFIG = {
     rowWindowBeforeMinutes: 2,
     dataBranch: 'factory-data',
     tokensAsset: 'agents-tokens.json',
-    verdictCommentMarkers: ['Automated PR Review Completed'],
+    // Both marker strings are the factory's own machine review verdict
+    // comments (verified live); a merged PR needs no marker at all — the
+    // landing-history anchor covers post-merge keys.
+    verdictCommentMarkers: ['Automated PR Review Completed', 'Automated Code Review'],
     devBranchPrefix: 'ai/gh-',
     devLandedLabel: 'ai_developed',
     titlePrefix: '[token-burn]',

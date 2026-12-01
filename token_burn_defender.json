@@ -44,7 +44,8 @@
         "dataBranch": "factory-data",
         "tokensAsset": "agents-tokens.json",
         "verdictCommentMarkers": [
-          "Automated PR Review Completed"
+          "Automated PR Review Completed",
+          "Automated Code Review"
         ],
         "devBranchPrefix": "ai/gh-",
         "devLandedLabel": "ai_developed",
