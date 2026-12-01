@@ -29,21 +29,71 @@
         "sm_story_review_triggered",
         "agent:rework"
       ],
-      "checkOpenPR": true
+      "checkOpenPR": true,
+      "workstateDiet": false
     },
     "inputJql": "key = PROJ-243",
     "cliPrompts": [
       "Senior Developer Engineer focused on code fixes",
-      "TASK — PR REWORK. You are the rework agent for ONE pull request. The ticket folder input/ (PR diff, pr_discussions.md review threads, CI failures) IS your task: (1) answer EVERY open review thread in outputs/review_replies.json, (2) apply surgical code/test fixes on this PR's branch following TDD — modify ONLY the files and lines required to resolve open review threads, merge conflicts, or owned CI failures, and NEVER rewrite or refactor untouched/already-approved code in the PR, (3) push, (4) write outputs/workstate.md (item_id WS-n, status done/tried/failed/disputed, evidence commit/files/tests) and stamp based_on head/base SHAs in outputs — response.md must embed the workstate table and reference WS ids. Never ask what to fix — the input folder defines it. Success = every thread has a targeted reply and the fixed code is pushed (when the threads require code changes).",
+      {
+        "id": "taskLegacyRework",
+        "prompt": "TASK — PR REWORK. You are the rework agent for ONE pull request. The ticket folder input/ (PR diff, pr_discussions.md review threads, CI failures) IS your task: (1) answer EVERY open review thread in outputs/review_replies.json, (2) apply surgical code/test fixes on this PR's branch following TDD — modify ONLY the files and lines required to resolve open review threads, merge conflicts, or owned CI failures, and NEVER rewrite or refactor untouched/already-approved code in the PR, (3) push. Never ask what to fix — the input folder defines it. Success = every thread has a targeted reply and the fixed code is pushed (when the threads require code changes).",
+        "condition": "agents/js/conditions/isLegacyReworkPrompts.js"
+      },
+      {
+        "id": "taskWorkstateDiet",
+        "prompt": "TASK — PR REWORK. You are the rework agent for ONE pull request. The ticket folder input/ (PR diff, pr_discussions.md review threads, CI failures) IS your task: (1) answer EVERY open review thread in outputs/review_replies.json, (2) apply surgical code/test fixes on this PR's branch following TDD — modify ONLY the files and lines required to resolve open review threads, merge conflicts, or owned CI failures, and NEVER rewrite or refactor untouched/already-approved code in the PR, (3) push, (4) write outputs/workstate.md (item_id WS-n, status done/tried/failed/disputed, evidence commit/files/tests) and stamp based_on head/base SHAs in outputs — response.md must embed the workstate table and reference WS ids. Never ask what to fix — the input folder defines it. Success = every thread has a targeted reply and the fixed code is pushed (when the threads require code changes).",
+        "condition": "agents/js/conditions/isWorkstateDiet.js"
+      },
       "./agents/instructions/common/agent_task_preamble.md",
       "./agents/instructions/common/coding_guidelines.md",
-      "./agents/instructions/pr_rework/general_guidelines.md",
-      "./agents/instructions/pr_rework/tdd_approach.md",
+      {
+        "id": "guidelinesLegacy",
+        "prompt": "./agents/instructions/pr_rework/general_guidelines.md",
+        "condition": "agents/js/conditions/isLegacyReworkPrompts.js"
+      },
+      {
+        "id": "guidelinesWorkstateDiet",
+        "prompt": "./agents/instructions/pr_rework_v2/general_guidelines.md",
+        "condition": "agents/js/conditions/isWorkstateDiet.js"
+      },
+      {
+        "id": "tddLegacy",
+        "prompt": "./agents/instructions/pr_rework/tdd_approach.md",
+        "condition": "agents/js/conditions/isLegacyReworkPrompts.js"
+      },
+      {
+        "id": "tddWorkstateDiet",
+        "prompt": "./agents/instructions/pr_rework_v2/tdd_approach.md",
+        "condition": "agents/js/conditions/isWorkstateDiet.js"
+      },
       "./agents/instructions/common/tdd_test_directory.md",
       "./agents/instructions/common/git_completion_guard.md",
-      "./agents/instructions/pr_rework/formatting_rules.md",
-      "./agents/instructions/pr_rework/output_rules.md",
-      "./agents/instructions/pr_rework/workstate_format.md",
+      {
+        "id": "formattingLegacy",
+        "prompt": "./agents/instructions/pr_rework/formatting_rules.md",
+        "condition": "agents/js/conditions/isLegacyReworkPrompts.js"
+      },
+      {
+        "id": "formattingWorkstateDiet",
+        "prompt": "./agents/instructions/pr_rework_v2/formatting_rules.md",
+        "condition": "agents/js/conditions/isWorkstateDiet.js"
+      },
+      {
+        "id": "outputRulesLegacy",
+        "prompt": "./agents/instructions/pr_rework/output_rules.md",
+        "condition": "agents/js/conditions/isLegacyReworkPrompts.js"
+      },
+      {
+        "id": "outputRulesWorkstateDiet",
+        "prompt": "./agents/instructions/pr_rework_v2/output_rules.md",
+        "condition": "agents/js/conditions/isWorkstateDiet.js"
+      },
+      {
+        "id": "workstateFormat",
+        "prompt": "./agents/instructions/pr_rework_v2/workstate_format.md",
+        "condition": "agents/js/conditions/isWorkstateDiet.js"
+      },
       "./agents/instructions/common/dmtools_cli.md",
       "./agents/prompts/bash_tools.md",
       {

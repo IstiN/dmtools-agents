@@ -1,7 +1,7 @@
 ```mermaid
 flowchart TD
     F1["outputs/response.md must be Markdown (# headings, - bullets, ``` code fences)"]
-    F2["Required sections: ## Workstate, ## Issues/Notes (if any), ## Approach, ## Files Modified, ## Test Coverage"]
+    F2["Required sections: ## Issues/Notes (if any), ## Approach, ## Files Modified, ## Test Coverage"]
     F3["Be surgical but thorough — fix exact issues flagged, then check same pattern across codebase"]
     F4["Do NOT refactor unrelated code or add unrequested features"]
     F5["When open PR review threads exist, create outputs/review_replies/*.md files and reference them from outputs/review_replies.json"]

@@ -21,56 +21,47 @@ flowchart TD
     SUGGESTIONS -->|Yes| SKIP["Skip if time-consuming — note in response.md"]
     SUGGESTIONS -->|No| TEST["Follow TDD approach for every fix — see the TDD approach section included later in this prompt — then run tests and verify"]
     SKIP --> TEST
-    TEST --> OUTPUT["Write outputs/workstate.md (workstate format) + outputs/response.md"]
+    TEST --> OUTPUT[Write outputs/response.md]
     OUTPUT --> REPLIES{Open review threads?}
     REPLIES -->|Yes| REVIEW_REPLIES["Write outputs/review_replies.json with one reply per open thread using threadId + inReplyToId"]
     REPLIES -->|No| END([End])
     REVIEW_REPLIES --> END
 ```
 
-## 1. Input context — MANDATORY reading order (workstate-first diet)
-
-Read **what is already done** before anything else, then the census, then ONLY targeted
-reads for open items. Full logs and the full PR diff are NOT default reading.
+## 1. Input context — MANDATORY reading order
 
 ```mermaid
 flowchart TD
-    subgraph DONE_STATE["⚠️ 0️⃣ What is already done — read FIRST (lap ≥ 2; on lap 1 skip to the census)"]
-        W1["git log --oneline <prev_head>..HEAD — fix commits since the last lap<br/>(prev_head = the `head` of the previous `based_on` stamp;<br/>on lap 1 nothing exists yet — do not search for it)"]
-        W2["previous lap response comment in pr_discussions.md — WHEN PRESENT, its ## Workstate table:<br/>items marked done are DONE (verify only what you changed);<br/>tried/failed items tell you what NOT to repeat blindly.<br/><target> = the PR's target branch from pr_info.md (used for base computations)"]
-    end
-
-    subgraph PR_CONTEXT["Census — what is still open (read second)"]
+    subgraph PR_CONTEXT["⚠️ PR-specific files (read first)"]
         P1["1️⃣ instruction.md (repo root) — project stack, conventions"]
         P2["2️⃣ input/TICKET/pr_info.md — PR title, author, branch, description"]
-        P3["3️⃣ input/TICKET/review_state.md — reviewer verdict + decision state (CHANGES_REQUESTED = blocking)"]
-        P4["4️⃣ input/TICKET/pr_discussions.md + pr_discussions_raw.json — open threads + threadIds"]
-        P5["5️⃣ input/TICKET/ci_classification.json + ci_failures.md — machine-classified failures + owned-violations table"]
-        P6["6️⃣ input/TICKET/review_policy.md — severity tiers, density cap, downgrade protocol"]
-        P7["7️⃣ input/TICKET/pr_files.txt — changed-files map (use to scope targeted reads)"]
-        P1 --> P2 --> P3 --> P4 --> P5 --> P6 --> P7
+        P3["3️⃣ input/TICKET/pr_diff.txt — the diff to review"]
+        P4["4️⃣ input/TICKET/pr_files.txt — list of changed files"]
+        P5["5️⃣ input/TICKET/ci_failures.md — CI failures = BLOCKING (last 500 lines)"]
+        P5_FULL["5️⃣ input/TICKET/ci_failures_full.log — full CI logs"]
+        P5_CLASS["5️⃣ input/TICKET/ci_classification.json — machine-classified check failures (infra vs owned)"]
+        P6["6️⃣ input/TICKET/review_state.md — reviewer verdict + decision state (CHANGES_REQUESTED = blocking)"]
+        P7["7️⃣ input/TICKET/pr_discussions.md + pr_discussions_raw.json — existing comments"]
+        P8["8️⃣ input/TICKET/review_policy.md — the resolved reviewPolicy: which severities trigger this lap, density cap, downgrade protocol"]
+        P1 --> P2 --> P3 --> P4 --> P5 --> P5_FULL --> P5_CLASS --> P6 --> P7 --> P8
     end
 
-    subgraph TARGETED["Targeted reads — per open item only"]
-        T1["Open ONLY the files/lines your OPEN census items point to"]
-        T2["pr_diff.txt — read as the LAP DELTA: the sections for files your open items touch;<br/>skip re-reading diff regions the workstate already covers"]
-        T3["input/TICKET/ticket.md / parent-*.md / confluence — only when a finding's resolution needs the WHY"]
+    subgraph TICKET_CONTEXT["Ticket context (for understanding PR purpose)"]
+        T1["7️⃣ input/TICKET/ticket.md — linked ticket description, ACs"]
+        T2["8️⃣ input/TICKET/comments.md — ticket discussion if present"]
+        T3["9️⃣ input/TICKET/parent-*.md — parent story context"]
+        T4["🔟 input/TICKET/confluence/*.md — linked specifications"]
+        T1 --> T2 --> T3 --> T4
     end
 
-    DONE_STATE --> PR_CONTEXT --> TARGETED
-
-    subgraph RULES["⚠️ Reading rules"]
+    subgraph RULE["⚠️ Rule"]
         R1["If file exists in input/ → read locally, do NOT re-fetch via dmtools"]
-        R2["ci_failures_full.log — ONLY when ci_classification.json marks the failing check owned AND ci_failures.md lacks the detail needed to reproduce it locally; never read it by default"]
-        R3["Never re-read or re-analyze what the workstate marks done — verify only your own changes.<br/>This NEVER exempts replying: answer every open thread (TASK step 1);<br/>R3 only forbids re-implementing or re-litigating a fix the workstate marks done"]
     end
 
-    TARGETED --> RULES
+    PR_CONTEXT --> TICKET_CONTEXT --> RULE
 ```
 
-The census (threads + owned violations + conflicts) is the task list; the workstate is the
-progress ledger. Read PR files to understand WHAT changed on the items still open; read
-ticket files only when a finding's resolution needs the WHY it changed.
+Read PR files to understand WHAT changed. Read ticket files to understand WHY it changed and verify the rework addresses all ACs.
 
 ## 2. Owned CI violations — no dismissal
 
