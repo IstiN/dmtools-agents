@@ -1,0 +1,56 @@
+{
+  "name": "JSRunner",
+  "params": {
+    "jsPath": "agents/js/tokenBurnDefender.js",
+    "metadata": {
+      "contextId": "token_burn_defender",
+      "descriptionPath": "agents/docs/agents/token_burn_defender.md"
+    },
+    "jobParams": {
+      "repo": ""
+    },
+    "customParams": {
+      "tokenBurnDefender": {
+        "dryRun": true,
+        "graceMinutes": 15,
+        "strikeThreshold": 2,
+        "evalWindowRuns": 10,
+        "caps": {
+          "dev": 60,
+          "review": 40,
+          "rework": 50
+        },
+        "stormMultiplier": 2,
+        "volumeShortRunMinutes": 20,
+        "observeOnly": {
+          "P1": false,
+          "P2": false,
+          "P3": false,
+          "P4a": true,
+          "P4b": false,
+          "P5": true,
+          "P6": true
+        },
+        "excludeWorkflows": [
+          "token-burn.yml",
+          "ci-chaos.yml",
+          "ci-code-chaos.yml"
+        ],
+        "workflowFile": "ai-teammate.yml",
+        "maxKeysPerTick": 25,
+        "perPage": 100,
+        "maxRunAgeDays": 7,
+        "rowWindowBeforeMinutes": 2,
+        "dataBranch": "factory-data",
+        "tokensAsset": "agents-tokens.json",
+        "verdictCommentMarkers": [
+          "Automated PR Review Completed"
+        ],
+        "devBranchPrefix": "ai/gh-",
+        "devLandedLabel": "ai_developed",
+        "titlePrefix": "[token-burn]",
+        "commitsPerPage": 10
+      }
+    }
+  }
+}
