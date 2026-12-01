@@ -16,6 +16,13 @@ GitHub-only and runs from a cron kicker workflow.
 
 - key = run displayTitle first token (`gh-<n>` / `pr-<n>`); token-row map key
   `issue-<n>` / `pr-<n>` on the `factory-data` data branch.
+- Workflow scope = the run's workflow FILENAME, derived from the raw REST
+  record's `path` basename (`.github/workflows/ai-teammate.yml` →
+  `ai-teammate.yml`) — the record's `name` is the run TITLE (raw template
+  junk), never the workflow name; a `.yml`-shaped `name` is accepted as a
+  legacy fallback; a record with neither is UNKNOWN and is dropped
+  (fail-closed). Exact basename equality against `workflowFile` — no
+  wildcards.
 - legType = matched token row's `leg` ONLY — the run-title tail renders raw
   template junk and is never parsed.
 - Concluded runs only (success | failure | timed_out); cancelled/queued never
