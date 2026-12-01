@@ -1,0 +1,379 @@
+/**
+ * tokenBurnEval — pure evaluation frame for the token-burn defender.
+ *
+ * Implements predicates.md §0: group factory legs by the run-name key,
+ * join each concluded run to its factory-data token row, and expose the
+ * per-(key, legType) observation lists the predicates walk for strikes.
+ * NO durable state: consecutive-ness is derived from run history on every
+ * tick (the ci-heal trick), so this module is a pure function of its input.
+ *
+ * Frame rules (predicates.md §0 + observables.md):
+ *   key       = displayTitle first token ('gh-<n>' / 'pr-<n>'; U2)
+ *   rowKey    = 'issue-<n>' / 'pr-<n>' (the agents-tokens.json map keys; U5)
+ *   legType   = matched token row's `leg` ONLY — never the run-title tail,
+ *               which renders raw template junk (U3)
+ *   evaluated = concluded runs only (conclusion ∈ success|failure|timed_out;
+ *               cancelled/queued/in_progress never count NOR reset — FP §4)
+ *   run↔row   = row `at` ∈ [runEnd − rowWindowBeforeMinutes, runEnd + grace],
+ *               closest-`at` row wins (grace absorbs row landing lag)
+ *
+ * GraalJS-compatible: var/plain functions, no Node APIs, JSON-safe data.
+ * No dmtools globals — everything arrives as plain arguments.
+ */
+
+'use strict';
+
+var CONCLUDED_CONCLUSIONS = { success: true, failure: true, timed_out: true };
+var RED_CONCLUSIONS = { failure: true, timed_out: true };
+var DEFAULT_ROW_WINDOW_BEFORE_MINUTES = 2;
+var DEFAULT_GRACE_MINUTES = 15;
+var MS_PER_MINUTE = 60000;
+
+// ── key / row-key shapes ─────────────────────────────────────────────────────
+
+/** First whitespace token of the run display title (U2); null when absent. */
+function keyOf(displayTitle) {
+    var text = String(displayTitle == null ? '' : displayTitle).trim();
+    if (!text) return null;
+    var space = text.indexOf(' ');
+    var token = space === -1 ? text : text.substring(0, space);
+    return token || null;
+}
+
+/** 'gh-123' → 'issue' (dev legs arm on issues), 'pr-45' → 'pr', else null. */
+function keyKind(key) {
+    if (/^gh-\d+$/.test(String(key || ''))) return 'issue';
+    if (/^pr-\d+$/.test(String(key || ''))) return 'pr';
+    return null;
+}
+
+/** Numeric tail of a run-name key: 'gh-123' → 123, 'pr-45' → 45, else null. */
+function numberFromKey(key) {
+    var m = /^([a-z]+)-(\d+)$/.exec(String(key || ''));
+    return m ? parseInt(m[2], 10) : null;
+}
+
+/** agents-tokens.json map key for a run-name key (U5): gh-N → issue-N. */
+function rowKeyFor(key) {
+    var kind = keyKind(key);
+    if (kind === 'issue') return 'issue-' + numberFromKey(key);
+    if (kind === 'pr') return key;
+    return null;
+}
+
+// ── time helpers ─────────────────────────────────────────────────────────────
+
+/** ISO-8601 → epoch ms, or null when unparsable/absent. */
+function parseMs(iso) {
+    if (iso === null || iso === undefined || iso === '') return null;
+    var ms = Date.parse(String(iso));
+    return isNaN(ms) ? null : ms;
+}
+
+function runStartedMs(run) {
+    return parseMs(run && run.createdAt);
+}
+
+/** Run end = updatedAt when present (conclusion time), else createdAt. */
+function runEndedMs(run) {
+    var ended = parseMs(run && run.updatedAt);
+    if (ended !== null) return ended;
+    return parseMs(run && run.createdAt);
+}
+
+function durationMinutes(startedMs, endedMs) {
+    if (startedMs === null || endedMs === null || endedMs < startedMs) return 0;
+    return (endedMs - startedMs) / MS_PER_MINUTE;
+}
+
+function rowAtMs(row) {
+    return parseMs(row && row.at);
+}
+
+// ── run normalization / filtering ────────────────────────────────────────────
+
+/** First non-null/undefined/empty-string value among the candidates. */
+function firstDefined() {
+    for (var i = 0; i < arguments.length; i++) {
+        var v = arguments[i];
+        if (v !== null && v !== undefined && v !== '') return v;
+    }
+    return null;
+}
+
+function runWorkflowName(raw) {
+    return firstDefined(raw.name, raw.workflowName, raw.workflow_name, null);
+}
+
+function isConcluded(conclusion) {
+    return CONCLUDED_CONCLUSIONS[String(conclusion)] === true;
+}
+
+/** failure/timed_out — the P6 population (success is NOT red). */
+function isRed(conclusion) {
+    return RED_CONCLUSIONS[String(conclusion)] === true;
+}
+
+/** Normalize one bridge run record (snake_case and camelCase variants). */
+function normalizeRun(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var key = keyOf(firstDefined(raw.displayTitle, raw.display_title, raw.title, null));
+    if (!key) return null; // no key → cannot join anything; drop
+    return {
+        id: firstDefined(raw.id, raw.databaseId, raw.database_id, null),
+        key: key,
+        displayTitle: String(firstDefined(raw.displayTitle, raw.display_title, raw.title, '')),
+        conclusion: firstDefined(raw.conclusion, null),
+        status: firstDefined(raw.status, null),
+        event: firstDefined(raw.event, null),
+        workflowName: runWorkflowName(raw),
+        headBranch: firstDefined(raw.headBranch, raw.head_branch, null),
+        createdAt: firstDefined(raw.createdAt, raw.created_at, null),
+        updatedAt: firstDefined(raw.updatedAt, raw.updated_at, null),
+        url: firstDefined(raw.htmlUrl, raw.html_url, raw.url, null)
+    };
+}
+
+/** FP guard 'session-only @fa legs': keep the monitored workflow only —
+ * runs that carry no workflow name pass (the listing is already scoped by
+ * workflowId); runs from other workflows must be in excludeWorkflows. */
+function runInScope(run, cfg) {
+    var name = String(run.workflowName || '');
+    var excluded = (cfg && cfg.excludeWorkflows) || [];
+    for (var i = 0; i < excluded.length; i++) {
+        if (name && name === String(excluded[i])) return false;
+    }
+    var monitored = String((cfg && cfg.workflowFile) || '');
+    if (!name || !monitored) return true;
+    return name === monitored || name === monitored.replace(/\.yml$/, '');
+}
+
+/** Drop runs older than the lookback window (noise bound). */
+function runWithinLookback(run, cfg, nowMs) {
+    var maxAgeDays = (cfg && cfg.maxRunAgeDays) || 0;
+    if (!maxAgeDays || nowMs === null || nowMs === undefined) return true;
+    var ended = runEndedMs(run);
+    if (ended === null) return true;
+    return (nowMs - ended) <= maxAgeDays * 24 * 60 * MS_PER_MINUTE;
+}
+
+/** Concluded + scoped + lookback-bounded runs, normalized, id-deduped. */
+function scopedRuns(rawRuns, cfg, nowMs) {
+    var seen = {};
+    var out = [];
+    var list = Array.isArray(rawRuns) ? rawRuns : [];
+    for (var i = 0; i < list.length; i++) {
+        var run = normalizeRun(list[i]);
+        if (!run) continue;
+        if (!isConcluded(run.conclusion)) continue; // FP guard: active legs
+        if (!runInScope(run, cfg)) continue;        // FP guard: @fa / chaos
+        if (!runWithinLookback(run, cfg, nowMs)) continue;
+        var dedupeId = String(run.id === null || run.id === undefined ? 'idx-' + i : run.id);
+        if (seen[dedupeId]) continue;
+        seen[dedupeId] = true;
+        out.push(run);
+    }
+    return out;
+}
+
+// ── token-row normalization / join ───────────────────────────────────────────
+
+/** Normalize one agents-tokens.json row (unknown fields dropped). */
+function normalizeRow(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    return {
+        leg: firstDefined(raw.leg, null),
+        at: firstDefined(raw.at, null),
+        requests: typeof raw.requests === 'number' ? raw.requests : null,
+        // '' IS a meaningful source (the P4a population) — only absent stays ''.
+        source: (raw.source === undefined || raw.source === null) ? '' : String(raw.source),
+        total: typeof raw.total === 'number' ? raw.total : null,
+        prompt: typeof raw.prompt === 'number' ? raw.prompt : null,
+        completion: typeof raw.completion === 'number' ? raw.completion : null,
+        cacheRead: typeof raw.cacheRead === 'number' ? raw.cacheRead : null,
+        model: firstDefined(raw.model, null)
+    };
+}
+
+/** Rows for one run-name key out of the factory-data map (both spellings). */
+function rowsFor(rowsMap, key) {
+    if (!rowsMap || typeof rowsMap !== 'object') return [];
+    var rowKey = rowKeyFor(key);
+    var raw = (rowKey !== null && rowsMap[rowKey] !== undefined) ? rowsMap[rowKey] : rowsMap[key];
+    if (!Array.isArray(raw)) return [];
+    var out = [];
+    for (var i = 0; i < raw.length; i++) {
+        var row = normalizeRow(raw[i]);
+        if (row) out.push(row);
+    }
+    out.sort(function (a, b) {
+        var am = rowAtMs(a), bm = rowAtMs(b);
+        if (am === null && bm === null) return 0;
+        if (am === null) return -1;
+        if (bm === null) return 1;
+        return am - bm;
+    });
+    return out;
+}
+
+/** Row `at` inside the join window [end − before, end + grace]. */
+function rowInWindow(row, endedMs, cfg) {
+    var at = rowAtMs(row);
+    if (at === null || endedMs === null) return false;
+    var grace = ((cfg && cfg.graceMinutes) || DEFAULT_GRACE_MINUTES) * MS_PER_MINUTE;
+    var beforeCfg = cfg ? cfg.rowWindowBeforeMinutes : undefined;
+    var before = (typeof beforeCfg === 'number' && beforeCfg >= 0
+        ? beforeCfg : DEFAULT_ROW_WINDOW_BEFORE_MINUTES) * MS_PER_MINUTE;
+    return at >= (endedMs - before) && at <= (endedMs + grace);
+}
+
+/** Closest-to-run-end row inside the join window, or null. */
+function matchRow(rows, endedMs, cfg) {
+    var best = null;
+    var bestDelta = null;
+    for (var i = 0; i < rows.length; i++) {
+        if (!rowInWindow(rows[i], endedMs, cfg)) continue;
+        var delta = Math.abs(rowAtMs(rows[i]) - endedMs);
+        if (bestDelta === null || delta < bestDelta) {
+            best = rows[i];
+            bestDelta = delta;
+        }
+    }
+    return best;
+}
+
+// ── frame assembly ───────────────────────────────────────────────────────────
+
+/** One evaluated run: its normalized record + the joined row + derived times. */
+function buildObservation(run, rows, cfg) {
+    var startedMs = runStartedMs(run);
+    var endedMs = runEndedMs(run);
+    var row = matchRow(rows, endedMs, cfg);
+    return {
+        run: run,
+        row: row,                       // null → P4b candidate (row missing)
+        legType: row ? String(row.leg || '') : null, // U3: leg from row ONLY
+        startedMs: startedMs,
+        endedMs: endedMs,
+        durationMinutes: durationMinutes(startedMs, endedMs),
+        url: run.url
+    };
+}
+
+/** Observations oldest → newest by run end (stable for streak walks). */
+function buildKeyFrame(run, key, rowsMap, cfg) {
+    var rows = rowsFor(rowsMap, key);
+    return {
+        key: key,
+        kind: keyKind(key),
+        number: numberFromKey(key),
+        rows: rows,
+        runs: [buildObservation(run, rows, cfg)]
+    };
+}
+
+/** Merge one run into an existing key frame (keeps oldest→newest order). */
+function appendRun(frame, run, cfg) {
+    frame.runs.push(buildObservation(run, frame.rows, cfg));
+    frame.runs.sort(function (a, b) {
+        var ae = a.endedMs === null ? 0 : a.endedMs;
+        var be = b.endedMs === null ? 0 : b.endedMs;
+        return ae - be;
+    });
+    return frame;
+}
+
+/** History depth per key (ci-heal's -L FAIL_STREAK parity): keep only the
+ * newest evalWindowRuns runs; rows stay full (P4a walks the row list). */
+function trimToEvalWindow(frame, cfg) {
+    var window = cfg && cfg.evalWindowRuns;
+    if (typeof window === 'number' && window > 0 && frame.runs.length > window) {
+        frame.runs = frame.runs.slice(frame.runs.length - window);
+    }
+    return frame;
+}
+
+/**
+ * Build the full evaluation frame.
+ * @param {Object} input  { runs: raw bridge list, rowsMap: factory-data map,
+ *                          cfg: defender config, nowMs: epoch ms }
+ * @returns {Object} { nowMs, cfg, keys: {key → keyFrame}, keyList: [key] }
+ */
+function buildFrame(input) {
+    var runs = scopedRuns(input.runs, input.cfg, input.nowMs);
+    var frames = {};
+    var keyList = [];
+    for (var i = 0; i < runs.length; i++) {
+        var key = runs[i].key;
+        if (!frames[key]) {
+            frames[key] = buildKeyFrame(runs[i], key, input.rowsMap, input.cfg);
+            keyList.push(key);
+        } else {
+            appendRun(frames[key], runs[i], input.cfg);
+        }
+        trimToEvalWindow(frames[key], input.cfg);
+    }
+    return { nowMs: input.nowMs, cfg: input.cfg, keys: frames, keyList: keyList };
+}
+
+// ── streak machinery (predicates.md §0 + ordering §5) ────────────────────────
+
+/**
+ * Consecutive-violation streak at the HEAD of an oldest→newest observation
+ * list: walk newest → oldest counting violations, stop at the first
+ * non-violation. A landed observation stops the walk (the landing reset,
+ * §5.2); cancelled/queued runs never entered the list at all (§0), so they
+ * neither count nor reset (FP guard 5).
+ */
+function streakOf(observations, isViolation) {
+    var streak = 0;
+    for (var i = observations.length - 1; i >= 0; i--) {
+        if (isViolation(observations[i])) streak++;
+        else break;
+    }
+    return streak;
+}
+
+/** The newest observation of a pair, or null when the pair is empty. */
+function latestObservation(observations) {
+    if (!observations || observations.length === 0) return null;
+    return observations[observations.length - 1];
+}
+
+/** The newest `n` observations of a pair (latest last), oldest → newest. */
+function latestObservations(observations, n) {
+    if (!observations || observations.length === 0) return [];
+    return observations.slice(Math.max(0, observations.length - n));
+}
+
+// ── exports ──────────────────────────────────────────────────────────────────
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        keyOf: keyOf,
+        keyKind: keyKind,
+        numberFromKey: numberFromKey,
+        rowKeyFor: rowKeyFor,
+        parseMs: parseMs,
+        runStartedMs: runStartedMs,
+        runEndedMs: runEndedMs,
+        durationMinutes: durationMinutes,
+        rowAtMs: rowAtMs,
+        isConcluded: isConcluded,
+        isRed: isRed,
+        normalizeRun: normalizeRun,
+        runInScope: runInScope,
+        scopedRuns: scopedRuns,
+        normalizeRow: normalizeRow,
+        rowsFor: rowsFor,
+        rowInWindow: rowInWindow,
+        matchRow: matchRow,
+        buildObservation: buildObservation,
+        buildFrame: buildFrame,
+        streakOf: streakOf,
+        latestObservation: latestObservation,
+        latestObservations: latestObservations,
+        CONCLUDED_CONCLUSIONS: CONCLUDED_CONCLUSIONS,
+        RED_CONCLUSIONS: RED_CONCLUSIONS
+    };
+}

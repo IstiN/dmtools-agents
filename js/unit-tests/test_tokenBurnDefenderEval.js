@@ -1,0 +1,301 @@
+/**
+ * Unit tests for js/common/tokenBurnEval.js — the pure evaluation frame.
+ *
+ * Pins predicates.md §0: key = displayTitle first token; legType from the
+ * row.leg ONLY (U3 raw-title-tail guard); concluded runs only; the run↔row
+ * join window ([end − before, end + grace], closest row wins); workflow
+ * scope + exclusion filters (FP guards 6 and 8); the evalWindowRuns history
+ * cap; and the streak machinery (newest-first walk = "latest N all violate",
+ * landing resets implicit, cancelled neither counts nor resets).
+ */
+/* global suite, test, assert, loadModule, makeRequire */
+
+var tokenBurnEval = loadModule('js/common/tokenBurnEval.js', makeRequire({}), {});
+
+var NOW = Date.parse('2026-12-01T12:00:00Z');
+
+function cfgOf(overrides) {
+    var cfg = {
+        graceMinutes: 15,
+        strikeThreshold: 2,
+        evalWindowRuns: 10,
+        caps: { dev: 60, review: 40, rework: 50 },
+        stormMultiplier: 2,
+        volumeShortRunMinutes: 20,
+        observeOnly: {},
+        excludeWorkflows: ['token-burn.yml', 'ci-chaos.yml', 'ci-code-chaos.yml'],
+        workflowFile: 'ai-teammate.yml',
+        maxKeysPerTick: 25,
+        perPage: 100,
+        maxRunAgeDays: 7,
+        rowWindowBeforeMinutes: 2,
+        verdictCommentMarkers: ['Automated PR Review Completed'],
+        devBranchPrefix: 'ai/gh-',
+        devLandedLabel: 'ai_developed'
+    };
+    for (var k in (overrides || {})) {
+        if (overrides.hasOwnProperty(k)) cfg[k] = overrides[k];
+    }
+    return cfg;
+}
+
+function run(id, key, conclusion, startIso, endIso, workflowName, titleTail) {
+    return {
+        id: id,
+        displayTitle: key + (titleTail !== undefined ? titleTail : ' leg'),
+        conclusion: conclusion,
+        status: 'completed',
+        createdAt: startIso,
+        updatedAt: endIso,
+        url: 'https://example.com/acme/acme-org/actions/runs/' + id,
+        workflowName: workflowName === undefined ? 'ai-teammate.yml' : workflowName
+    };
+}
+
+function row(leg, atIso, requests, source) {
+    return { leg: leg, at: atIso, requests: requests, source: source || 'reported',
+        total: 1000, prompt: 800, completion: 200, cacheRead: 0, model: 'acme-model' };
+}
+
+function iso(minuteOffsetFromNow) {
+    return new Date(NOW + minuteOffsetFromNow * 60000).toISOString();
+}
+
+// ── key / row-key shapes ─────────────────────────────────────────────────────
+
+suite('tokenBurnEval — key extraction', function() {
+
+    test('key is the displayTitle first token (U2)', function() {
+        assert.equal(tokenBurnEval.keyOf('gh-123 dev leg'), 'gh-123');
+        assert.equal(tokenBurnEval.keyOf('pr-45 review'), 'pr-45');
+    });
+
+    test('raw template tail does not disturb the key (FP guard 7: U3)', function() {
+        var raw = 'gh-123 · ${ github.event_name == \'workflow_dispatch\' && inputs.issue || ... }';
+        assert.equal(tokenBurnEval.keyOf(raw), 'gh-123');
+    });
+
+    test('missing or blank title yields null key', function() {
+        assert.equal(tokenBurnEval.keyOf(null), null);
+        assert.equal(tokenBurnEval.keyOf('   '), null);
+    });
+
+    test('keyKind/numberFromKey classify gh-N and pr-N', function() {
+        assert.equal(tokenBurnEval.keyKind('gh-123'), 'issue');
+        assert.equal(tokenBurnEval.keyKind('pr-45'), 'pr');
+        assert.equal(tokenBurnEval.keyKind('other-9'), null);
+        assert.equal(tokenBurnEval.numberFromKey('gh-123'), 123);
+        assert.equal(tokenBurnEval.numberFromKey('pr-45'), 45);
+    });
+
+    test('rowKeyFor maps gh-N to the issue-N token map key (U5)', function() {
+        assert.equal(tokenBurnEval.rowKeyFor('gh-123'), 'issue-123');
+        assert.equal(tokenBurnEval.rowKeyFor('pr-45'), 'pr-45');
+        assert.equal(tokenBurnEval.rowKeyFor('zz-1'), null);
+    });
+});
+
+// ── concluded-only + scope filters ──────────────────────────────────────────
+
+suite('tokenBurnEval — scopedRuns (FP guards 2, 6, 8)', function() {
+
+    test('only concluded runs survive: queued/in_progress/cancelled dropped', function() {
+        var runs = [
+            run(1, 'gh-123', 'success', iso(-60), iso(-50)),
+            run(2, 'gh-123', 'queued', iso(-40), iso(-40)),
+            run(3, 'gh-123', 'in_progress', iso(-30), iso(-30)),
+            run(4, 'gh-123', 'cancelled', iso(-20), iso(-15)),
+            run(5, 'gh-123', 'failure', iso(-70), iso(-65)),
+            run(6, 'gh-123', 'timed_out', iso(-80), iso(-75))
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.conclusion; }),
+            ['success', 'failure', 'timed_out']);
+    });
+
+    test('other workflows are out of scope (FP guard 6: @fa sessions)', function() {
+        var runs = [
+            run(1, 'gh-123', 'success', iso(-60), iso(-50), 'ai-teammate.yml'),
+            run(2, 'gh-124', 'success', iso(-60), iso(-50), 'fa-universal.yml')
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-123']);
+    });
+
+    test('excludeWorkflows drops chaos/self lanes (FP guard 8)', function() {
+        var runs = [
+            run(1, 'gh-123', 'failure', iso(-60), iso(-50), 'ci-chaos.yml'),
+            run(2, 'gh-124', 'failure', iso(-60), iso(-50), 'ci-code-chaos.yml'),
+            run(3, 'gh-125', 'failure', iso(-60), iso(-50), 'token-burn.yml'),
+            run(4, 'gh-126', 'failure', iso(-60), iso(-50), 'ai-teammate.yml')
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-126']);
+    });
+
+    test('runs older than the lookback window are dropped', function() {
+        var runs = [
+            run(1, 'gh-123', 'success', '2026-11-01T10:00:00Z', '2026-11-01T10:10:00Z'),
+            run(2, 'gh-123', 'success', iso(-60), iso(-50))
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({ maxRunAgeDays: 7 }), NOW);
+        assert.equal(out.length, 1);
+        assert.equal(out[0].id, 2);
+    });
+
+    test('duplicate run ids are deduped', function() {
+        var dup = run(1, 'gh-123', 'success', iso(-60), iso(-50));
+        var out = tokenBurnEval.scopedRuns([dup, run(1, 'gh-123', 'success', iso(-60), iso(-50))], cfgOf({}), NOW);
+        assert.equal(out.length, 1);
+    });
+});
+
+// ── run↔row join ────────────────────────────────────────────────────────────
+
+suite('tokenBurnEval — row join window (grace)', function() {
+
+    var ended = Date.parse('2026-12-01T11:00:00Z');
+
+    test('row within grace after run end joins', function() {
+        var rows = [row('dev', '2026-12-01T11:10:00Z', 10)];
+        assert.ok(tokenBurnEval.matchRow(rows, ended, cfgOf({})), 'row 10m after end joins');
+    });
+
+    test('row beyond grace does not join', function() {
+        var rows = [row('dev', '2026-12-01T11:20:00Z', 10)];
+        assert.equal(tokenBurnEval.matchRow(rows, ended, cfgOf({})), null);
+    });
+
+    test('row up to rowWindowBeforeMinutes before end joins', function() {
+        var rows = [row('dev', '2026-12-01T10:59:00Z', 10)];
+        assert.ok(tokenBurnEval.matchRow(rows, ended, cfgOf({})));
+        var tooEarly = [row('dev', '2026-12-01T10:55:00Z', 10)];
+        assert.equal(tokenBurnEval.matchRow(tooEarly, ended, cfgOf({})), null);
+    });
+
+    test('closest-`at` row wins when several fall in the window', function() {
+        var rows = [
+            row('dev', '2026-12-01T10:59:00Z', 10),
+            row('review', '2026-12-01T11:00:30Z', 5)
+        ];
+        var matched = tokenBurnEval.matchRow(rows, ended, cfgOf({}));
+        assert.equal(matched.leg, 'review', 'review row (30s after end) beats dev row (60s before)');
+    });
+
+    test('rowInWindow respects a zero before-window override', function() {
+        var rows = [row('dev', '2026-12-01T10:59:00Z', 10)];
+        assert.equal(tokenBurnEval.matchRow(rows, ended, cfgOf({ rowWindowBeforeMinutes: 0 })), null);
+    });
+});
+
+// ── frame assembly ──────────────────────────────────────────────────────────
+
+suite('tokenBurnEval — buildFrame', function() {
+
+    test('legType comes from the matched row ONLY, never the title tail (FP guard 7)', function() {
+        var runs = [run(1, 'gh-123', 'success', iso(-60), iso(-50), 'ai-teammate.yml',
+            ' · ${ dev junk tail }')];
+        var rowsMap = { 'issue-123': [row('review', iso(-49), 5)] };
+        var frame = tokenBurnEval.buildFrame({ runs: runs, rowsMap: rowsMap, cfg: cfgOf({}), nowMs: NOW });
+        assert.equal(frame.keyList.length, 1);
+        var obs = frame.keys['gh-123'].runs[0];
+        assert.equal(obs.legType, 'review');
+        assert.equal(obs.row.requests, 5);
+    });
+
+    test('gh-N keys read their rows from issue-N in the factory-data map', function() {
+        var runs = [run(1, 'gh-123', 'success', iso(-60), iso(-50))];
+        var frame = tokenBurnEval.buildFrame({
+            runs: runs, rowsMap: { 'issue-123': [row('dev', iso(-49), 3)] }, cfg: cfgOf({}), nowMs: NOW });
+        assert.ok(frame.keys['gh-123'].runs[0].row, 'row joined via issue-123');
+    });
+
+    test('runs are grouped per key, oldest → newest', function() {
+        var runs = [
+            run(2, 'gh-123', 'success', iso(-30), iso(-25)),
+            run(1, 'gh-123', 'success', iso(-60), iso(-50)),
+            run(3, 'pr-45', 'success', iso(-20), iso(-18))
+        ];
+        var frame = tokenBurnEval.buildFrame({ runs: runs, rowsMap: {}, cfg: cfgOf({}), nowMs: NOW });
+        assert.deepEqual(frame.keyList, ['gh-123', 'pr-45']);
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [1, 2]);
+    });
+
+    test('run without a joined row has legType null (P4b candidate)', function() {
+        var runs = [run(1, 'gh-123', 'success', iso(-60), iso(-50))];
+        var frame = tokenBurnEval.buildFrame({ runs: runs, rowsMap: {}, cfg: cfgOf({}), nowMs: NOW });
+        var obs = frame.keys['gh-123'].runs[0];
+        assert.equal(obs.row, null);
+        assert.equal(obs.legType, null);
+    });
+
+    test('evalWindowRuns caps per-key history depth (ci-heal -L parity)', function() {
+        var runs = [];
+        for (var i = 0; i < 14; i++) {
+            runs.push(run(i + 1, 'gh-123', 'success', iso(-400 + i * 10), iso(-395 + i * 10)));
+        }
+        var frame = tokenBurnEval.buildFrame({ runs: runs, rowsMap: {}, cfg: cfgOf({ evalWindowRuns: 10 }), nowMs: NOW });
+        assert.equal(frame.keys['gh-123'].runs.length, 10);
+        assert.equal(frame.keys['gh-123'].runs[0].run.id, 5, 'oldest runs dropped');
+        assert.equal(frame.keys['gh-123'].runs[9].run.id, 14, 'newest kept');
+    });
+
+    test('normalizeRun keeps the fields the frame needs', function() {
+        var n = tokenBurnEval.normalizeRun({
+            database_id: 7, display_title: 'pr-45 review', conclusion: 'success',
+            created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:05:00Z',
+            html_url: 'https://example.com/r/1'
+        });
+        assert.equal(n.id, 7);
+        assert.equal(n.key, 'pr-45');
+        assert.equal(n.conclusion, 'success');
+        assert.equal(n.url, 'https://example.com/r/1');
+    });
+
+    test('normalizeRow tolerates missing optional fields', function() {
+        var n = tokenBurnEval.normalizeRow({ leg: 'dev', at: '2026-12-01T10:00:00Z', requests: 3 });
+        assert.equal(n.source, '');
+        assert.equal(n.total, null);
+        assert.equal(tokenBurnEval.normalizeRow(null), null);
+        assert.equal(tokenBurnEval.normalizeRow('junk'), null);
+    });
+});
+
+// ── streak machinery ────────────────────────────────────────────────────────
+
+suite('tokenBurnEval — streak machinery (§0 + ordering §5)', function() {
+
+    function obs(violated) {
+        return { violated: violated, id: Math.random() };
+    }
+
+    test('streakOf walks newest → oldest and stops at the first landing', function() {
+        var list = [obs(true), obs(true), obs(false), obs(true), obs(true)];
+        assert.equal(tokenBurnEval.streakOf(list, function (o) { return o.violated; }), 2);
+    });
+
+    test('all-violating list yields the full length', function() {
+        var list = [obs(true), obs(true), obs(true)];
+        assert.equal(tokenBurnEval.streakOf(list, function (o) { return o.violated; }), 3);
+    });
+
+    test('a landing at the head zeroes the streak (§5.2 reset)', function() {
+        var list = [obs(true), obs(true), obs(false)];
+        assert.equal(tokenBurnEval.streakOf(list, function (o) { return o.violated; }), 0);
+    });
+
+    test('latestObservation / latestObservations pick the head window', function() {
+        var list = [obs(true), obs(false), obs(true)];
+        assert.equal(tokenBurnEval.latestObservation(list).violated, true);
+        assert.equal(tokenBurnEval.latestObservations(list, 2).length, 2);
+        assert.equal(tokenBurnEval.latestObservation([]), null);
+        assert.deepEqual(tokenBurnEval.latestObservations([], 2), []);
+    });
+
+    test('isRed covers failure and timed_out but not success', function() {
+        assert.ok(tokenBurnEval.isRed('failure'));
+        assert.ok(tokenBurnEval.isRed('timed_out'));
+        assert.notOk(tokenBurnEval.isRed('success'));
+        assert.notOk(tokenBurnEval.isRed('cancelled'));
+    });
+});
