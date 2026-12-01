@@ -577,6 +577,43 @@ suite('unknown-leg volume (MINOR-1)', function() {
 });
 
 
+// ── fix round 2 — strikes evaluate on REAL bridge records end-to-end ────────
+
+suite('real bridge shape — strikes still evaluate (live-scope fix)', function() {
+
+    function rawRunsPair() {
+        return [
+            { id: 1, name: 'gh-123 · ${{ github.event_name }} …', path: '.github/workflows/ai-teammate.yml',
+                display_title: 'gh-123 dev', conclusion: 'success',
+                created_at: iso(-120), updated_at: iso(-110),
+                html_url: 'https://example.com/acme/acme-org/actions/runs/1' },
+            { id: 2, name: 'gh-123 · ${{ github.event_name }} …', path: '.github/workflows/ai-teammate.yml',
+                display_title: 'gh-123 dev', conclusion: 'success',
+                created_at: iso(-60), updated_at: iso(-50),
+                html_url: 'https://example.com/acme/acme-org/actions/runs/2' }
+        ];
+    }
+
+    test('two green dev legs on raw records produce the P1 strike', function() {
+        var strikes = strikesOf(rawRunsPair(),
+            { 'issue-123': [row('dev', -109), row('dev', -49)] }, {}, {});
+        var p1 = strikes.filter(function (s) { return s.predicate === 'P1'; });
+        assert.equal(p1.length, 1, 'the scope guard no longer blinds the defender');
+        assert.equal(p1[0].key, 'gh-123');
+        assert.equal(p1[0].legType, 'dev');
+        assert.equal(p1[0].runs.length, 2);
+    });
+
+    test('chaos-path records yield nothing on the same fixture', function() {
+        var runs = rawRunsPair().map(function (r) {
+            r.path = '.github/workflows/ci-chaos.yml';
+            return r;
+        });
+        assert.equal(strikesOf(runs,
+            { 'issue-123': [row('dev', -109), row('dev', -49)] }, {}, {}).length, 0);
+    });
+});
+
 // ── the nine §4 FP guards, end-to-end ───────────────────────────────────────
 
 suite('FP guards §4 — each row pinned by a probe-level test', function() {

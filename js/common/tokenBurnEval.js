@@ -107,8 +107,27 @@ function firstDefined() {
     return null;
 }
 
+/** The workflow FILENAME of one bridge run record — the scope-guard key.
+ *
+ * Fix round 2 (live-bridge integration): the real dmtools bridge returns
+ * RAW GitHub REST records where `name` is the RUN TITLE (`"gh-123 · ${ …"`
+ * raw template junk) and the workflow file lives in `path`
+ * (`.github/workflows/ai-teammate.yml`). Deriving the scope field from
+ * `name` made runInScope fail for EVERY live run → defender blind.
+ *
+ * Derivation (fail-closed): `path` basename first (any directory prefix
+ * stripped); `name` only as a filename-shaped fallback (`*.yml`/`*.yaml`
+ * — the legacy fixture shape); when neither yields a filename-shaped
+ * value the result is null = UNKNOWN, and runInScope DROPS the run. */
 function runWorkflowName(raw) {
-    return firstDefined(raw.name, raw.workflowName, raw.workflow_name, null);
+    var path = raw && raw.path !== undefined && raw.path !== null ? String(raw.path) : '';
+    if (path) {
+        var base = path.replace(/^.*\//, '');
+        if (/\.(ya?ml)$/.test(base)) return base;
+    }
+    var name = firstDefined(raw.name, raw.workflowName, raw.workflow_name, null);
+    if (name && /\.(ya?ml)$/.test(String(name))) return String(name);
+    return null; // UNKNOWN → runInScope drops (never fail-open)
 }
 
 function isConcluded(conclusion) {

@@ -46,7 +46,12 @@ function repoName(cfg) { return String((cfg && cfg.name) || ''); }
 
 // ── runs ─────────────────────────────────────────────────────────────────────
 
-/** Concluded-run candidates for the monitored workflow (one listing). */
+/** Concluded-run candidates for the monitored workflow (one listing).
+ * The bridge returns RAW GitHub REST records: `name` is the RUN TITLE
+ * (raw template junk), the workflow file lives in `path`
+ * (`.github/workflows/<file>.yml`), fields are snake_case. Scope
+ * derivation happens in tokenBurnEval.runWorkflowName (path basename
+ * first, fail-closed). */
 function listRuns(cfg) {
     if (typeof github_list_workflow_runs !== 'function') return [];
     var parsed = mcpParse.parseMcp(github_list_workflow_runs({

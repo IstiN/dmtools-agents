@@ -162,6 +162,48 @@ suite('tokenBurnEval — scopedRuns (FP guards 2, 6, 8)', function() {
         assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-123']);
     });
 
+    // ── fix round 2: scope survival with the REAL bridge records ────────────
+
+    function rawBridgeRun(id, title, path, conclusion) {
+        return {
+            id: id,
+            name: title, // the REAL bridge: name IS the raw run title
+            path: path,
+            display_title: title,
+            conclusion: conclusion || 'success',
+            created_at: iso(-60), updated_at: iso(-50),
+            html_url: 'https://example.com/acme/acme-org/actions/runs/' + id
+        };
+    }
+
+    test('REAL bridge records pass the scope guard and enter the frame', function() {
+        var runs = [
+            rawBridgeRun(1, 'gh-123 · ${{ github.event_name }} …', '.github/workflows/ai-teammate.yml'),
+            rawBridgeRun(2, 'gh-124 · ${{ github.event_name }} …', '.github/workflows/ai-teammate.yml')
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-123', 'gh-124'],
+            'live-bridge fix: the scope guard must NOT drop real records');
+    });
+
+    test('REAL bridge records from another workflow stay out of scope', function() {
+        var runs = [
+            rawBridgeRun(1, 'gh-123 · x', '.github/workflows/ci-chaos.yml', 'failure'),
+            rawBridgeRun(2, 'gh-124 · x', '.github/workflows/fa-universal.yml', 'failure'),
+            rawBridgeRun(3, 'gh-125 · x', '.github/workflows/ai-teammate.yml', 'failure')
+        ];
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.deepEqual(out.map(function (r) { return r.key; }), ['gh-125']);
+    });
+
+    test('records with no path and no .yml name are dropped (fail-closed)', function() {
+        var runs = [
+            { id: 1, name: 'gh-123 · ${{ …', display_title: 'gh-123 dev', conclusion: 'success',
+                created_at: iso(-60), updated_at: iso(-50) }
+        ];
+        assert.deepEqual(tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW), []);
+    });
+
     test('runs older than the lookback window are dropped', function() {
         var runs = [
             run(1, 'gh-123', 'success', '2026-11-01T10:00:00Z', '2026-11-01T10:10:00Z'),
@@ -279,6 +321,63 @@ suite('tokenBurnEval — buildFrame', function() {
         assert.equal(n.key, 'pr-45');
         assert.equal(n.conclusion, 'success');
         assert.equal(n.url, 'https://example.com/r/1');
+    });
+
+    // ── fix round 2: the REAL bridge shape (raw GitHub REST records) ─────────
+    // `name` = run title (raw template junk), `path` = workflow file, fields
+    // snake_case — pinned live against the real bridge records.
+
+    test('REAL bridge shape: workflowName comes from the path basename', function() {
+        var n = tokenBurnEval.normalizeRun({
+            name: 'gh-123 · ${{ github.event_name }} …',
+            path: '.github/workflows/ai-teammate.yml',
+            display_title: 'gh-123 dev leg',
+            conclusion: 'success',
+            created_at: '2026-12-01T10:00:00Z', updated_at: '2026-12-01T10:05:00Z'
+        });
+        assert.equal(n.workflowName, 'ai-teammate.yml', 'path basename wins over the run title');
+        assert.equal(n.key, 'gh-123', 'key still parses the raw title via display_title');
+        assert.equal(n.displayTitle, 'gh-123 dev leg');
+    });
+
+    test('deeper path prefixes strip to the basename too', function() {
+        var n = tokenBurnEval.normalizeRun({
+            name: 'pr-45 · x', path: 'sub/dir/wf.yml', conclusion: 'success',
+            displayTitle: 'pr-45 leg', createdAt: iso(-60), updatedAt: iso(-50)
+        });
+        assert.equal(n.workflowName, 'wf.yml');
+    });
+
+    test('non-.yml path falls back to a filename-shaped name', function() {
+        var n = tokenBurnEval.normalizeRun({
+            name: 'legacy.yml', path: 'runs/run-7', conclusion: 'success',
+            displayTitle: 'gh-123 leg', createdAt: iso(-60), updatedAt: iso(-50)
+        });
+        assert.equal(n.workflowName, 'legacy.yml');
+    });
+
+    test('junk name with a .yml path still resolves from the path', function() {
+        var n = tokenBurnEval.normalizeRun({
+            name: 'gh-123 · ${{ …', path: '.github/workflows/ai-teammate.yml',
+            displayTitle: 'gh-123 leg', conclusion: 'success', createdAt: iso(-60), updatedAt: iso(-50)
+        });
+        assert.equal(n.workflowName, 'ai-teammate.yml');
+    });
+
+    test('neither path nor a .yml name → workflowName UNKNOWN (null)', function() {
+        var n = tokenBurnEval.normalizeRun({
+            name: 'gh-123 · ${{ …', displayTitle: 'gh-123 dev', conclusion: 'success',
+            createdAt: iso(-60), updatedAt: iso(-50)
+        });
+        assert.equal(n.workflowName, null, 'UNKNOWN → runInScope drops the run');
+    });
+
+    test('legacy fixture shape (name = workflow filename) keeps working', function() {
+        var n = tokenBurnEval.normalizeRun({
+            name: 'ai-teammate.yml', displayTitle: 'gh-123 dev leg',
+            conclusion: 'success', createdAt: iso(-60), updatedAt: iso(-50)
+        });
+        assert.equal(n.workflowName, 'ai-teammate.yml', 'back-compat: .yml-shaped name accepted');
     });
 
     test('normalizeRow tolerates missing optional fields', function() {
