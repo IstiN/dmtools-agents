@@ -32,6 +32,13 @@ env:
   # probe (--branch), the HEAD comparison and every anchor check. Swap to
   # 'master' (or anything else) for repos whose default line differs.
   MONITORED_BRANCH: 'main'
+  # Freeze contract (factory-sm resolve_tag pattern): the kit scripts this
+  # workflow fetches and EXECUTES resolve from a RELEASE tag, never from a
+  # moving branch head — a main-HEAD fetch would let a future push run
+  # arbitrary code here with SOURCE_GITHUB_TOKEN in env. 'latest' resolves
+  # the newest dmtools-agentic-workflows release (kit-v1+); an explicit
+  # value pins reproducibly; a typo'd pin fails the tick loudly.
+  KIT_VERSION: ${{ vars.KIT_VERSION || 'latest' }}
   # Default discovery = EVERY repo workflow, so the heal loop watches all
   # main-anchored lanes (quality, pack release builds, docs, pages) — not
   # only tests. HEAL_ALLOW_MONITORED stays empty on purpose.
@@ -425,7 +432,11 @@ jobs:
           KIT="$RUNNER_TEMP/factory-kit"
           git init -q "$KIT"
           git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
-          git -C "$KIT" fetch -q --depth 1 origin main
+          # Release-pin (factory-sm resolve_tag pattern): 'latest' resolves
+          # the newest kit release; a moving branch head is never executed.
+          KIT_TAG="$(gh api "repos/IstiN/dmtools-agentic-workflows/releases/$([ "$KIT_VERSION" = "latest" ] && echo latest || echo "tags/$KIT_VERSION")" --jq .tag_name)"
+          echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
+          git -C "$KIT" fetch -q --depth 1 origin "refs/tags/${KIT_TAG}"
           git -C "$KIT" checkout -q FETCH_HEAD
           if [ "${DMTOOLS_VERSION}" = "latest" ]; then
             # GITHUB_ENV writes only reach LATER steps — resolve inline instead
