@@ -53,7 +53,6 @@ function repoName(cfg) { return String((cfg && cfg.name) || ''); }
  * derivation happens in tokenBurnEval.runWorkflowName (path basename
  * first, fail-closed). */
 function listRuns(cfg) {
-    if (typeof github_list_workflow_runs !== 'function') return [];
     var parsed = mcpParse.parseMcp(github_list_workflow_runs({
         workspace: repoOwner(cfg),
         repository: repoName(cfg),
@@ -71,7 +70,6 @@ function listRuns(cfg) {
  * (404, transport error, invalid JSON, non-map shape).
  */
 function fetchTokenRows(cfg) {
-    if (typeof cli_execute_command !== 'function') return null;
     var branch = String((cfg && cfg.dataBranch) || DEFAULT_DATA_BRANCH);
     var asset = String((cfg && cfg.tokensAsset) || DEFAULT_TOKENS_ASSET);
     var repo = repoOwner(cfg) + '/' + repoName(cfg);
@@ -112,7 +110,6 @@ function indexPrs(index, list) {
 /** Open + merged PRs indexed by number and head ref (two listings, once). */
 function fetchPrIndex(cfg) {
     var index = { byNumber: {}, byHead: {} };
-    if (typeof github_list_prs !== 'function') return index;
     var states = ['open', 'merged'];
     for (var i = 0; i < states.length; i++) {
         try {
@@ -134,7 +131,6 @@ function fetchPrIndex(cfg) {
 /** Issue labels by name (the bridge returns the error BODY on 404 — guard
  * with the `message` check, same as sm githubSource gh-601). */
 function fetchIssueLabels(cfg, number) {
-    if (typeof github_get_issue !== 'function') return [];
     try {
         var res = github_get_issue({
             workspace: repoOwner(cfg),
@@ -151,7 +147,6 @@ function fetchIssueLabels(cfg, number) {
 }
 
 function fetchReviews(cfg, prNumber) {
-    if (typeof github_list_pr_reviews !== 'function') return [];
     try {
         var parsed = mcpParse.parseMcp(github_list_pr_reviews({
             workspace: repoOwner(cfg),
@@ -166,7 +161,6 @@ function fetchReviews(cfg, prNumber) {
 }
 
 function fetchComments(cfg, ticketNumber) {
-    if (typeof github_get_pr_comments !== 'function') return [];
     try {
         var parsed = mcpParse.parseMcp(github_get_pr_comments({
             workspace: repoOwner(cfg),
@@ -185,7 +179,6 @@ function fetchComments(cfg, ticketNumber) {
 /** Recent branch commits (one bounded probe per branch; window filtering
  * happens in the predicates over the returned dates). */
 function fetchBranchCommits(cfg, branch) {
-    if (typeof cli_execute_command !== 'function') return [];
     var repo = repoOwner(cfg) + '/' + repoName(cfg);
     var perPage = (cfg && cfg.commitsPerPage) || DEFAULT_COMMITS_PER_PAGE;
     try {
@@ -219,7 +212,6 @@ function fetchBranchCommits(cfg, branch) {
 
 /** Open issues carrying one label — the tb:/wf: dedup probe. */
 function searchOpenIssuesByLabel(cfg, label) {
-    if (typeof github_search_issues !== 'function') return [];
     try {
         var parsed = mcpParse.parseMcp(github_search_issues({
             query: 'is:open is:issue label:"' + String(label) + '"',
@@ -238,7 +230,6 @@ function searchOpenIssuesByLabel(cfg, label) {
  * issue created last tick whose github_add_labels FAILED carries no tb:
  * label and would otherwise be re-created every tick. */
 function searchOpenIssuesByTitle(cfg, title) {
-    if (typeof github_search_issues !== 'function') return [];
     try {
         var parsed = mcpParse.parseMcp(github_search_issues({
             query: 'is:open is:issue in:title "' + String(title) + '"',
