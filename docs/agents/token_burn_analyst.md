@@ -112,8 +112,9 @@ scan: fences, noise lines, whitespace; off-vocabulary shapes degrade to
 
 ## customParams
 
-`customParams.tokenBurnAnalyst` (the knob block — per-agent patch route and
-the workflow's canonical call shape both land here):
+The single knob block is `tokenBurnAnalyst` (patch route:
+`jobParamPatches['token_burn_analyst'].customParams.tokenBurnAnalyst`);
+every key below lives inside it:
 
 - `enabled` — the owner gate; absent/falsey = structurally inert (default).
 - `dryRun` — report-only; default `true`.
