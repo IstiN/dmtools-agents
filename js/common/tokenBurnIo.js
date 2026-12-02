@@ -1,0 +1,448 @@
+/**
+ * tokenBurnIo — the dmtools-globals transport for the token-burn defender.
+ *
+ * Every snake_case bridge call the defender makes lives here: workflow-run
+ * listing, the factory-data token-row read (one gh Contents probe via
+ * cli_execute_command — the data branch never exists in local clones),
+ * PR index, issue labels, PR reviews, issue/PR comments, branch commits,
+ * the tb:/wf: dedup search and the needs-human issue creation (create →
+ * add labels, ciAnalystPost flow; `github_assign_issue` is NEVER called —
+ * the reaction files deliberately unassigned issues).
+ *
+ * Payloads normalize through mcpParse (bridge tools return objects, JSON
+ * strings or error bodies). Every read fails open to an empty result except
+ * fetchTokenRows, whose miss returns null — the entry then skips the whole
+ * tick (tokens are decorative, factoryState parity; a transient factory-data
+ * failure must never storm P4b "rowless run" false strikes).
+ *
+ * Tests replace these functions wholesale (jobParams.ioOverrides on the
+ * entry, or loadModule mocks shadowing the globals here).
+ *
+ * GraalJS-compatible: var/plain functions, hoisted requires (gh-823).
+ */
+
+'use strict';
+
+var mcpParse = require('./mcpParse.js');
+
+var DEFAULT_DATA_BRANCH = 'factory-data';
+var DEFAULT_TOKENS_ASSET = 'agents-tokens.json';
+var DEFAULT_COMMITS_PER_PAGE = 10;
+
+// ── small payload helpers ────────────────────────────────────────────────────
+
+function asList(parsed) {
+    if (Array.isArray(parsed)) return parsed;
+    if (!parsed) return [];
+    return mcpParse.payloadList(parsed) || [];
+}
+
+function textOf(execResult) {
+    return String((execResult && (execResult.output || execResult.stdout)) || execResult || '');
+}
+
+function repoOwner(cfg) { return String((cfg && cfg.owner) || ''); }
+function repoName(cfg) { return String((cfg && cfg.name) || ''); }
+
+// ── runs ─────────────────────────────────────────────────────────────────────
+
+/** Concluded-run candidates for the monitored workflow (one listing).
+ * The bridge returns RAW GitHub REST records: `name` is the RUN TITLE
+ * (raw template junk), the workflow file lives in `path`
+ * (`.github/workflows/<file>.yml`), fields are snake_case. Scope
+ * derivation happens in tokenBurnEval.runWorkflowName (path basename
+ * first, fail-closed). */
+function listRuns(cfg) {
+    var parsed = mcpParse.parseMcp(github_list_workflow_runs({
+        workspace: repoOwner(cfg),
+        repository: repoName(cfg),
+        workflowId: String((cfg && cfg.workflowFile) || 'ai-teammate.yml'),
+        perPage: (cfg && cfg.perPage) || 100
+    }));
+    return asList(parsed.workflow_runs || parsed.workflowRuns || parsed);
+}
+
+// ── factory-data token rows ──────────────────────────────────────────────────
+
+/**
+ * `gh api repos/O/R/contents/data/<asset>.json?ref=<branch> --jq .content |
+ * base64 -d` → JSON map (keyed issue-N / pr-N), or null on ANY miss
+ * (404, transport error, invalid JSON, non-map shape).
+ */
+/** The gh api fetch command for the factory-data tokens asset. */
+function tokensFetchCommand(cfg) {
+    var branch = String((cfg && cfg.dataBranch) || DEFAULT_DATA_BRANCH);
+    var asset = String((cfg && cfg.tokensAsset) || DEFAULT_TOKENS_ASSET);
+    var repo = repoOwner(cfg) + '/' + repoName(cfg);
+    return 'gh api repos/' + repo +
+        '/contents/data/' + asset + '?ref=' + branch + ' --jq .content | base64 -d';
+}
+
+/** The parsed rows map (null on empty/garbage — the skip-the-tick contract). */
+function parsedTokensMap(raw) {
+    if (!raw || !raw.trim()) return null;
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+}
+
+function fetchTokenRows(cfg) {
+    try {
+        return parsedTokensMap(textOf(cli_execute_command({ command: tokensFetchCommand(cfg) })));
+    } catch (e) {
+        console.error('token-burn: token-row fetch failed — skipping tick (' + e + ')');
+        return null;
+    }
+}
+
+// ── PR index ─────────────────────────────────────────────────────────────────
+
+function prHeadRefOf(pr) {
+    if (!pr) return null;
+    var ref = pr.headRefName || (pr.head && pr.head.ref) || pr.head_ref;
+    return ref ? String(ref) : null;
+}
+
+function indexPrs(index, list) {
+    for (var i = 0; i < list.length; i++) {
+        var pr = list[i];
+        if (!pr || pr.number === undefined || pr.number === null) continue;
+        var num = String(pr.number);
+        if (!index.byNumber[num]) index.byNumber[num] = pr;
+        var head = prHeadRefOf(pr);
+        if (head) {
+            (index.byHead[head] = index.byHead[head] || []).push(pr);
+        }
+    }
+}
+
+/** Open + merged PRs indexed by number and head ref (two listings, once). */
+function fetchPrIndex(cfg) {
+    var index = { byNumber: {}, byHead: {} };
+    var states = ['open', 'merged'];
+    for (var i = 0; i < states.length; i++) {
+        try {
+            var parsed = mcpParse.parseMcp(github_list_prs({
+                workspace: repoOwner(cfg),
+                repository: repoName(cfg),
+                state: states[i]
+            }));
+            indexPrs(index, asList(parsed));
+        } catch (e) {
+            console.error('token-burn: PR listing (' + states[i] + ') failed (' + e + ')');
+        }
+    }
+    return index;
+}
+
+// ── issue labels / reviews / comments / commits ──────────────────────────────
+
+/** Issue labels by name (the bridge returns the error BODY on 404 — guard
+ * with the `message` check, same as sm githubSource gh-601). */
+function fetchIssueLabels(cfg, number) {
+    try {
+        var res = github_get_issue({
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg),
+            issueNumber: number
+        });
+        var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
+        if (!obj || typeof obj !== 'object' || obj.message) return [];
+        return Array.isArray(obj.labels) ? obj.labels : [];
+    } catch (e) {
+        console.error('token-burn: label read failed for #' + number + ' (' + e + ')');
+        return [];
+    }
+}
+
+function fetchReviews(cfg, prNumber) {
+    try {
+        var parsed = mcpParse.parseMcp(github_list_pr_reviews({
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg),
+            pullRequestId: String(prNumber)
+        }));
+        return asList(parsed);
+    } catch (e) {
+        console.error('token-burn: review read failed for PR #' + prNumber + ' (' + e + ')');
+        return [];
+    }
+}
+
+function fetchComments(cfg, ticketNumber) {
+    try {
+        var parsed = mcpParse.parseMcp(github_get_pr_comments({
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg),
+            pullRequestId: String(ticketNumber)
+        }));
+        if (Array.isArray(parsed)) return parsed;
+        if (parsed && Array.isArray(parsed.comments)) return parsed.comments;
+        return asList(parsed.items);
+    } catch (e) {
+        console.error('token-burn: comment read failed for #' + ticketNumber + ' (' + e + ')');
+        return [];
+    }
+}
+
+/** Recent branch commits (one bounded probe per branch; window filtering
+ * happens in the predicates over the returned dates). */
+function fetchBranchCommits(cfg, branch) {
+    var repo = repoOwner(cfg) + '/' + repoName(cfg);
+    var perPage = (cfg && cfg.commitsPerPage) || DEFAULT_COMMITS_PER_PAGE;
+    try {
+        var raw = textOf(cli_execute_command({ command: 'gh api "repos/' + repo +
+            '/commits?sha=' + encodeURIComponent(String(branch)) +
+            '&per_page=' + perPage + '"' }));
+        return parseCommitList(JSON.parse(raw), branch);
+    } catch (e) {
+        console.error('token-burn: commit read failed for ' + branch + ' (' + e + ')');
+        return [];
+    }
+}
+
+/** The commit stamp: author date first, committer date second, else null. */
+function commitDateOf(commit) {
+    return (commit.author && commit.author.date) ||
+        (commit.committer && commit.committer.date) || null;
+}
+
+/** One REST commit entry -> {sha, date, message} row. */
+function commitRowOf(entry) {
+    var e = entry || {};
+    var commit = e.commit || {};
+    return { sha: e.sha || null, date: commitDateOf(commit),
+        message: String(commit.message || '') };
+}
+
+/** REST commit list → [{sha, date, message}] rows for the landing-window
+ * check; non-array payloads degrade to an empty list (caller logs). */
+function parseCommitList(parsed, branch) {
+    if (!Array.isArray(parsed)) return [];
+    var commits = [];
+    for (var i = 0; i < parsed.length; i++) {
+        commits.push(commitRowOf(parsed[i]));
+    }
+    return commits;
+}
+
+// ── reaction io (dedup search + creation) ────────────────────────────────────
+// Arg-naming split (live-tick fix): the READ bridges above tolerate
+// `workspace`/`repository` and stay as-is; the WRITE bridges below
+// (github_create_issue / github_add_labels) validate `owner`/`repo` and
+// MUST NOT be renamed back. No other write bridge is used (no
+// add-issue-comment, no label ensure beyond add_labels).
+
+/** Open issues carrying one label — the tb:/wf: dedup probe. */
+function searchOpenIssuesByLabel(cfg, label) {
+    try {
+        var parsed = mcpParse.parseMcp(github_search_issues({
+            query: 'is:open is:issue label:"' + String(label) + '"',
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg)
+        }));
+        return asList(parsed.items || parsed);
+    } catch (e) {
+        console.error('token-burn: issue search failed for ' + label + ' (' + e + ')');
+        return [];
+    }
+}
+
+/** Open issues whose title contains the exact phrase (quoted) — the
+ * label-miss dedup fallback (ciAnalystPost findOpenDuplicate parity): an
+ * issue created last tick whose github_add_labels FAILED carries no tb:
+ * label and would otherwise be re-created every tick. */
+function searchOpenIssuesByTitle(cfg, title) {
+    try {
+        var parsed = mcpParse.parseMcp(github_search_issues({
+            query: 'is:open is:issue in:title "' + String(title) + '"',
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg)
+        }));
+        return asList(parsed.items || parsed);
+    } catch (e) {
+        console.error('token-burn: title search failed (' + e + ')');
+        return [];
+    }
+}
+
+/** Create the needs-human issue, then label it. The label call is
+ * non-fatal (the issue exists), but it is NOT self-healing: an unlabeled
+ * issue is invisible to the tb: label dedup, so the reaction's dedup
+ * falls back to the exact-title search (searchOpenIssuesByTitle,
+ * ciAnalystPost findOpenDuplicate parity). NO assignee — unassigned IS
+ * the contract; github_assign_issue is never called.
+ *
+ * Arg naming (live-tick fix): the WRITE bridges (github_create_issue /
+ * github_add_labels) validate `owner`/`repo` — `workspace`/`repository`
+ * is tolerated by the READ bridges but dies on writes with
+ * "requires owner/repo or a composite key/project 'owner/repo'".
+ * Parity: trackers.js githubCreateTicket, ciAnalystPost githubIssueArgs. */
+/** The created-issue number out of the bridge payload (null when absent). */
+function createdNumber(created) {
+    if (created && created.number !== undefined && created.number !== null) return created.number;
+    return null;
+}
+
+/** The label stamp after creation — non-fatal (the issue exists), but NOT
+ *  self-healing: an unlabeled issue is invisible to the tb: label dedup, so
+ *  the next tick's exact-title search finds it instead of a duplicate. */
+function labelCreatedIssue(cfg, number, labels) {
+    if (typeof github_add_labels !== 'function' || !labels || labels.length === 0) return;
+    try {
+        github_add_labels({
+            owner: repoOwner(cfg),
+            repo: repoName(cfg),
+            number: number,
+            labels: labels
+        });
+    } catch (eLabel) {
+        console.error('token-burn: labeling #' + number + ' failed (' + eLabel + ')' +
+            ' — the next tick\'s exact-title dedup will find this unlabeled issue instead of creating a duplicate');
+    }
+}
+
+function createIssue(cfg, args) {
+    if (typeof github_create_issue !== 'function') {
+        throw new Error('github_create_issue unavailable');
+    }
+    var created = mcpParse.parseMcp(github_create_issue({
+        owner: repoOwner(cfg),
+        repo: repoName(cfg),
+        title: String(args.title),
+        body: String(args.body)
+    }));
+    var number = createdNumber(created);
+    if (number === null) {
+        throw new Error('github_create_issue returned no issue number');
+    }
+    labelCreatedIssue(cfg, number, args.labels);
+    return { number: number, url: created.html_url || created.url || null };
+}
+
+/** Stamp labels on the ANCHOR ticket (fix round 5): the factory's leg gate
+ * reads the anchor's labels, so `agent:skip` must land on the burning
+ * ticket itself, not only on the filed reaction issue. WRITE bridge —
+ * `owner`/`repo` naming (same contract as createIssue). */
+function labelAnchor(cfg, anchorNumber, labels) {
+    if (typeof github_add_labels !== 'function') {
+        throw new Error('github_add_labels unavailable');
+    }
+    return github_add_labels({
+        owner: repoOwner(cfg),
+        repo: repoName(cfg),
+        number: anchorNumber,
+        labels: labels
+    });
+}
+
+// ── evidence orchestration ───────────────────────────────────────────────────
+
+/**
+ * Gather the landing-evidence map for the frame's keys (bounded by
+ * maxKeysPerTick). Shape (consumed by tokenBurnPredicates):
+ *   { prs: {byNumber, byHead}, labels: {<n>: [...]},
+ *     reviews: {<n>: [...]}, comments: {<n>: [...]},
+ *     commits: {<branch>: [{sha, date, message}]} }
+ */
+function gatherEvidence(cfg, keyList) {
+    var evidence = {
+        prs: fetchPrIndex(cfg),
+        labels: {},
+        reviews: {},
+        comments: {},
+        commits: {},
+        // MAJOR-1 (review): the coverage set — keys the predicates may
+        // evaluate landing evidence for. Keys beyond maxKeysPerTick are
+        // NOT covered: their P1/P2/P3/P5/P6 checks would read empty
+        // evidence as "nothing landed" and fabricate strikes. findStrikes
+        // skips landing predicates for uncovered keys (P4a/P4b stay —
+        // tick-wide rowsMap needs no per-key probing). Absent coveredKeys
+        // (hand-built evidence) means "everything covered".
+        coveredKeys: {}
+    };
+    var cap = (cfg && cfg.maxKeysPerTick) || 25;
+    var keys = Array.isArray(keyList) ? keyList : [];
+    for (var i = 0; i < keys.length && i < cap; i++) {
+        var keyFrame = keys[i];
+        if (keyFrame.number === null || keyFrame.number === undefined) continue;
+        evidence.coveredKeys[keyFrame.key] = true;
+        probeKeyEvidence(evidence, cfg, keyFrame);
+    }
+    return evidence;
+}
+
+/** Per-key landing probes: labels, comments, review objects and branch
+ * commits for ONE key. Review objects: pr-N keys review their own PR;
+ * gh-N keys review the dev PR the factory opened (head ai/gh-N) — its
+ * review objects are P2 landing evidence exactly like the ticket verdict
+ * comment. All probes are memoized per number/branch (twin keys share). */
+/** Memoized fetch: write the probe result once per map slot. */
+function memoFetch(map, key, fetch) {
+    if (map[key] === undefined) map[key] = fetch();
+}
+
+/** The PR numbers whose review objects are landing evidence for one key:
+ *  pr-N keys review their own PR; gh-N keys review the dev PR the factory
+ *  opened (head ai/gh-N). */
+function reviewNumbersFor(keyFrame, evidence, n) {
+    if (keyFrame.kind === 'pr') return [n];
+    return (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
+}
+
+/** Per-key landing probes: labels, comments, review objects and branch
+ * commits for ONE key. All probes are memoized per number/branch (twin keys
+ * share). */
+function probeKeyEvidence(evidence, cfg, keyFrame) {
+    var n = keyFrame.number;
+    memoFetch(evidence.labels, String(n), function () { return fetchIssueLabels(cfg, n); });
+    memoFetch(evidence.comments, String(n), function () { return fetchComments(cfg, n); });
+    var reviewNumbers = reviewNumbersFor(keyFrame, evidence, n);
+    for (var r = 0; r < reviewNumbers.length; r++) {
+        memoFetch(evidence.reviews, String(reviewNumbers[r]), function () {
+            return fetchReviews(cfg, reviewNumbers[r]);
+        });
+    }
+    var branch = keyFrame.kind === 'pr' ? null : 'ai/gh-' + n;
+    if (branch) memoFetch(evidence.commits, branch, function () { return fetchBranchCommits(cfg, branch); });
+}
+
+// ── the io object (entry replaces methods via jobParams.ioOverrides) ─────────
+
+function defaultIo() {
+    return {
+        listRuns: function (cfg) { return listRuns(cfg); },
+        fetchTokenRows: function (cfg) { return fetchTokenRows(cfg); },
+        fetchPrIndex: function (cfg) { return fetchPrIndex(cfg); },
+        fetchIssueLabels: function (cfg, n) { return fetchIssueLabels(cfg, n); },
+        fetchReviews: function (cfg, n) { return fetchReviews(cfg, n); },
+        fetchComments: function (cfg, n) { return fetchComments(cfg, n); },
+        fetchBranchCommits: function (cfg, branch) { return fetchBranchCommits(cfg, branch); },
+        searchOpenIssuesByLabel: function (cfg, label) { return searchOpenIssuesByLabel(cfg, label); },
+        searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
+        createIssue: function (cfg, args) { return createIssue(cfg, args); },
+        labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
+        gatherEvidence: function (cfg, keyList) { return gatherEvidence(cfg, keyList); }
+    };
+}
+
+// ── exports ──────────────────────────────────────────────────────────────────
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        defaultIo: defaultIo,
+        listRuns: listRuns,
+        fetchTokenRows: fetchTokenRows,
+        fetchPrIndex: fetchPrIndex,
+        fetchIssueLabels: fetchIssueLabels,
+        fetchReviews: fetchReviews,
+        fetchComments: fetchComments,
+        fetchBranchCommits: fetchBranchCommits,
+        searchOpenIssuesByLabel: searchOpenIssuesByLabel,
+        searchOpenIssuesByTitle: searchOpenIssuesByTitle,
+        createIssue: createIssue,
+        labelAnchor: labelAnchor,
+        gatherEvidence: gatherEvidence,
+        prHeadRefOf: prHeadRefOf
+    };
+}

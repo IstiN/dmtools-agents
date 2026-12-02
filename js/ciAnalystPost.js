@@ -42,6 +42,10 @@ var VERDICT_CLASSES = ['repo-fixable', 'needs-human', 'noise'];
 var VERDICT_LEGACY_ALIASES = { 'adequate': 'repo-fixable' }; // v0.0.1..0.0.4 string verdict
 var VERDICT_KEYS = ['verdict', 'classification', 'reason', 'summary', 'suspected_cause', 'suggestedFix', 'adequate'];
 var ciAnalystParams = require('./common/ciAnalystParams.js');
+// The owner/repo resolver is DEDUPED into the token-burn shared module (one
+// canonical byte-identical copy; the verdict parser here is NOT shared — its
+// verdict contract differs from the token-burn analyst's).
+var tokenBurnAnalystResolve = require('./common/tokenBurnAnalystResolve.js');
 
 // ── customParams / response resolution (postBugCreation.js pattern) ──────────
 
@@ -62,24 +66,9 @@ function normalizeDryRun(value) {
     return ciAnalystParams.normalizeDryRun(value);
 }
 
-/** "owner/repo" | {repository|repo|full_name:"owner/repo"} | "" -> {owner, repo} (either may stay null). */
-function resolveOwnerRepo(targetRepository) {
-    /** Pull the "owner/repo" text out of a string or object form. */
-    function repoTextFrom(targetRepository) {
-        var raw = targetRepository;
-        if (raw && typeof raw === 'object') {
-            return String(raw.repository || raw.repo || raw.full_name || '').trim();
-        }
-        return raw ? String(raw).trim() : '';
-    }
-    /** Split on the first inner slash; either side may stay null. */
-    function splitOwnerRepo(text) {
-        var slash = text.indexOf('/');
-        if (slash <= 0 || slash >= text.length - 1) return { owner: null, repo: null };
-        return { owner: text.slice(0, slash), repo: text.slice(slash + 1) };
-    }
-    return splitOwnerRepo(repoTextFrom(targetRepository));
-}
+/** "owner/repo" | {repository|repo|full_name:"owner/repo"} | "" -> {owner, repo} (either may stay null).
+ *  The shared token-burn resolver module's byte-identical copy (dedup ratchet). */
+var resolveOwnerRepo = tokenBurnAnalystResolve.resolveOwnerRepo;
 
 // ── verdict parsing ──────────────────────────────────────────────────────────
 

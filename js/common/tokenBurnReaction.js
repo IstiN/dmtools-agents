@@ -1,0 +1,460 @@
+/**
+ * tokenBurnReaction — needs-human issue filing for the token-burn defender.
+ *
+ * Reuses the ciAnalystPost needs-human contract verbatim (feasibility §4):
+ *   - ONE unassigned issue per key per tick: `[token-burn] <key> <leg>:
+ *     <reason> (needs-human)` — several strikes of the same key are grouped,
+ *     the title comes from the highest-priority FILED strike (P1 → P6;
+ *     observe-only strikes never steer the title), the body
+ *     lists every strike of that key with run urls, token-row JSON and the
+ *     missing-postcondition list;
+ *   - labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`
+ *     (the tb: label mirrors ci-heal's wf:<name> dedup label);
+ *   - NO assignee: dev-on-assignment arms on nothing, `agent:skip` guards a
+ *     manual assignment (ciAnalystPost's deliberately-unassigned shape) —
+ *     `github_assign_issue` is never part of this reaction, and no `Closes`
+ *     instruction is ever emitted (never auto-close, §5.4);
+ *   - dedup: an OPEN issue labeled `tb:<key>` suppresses the filing; when
+ *     that label probe misses, an OPEN issue with the EXACT title suppresses
+ *     it too (a created-but-unlabeled issue from a failed github_add_labels
+ *     must not be re-created every tick — ciAnalystPost findOpenDuplicate
+ *     parity); when the key's strikes include red-after-spend (P6), an OPEN
+ *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
+ *     is ci-heal's (FP guard 'ci-heal-owned reds');
+ *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
+ *   - anchor labeling (live enforcing proof, fix round 5): stamping
+ *     `agent:skip` on the FILED issue alone does not stop the factory's
+ *     leg gate, which reads the ANCHOR ticket's labels — so a successful
+ *     filing also stamps `agent:skip` on the anchor ticket (gh-N issue /
+ *     pr-N PR-as-issue, ci-heal's incident-labeling mirror). Gated by
+ *     `labelAnchor` (default true); observeOnly-only keys file nothing and
+ *     thus label nothing; dryRun touches neither surface; a failed anchor
+ *     label is recorded, non-fatal (the reaction issue already exists).
+ *   - dryRun touches NO GitHub call at all — the verdict annotates what
+ *     would have been filed.
+ *
+ * I/O is injected (`io`, methods take cfg first — tokenBurnIo.defaultIo()
+ * shape): { searchOpenIssuesByLabel(cfg, label) → [issue],
+ * searchOpenIssuesByTitle(cfg, title) → [issue],
+ * createIssue(cfg, {title, body, labels}) → {number, url},
+ * labelAnchor(cfg, anchorNumber, labels) → null }. The dmtools-globals
+ * adapter lives in tokenBurnIo.js; tests pass mocks.
+ *
+ * GraalJS-compatible: var/plain functions, JSON-safe, no template literals.
+ */
+
+'use strict';
+
+var PREDICATE_ORDER = ['P1', 'P2', 'P3', 'P4a', 'P4b', 'P5', 'P6'];
+var LABEL_TOKEN_BURN = 'token-burn';
+var LABEL_NEEDS_HUMAN = 'needs-human';
+var LABEL_AGENT_SKIP = 'agent:skip';
+var DEFAULT_TITLE_PREFIX = '[token-burn]';
+var DEFAULT_WORKFLOW_FILE = 'ai-teammate.yml';
+
+var REASONS = {
+    P1: 'green but no landing',
+    P2: 'green review with no review artifact',
+    P3: 'green rework with no head movement',
+    P4a: 'token row with empty source',
+    P4b: 'concluded run with no token row',
+    P5: 'heavy request volume without landing',
+    P6: 'red run after heavy spend'
+};
+
+function observeOnlyFor(cfg, predicate) {
+    var map = (cfg && cfg.observeOnly) || {};
+    return map[predicate] === true;
+}
+
+function predicateRank(predicate) {
+    var idx = PREDICATE_ORDER.indexOf(predicate);
+    return idx === -1 ? PREDICATE_ORDER.length : idx;
+}
+
+/** Highest-priority strike of a key's group (P1 → P6; P6 last: reds are the
+ * ci-heal-adjacent surface and must never title over a green-burn strike). */
+function primaryStrike(strikes) {
+    var primary = null;
+    for (var i = 0; i < strikes.length; i++) {
+        if (primary === null ||
+            predicateRank(strikes[i].predicate) < predicateRank(primary.predicate)) {
+            primary = strikes[i];
+        }
+    }
+    return primary;
+}
+
+function legText(strike) {
+    return strike.legType ? String(strike.legType) : 'unknown-leg';
+}
+
+function buildTitle(strike, cfg) {
+    var prefix = (cfg && cfg.titlePrefix) || DEFAULT_TITLE_PREFIX;
+    return prefix + ' ' + strike.key + ' ' + legText(strike) + ': ' +
+        (REASONS[strike.predicate] || strike.predicate) + ' (needs-human)';
+}
+
+function buildLabels(strike) {
+    return [LABEL_TOKEN_BURN, LABEL_NEEDS_HUMAN, LABEL_AGENT_SKIP, 'tb:' + strike.key];
+}
+
+/** The `###` section header (reason gloss when known). */
+function strikeHeaderLine(strike) {
+    return '### ' + strike.predicate + ' — ' + legText(strike) +
+        ' (' + (REASONS[strike.predicate] || strike.predicate) + ')';
+}
+
+/** The streak bullet (STORM rows are named). */
+function strikeStreakLine(strike) {
+    return '- streak: ' + strike.streak + ' violating (threshold ' + strike.threshold + ')' +
+        (strike.storm ? ' — STORM row (single row over cap × multiplier)' : '');
+}
+
+/** One concluded-run bullet (url or the loud unavailable marker). */
+function strikeRunLine(run) {
+    return '  - ' + (run.url ? run.url : '(run url unavailable)') +
+        ' — conclusion `' + run.conclusion + '`, ended ' +
+        (run.endedAt || '?') + ', duration ' + run.durationMinutes + ' min';
+}
+
+/** The runs bullets (absent/empty list -> none). */
+function strikeRunLines(strike) {
+    var lines = [];
+    if (!strike.runs || strike.runs.length === 0) return lines;
+    lines.push('- runs:');
+    for (var i = 0; i < strike.runs.length; i++) {
+        lines.push(strikeRunLine(strike.runs[i] || {}));
+    }
+    return lines;
+}
+
+/** The token-row bullets (fenced JSON per row). */
+function strikeRowLines(strike) {
+    var lines = [];
+    if (!strike.rows || strike.rows.length === 0) return lines;
+    lines.push('- token rows:');
+    for (var r = 0; r < strike.rows.length; r++) {
+        lines.push('  - ```json');
+        lines.push('  ' + JSON.stringify(strike.rows[r]));
+        lines.push('  ```');
+    }
+    return lines;
+}
+
+/** The missing-postconditions bullets. */
+function strikeMissingLines(strike) {
+    var lines = [];
+    if (!strike.missingPostconditions || strike.missingPostconditions.length === 0) return lines;
+    lines.push('- missing postconditions:');
+    for (var m = 0; m < strike.missingPostconditions.length; m++) {
+        lines.push('  - ' + strike.missingPostconditions[m]);
+    }
+    return lines;
+}
+
+function strikeSection(strike) {
+    var lines = [strikeHeaderLine(strike), '', strikeStreakLine(strike)];
+    lines = lines.concat(strikeRunLines(strike));
+    lines = lines.concat(strikeRowLines(strike));
+    lines = lines.concat(strikeMissingLines(strike));
+    return lines.join('\n');
+}
+
+/** The issue body: escalation paragraph, per-strike sections, no `Closes`. */
+function buildBody(strikes, cfg) {
+    var primary = primaryStrike(strikes);
+    var lines = [];
+    lines.push('The token-burn defender detected factory legs that burned tokens but ' +
+        'never produced their landing artifact (' + primary.predicate + ', key `' +
+        primary.key + '`).');
+    lines.push('');
+    lines.push('This issue is deliberately **unassigned** — `agent:skip` sits in the ' +
+        'factory\'s notLabels, so no dev leg arms on it. A human must triage: ' +
+        'fix the underlying producer defect or close the issue once the landing ' +
+        'artifact is verified. The defender never auto-closes issues.');
+    lines.push('');
+    for (var i = 0; i < strikes.length; i++) {
+        lines.push(strikeSection(strikes[i]));
+        lines.push('');
+    }
+    lines.push('_Dedup label: `' + 'tb:' + primary.key + '`. Strikes observed on tick ' +
+        (cfg && cfg.generatedAtIso ? cfg.generatedAtIso : '(time unavailable)') +
+        ' for repository ' + (cfg && cfg.repository ? cfg.repository : '(unknown)') + '._');
+    return lines.join('\n');
+}
+
+/** Anchor ticket number for a run-name key: 'gh-154' → 154 (the issue),
+ * 'pr-45' → 45 (the PR — labels ride the issues API); null otherwise. */
+function anchorNumberFromKey(key) {
+    var m = /^(?:gh|pr)-(\d+)$/.exec(String(key || ''));
+    return m ? parseInt(m[1], 10) : null;
+}
+
+function groupByStrikeKey(strikes) {
+    var groups = {};
+    var order = [];
+    for (var i = 0; i < strikes.length; i++) {
+        var key = strikes[i].key;
+        if (!groups[key]) {
+            groups[key] = [];
+            order.push(key);
+        }
+        groups[key].push(strikes[i]);
+    }
+    return { groups: groups, order: order };
+}
+
+function record(kind, key, strike, extra) {
+    var entry = { key: key, predicate: strike ? strike.predicate : null, action: kind };
+    if (extra) {
+        for (var field in extra) {
+            if (extra.hasOwnProperty(field)) entry[field] = extra[field];
+        }
+    }
+    return entry;
+}
+
+/**
+ * File the reaction for a strike list.
+ * @param {Array}  strikes findStrikes() output
+ * @param {Object} cfg     resolved defender config (+ repository, dryRun)
+ * @param {Object} io      { searchOpenIssuesByLabel, createIssue }
+ * @param {number} nowMs   tick time (verdict stamping only)
+ * @returns {Object} { filed, duplicates, suppressedCiHeal, observed, planned }
+ */
+/** Dedup probe (MAJOR-2, review): the tb: label probe alone is non-atomic
+ * with labeling — an issue whose github_add_labels failed carries no tb:
+ * label and would be re-created EVERY tick. Fall back to the exact-title
+ * search (ciAnalystPost findOpenDuplicate parity). Returns
+ * {issue, via} or null; probe failures are loud on console, never fatal. */
+/** The open-issue list from one search bridge (absent bridge -> []; a bridge
+ *  failure THROWS — the caller decides loudness). */
+function openIssuesFrom(io, methodName, cfg, query) {
+    return (io[methodName] && io[methodName](cfg, query)) || [];
+}
+
+/** The tb:<key> label search leg (null on miss AND on loud failure). */
+function searchTbLabelDuplicate(io, cfg, key) {
+    try {
+        var open = openIssuesFrom(io, 'searchOpenIssuesByLabel', cfg, 'tb:' + key);
+        if (open.length > 0) return { issue: open[0], via: 'tb:' + key };
+    } catch (eSearch) {
+        console.error('token-burn: dedup search failed for ' + key +
+            ' — proceeding to create (' + eSearch + ')');
+    }
+    return null;
+}
+
+/** The exact-title search leg (skipped without a title; loud on failure). */
+function searchTitleDuplicate(io, cfg, key, title) {
+    if (!title) return null;
+    try {
+        var byTitle = openIssuesFrom(io, 'searchOpenIssuesByTitle', cfg, title);
+        if (byTitle.length > 0) return { issue: byTitle[0], via: 'title' };
+    } catch (eTitle) {
+        console.error('token-burn: title dedup search failed for ' + key +
+            ' (' + eTitle + ')');
+    }
+    return null;
+}
+
+/** Dedup probe (MAJOR-2, review): the tb: label probe alone is non-atomic
+ *  with labeling — an issue whose github_add_labels failed carries no tb:
+ *  label and would be re-created EVERY tick. Fall back to the exact-title
+ *  search (ciAnalystPost findOpenDuplicate parity). Returns
+ *  {issue, via} or null; probe failures are loud on console, never fatal. */
+function findDuplicate(io, cfg, key, title) {
+    return searchTbLabelDuplicate(io, cfg, key) || searchTitleDuplicate(io, cfg, key, title);
+}
+
+/** True when ANY strike of the key is the red-after-spend predicate (P6). */
+function hasRedStrike(keyStrikes) {
+    for (var r = 0; r < keyStrikes.length; r++) {
+        if (keyStrikes[r].predicate === 'P6') return true;
+    }
+    return false;
+}
+
+/** The wf:<workflowFile> coverage probe (null when uncovered or on failure). */
+function wfCoveredLabel(io, cfg) {
+    var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
+    try {
+        var covered = openIssuesFrom(io, 'searchOpenIssuesByLabel', cfg, wfLabel).length > 0;
+        return covered ? wfLabel : null;
+    } catch (eWf) {
+        console.error('token-burn: wf dedup search failed (' + eWf + ')');
+        return null;
+    }
+}
+
+/** MINOR-2 (review): the ci-heal surface covers the key when ANY of its
+ * strikes is red-after-spend — not just the primary. A {P5 fileable, P6}
+ * group must not file the P6 section just because P5 outranks it. Returns
+ * the covering wf: label or null. */
+function suppressedByCiHeal(io, cfg, keyStrikes) {
+    if (!hasRedStrike(keyStrikes)) return null;
+    return wfCoveredLabel(io, cfg);
+}
+
+/** Anchor labeling (fix round 5): the factory's leg gate reads the ANCHOR
+ * ticket's labels — without agent:skip there, legs keep arming on the
+ * burning ticket until a human intervenes (the live proof needed a manual
+ * stamp on #154). Non-fatal: the reaction issue already exists. */
+function stampAnchor(cfg, io, key) {
+    var anchorNumber = anchorNumberFromKey(key);
+    var anchorLabeled = false;
+    var anchorLabelError = null;
+    if (cfg.labelAnchor !== false && anchorNumber !== null) {
+        try {
+            if (io.labelAnchor) {
+                io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
+            }
+            anchorLabeled = true;
+        } catch (eAnchor) {
+            anchorLabelError = String(eAnchor);
+            console.error('token-burn: agent:skip on anchor #' + anchorNumber +
+                ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
+        }
+    }
+    return { anchorNumber: anchorNumber, anchorLabeled: anchorLabeled, anchorLabelError: anchorLabelError };
+}
+
+/** Strikes split by the observe-only knob: fileable list into `filing`,
+ *  observe-only ones recorded (P4a/P5/P6 observe-only defaults). */
+function classifyStrikes(result, cfg, key, keyStrikes) {
+    var filing = [];
+    for (var s = 0; s < keyStrikes.length; s++) {
+        if (observeOnlyFor(cfg, keyStrikes[s].predicate)) {
+            result.observed.push(record('observe-only', key, keyStrikes[s]));
+        } else {
+            filing.push(keyStrikes[s]);
+        }
+    }
+    return filing;
+}
+
+function planDryRun(result, key, primary, title, labels) {
+    result.planned.push(record('would-file', key, primary,
+        { title: title, labels: labels }));
+    return true;
+}
+
+function recordDuplicate(result, key, primary, dup) {
+    result.duplicates.push(record('duplicate', key, primary, {
+        existingIssue: dup.issue.number !== undefined && dup.issue.number !== null
+            ? dup.issue.number : null,
+        existingTitle: dup.issue.title || null,
+        matchedBy: dup.via
+    }));
+    return true;
+}
+
+function recordSuppressedCiHeal(result, key, primary, wf) {
+    result.suppressedCiHeal.push(record('suppressed-ci-heal', key, primary,
+        { coveredByLabel: wf }));
+    return true;
+}
+
+/** createIssue with the error captured (never throws). */
+function createIssueSafe(io, cfg, title, body, labels) {
+    try {
+        return { created: io.createIssue(cfg, { title: title, body: body, labels: labels }) || null, error: null };
+    } catch (eCreate) {
+        return { created: null, error: String(eCreate) };
+    }
+}
+
+/** The loud file-failure record (bridge down OR no result). */
+function recordCreateFailure(result, key, primary, title, createError) {
+    console.error('token-burn: issue creation failed for ' + key +
+        (createError ? ' (' + createError + ')' : ' (no result)'));
+    result.planned.push(record('file-failed', key, primary,
+        { title: title, error: createError || 'no result from createIssue' }));
+    return true;
+}
+
+function recordFiled(result, key, primary, title, created, anchor) {
+    result.filed.push(record('filed', key, primary, {
+        title: title,
+        issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
+        url: created.url || null,
+        anchorNumber: anchor.anchorNumber,
+        anchorLabeled: anchor.anchorLabeled,
+        anchorLabelError: anchor.anchorLabelError
+    }));
+    return true;
+}
+
+/** All filing work for ONE strike family (a single key). Returns true when
+ * the key is done (filed / duplicate / suppressed / planned / observed) and
+ * the loop should move on. Every phase keeps its pre-split order. */
+function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
+    var filing = classifyStrikes(result, cfg, key, keyStrikes);
+    if (filing.length === 0) return true;
+    // Title derives from the FILED strikes only: observe-only strikes land in
+    // `result.observed` and must not steer the title a human triages from
+    // (with an observe-only P1 over a fileable P5 the title would otherwise
+    // name evidence the body never shows). All-filed-observe-only keys exit
+    // above. Behavior is identical when observeOnly is empty.
+    var primary = primaryStrike(filing);
+
+    var title = buildTitle(primary, cfg);
+    var body = buildBody(filing, cfg);
+    var labels = buildLabels(primary);
+
+    if (cfg && cfg.dryRun === true) return planDryRun(result, key, primary, title, labels);
+
+    var dup = findDuplicate(io, cfg, key, title);
+    if (dup) return recordDuplicate(result, key, primary, dup);
+
+    var wf = suppressedByCiHeal(io, cfg, keyStrikes);
+    if (wf) return recordSuppressedCiHeal(result, key, primary, wf);
+
+    var attempt = createIssueSafe(io, cfg, title, body, labels);
+    if (attempt.error !== null || !attempt.created) {
+        return recordCreateFailure(result, key, primary, title, attempt.error);
+    }
+
+    var anchor = stampAnchor(cfg, io, key);
+    return recordFiled(result, key, primary, title, attempt.created, anchor);
+}
+
+function fileIssues(strikes, cfg, io, nowMs) {
+    var result = { filed: [], duplicates: [], suppressedCiHeal: [], observed: [], planned: [] };
+    if (!Array.isArray(strikes) || strikes.length === 0) return result;
+
+    // Stamp the bodies with the caller's tick clock: `generatedAtIso` was set
+    // at no layer, so bodies always printed "(time unavailable)" — nowMs (the
+    // defender's Date.now(), the same tick the verdict's generatedAt uses) is
+    // the honest timestamp here. A shallow copy keeps the caller's cfg
+    // untouched; an explicit cfg.generatedAtIso still wins.
+    var stamped = (cfg && cfg.generatedAtIso) ? cfg : Object.assign({}, cfg, {
+        generatedAtIso: new Date(typeof nowMs === 'number' ? nowMs : Date.now())
+            .toISOString()
+    });
+
+    var grouped = groupByStrikeKey(strikes);
+    for (var g = 0; g < grouped.order.length; g++) {
+        fileOneKey(result, stamped, io, grouped.order[g], grouped.groups[grouped.order[g]], nowMs);
+    }
+    return result;
+}
+
+// ── exports ──────────────────────────────────────────────────────────────────
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        LABEL_TOKEN_BURN: LABEL_TOKEN_BURN,
+        LABEL_NEEDS_HUMAN: LABEL_NEEDS_HUMAN,
+        LABEL_AGENT_SKIP: LABEL_AGENT_SKIP,
+        REASONS: REASONS,
+        PREDICATE_ORDER: PREDICATE_ORDER,
+        primaryStrike: primaryStrike,
+        buildTitle: buildTitle,
+        buildLabels: buildLabels,
+        buildBody: buildBody,
+        fileIssues: fileIssues,
+        anchorNumberFromKey: anchorNumberFromKey
+    };
+}

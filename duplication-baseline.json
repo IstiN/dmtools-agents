@@ -2,7 +2,7 @@
   "version": 2,
   "threshold": 1,
   "tool": "crap4js duplicates --threshold 1 --exclude \"js/unit-tests/**\" js ci (IstiN/crap4js@83ee6201)",
-  "note": "Pre-existing duplicated-line debt pinned by the gh-1251 ratchet gate. Regression = a pinned file gained ABSOLUTE duplicated lines (pct shifts from file shrinkage are informational, not failures). Regeneration is part of every gh-1244..gh-1250 dedup ticket DoD: after merging such a PR, run the tool on the merged head and rewrite \"pinned\" with each reported file { pct, lines }, where lines = recoverDupLines(pct, <file line count>).",
+  "note": "Pre-existing duplicated-line debt pinned by the gh-1251 ratchet gate. Regression = a pinned file gained ABSOLUTE duplicated lines (pct shifts from file shrinkage are informational, not failures). Regeneration is part of every gh-1244..gh-1250 dedup ticket DoD: after merging such a PR, run the tool on the merged head and rewrite \"pinned\" with each reported file { pct, lines }, where lines = recoverDupLines(pct, <file line count>). The 2026-12-02 token-burn entries (ciAnalystPost, tokenBurnAnalystVerdict, tokenBurnAnalystPost) are acknowledged verdict-parser clone debt pending the owner's contract decision on converging the ci-analyst and token-burn analyst verdict vocabularies — prune them when that convergence lands.",
   "pinned": {
     "js/checkBugTestsPassed.js": {
       "pct": 1.72,
@@ -147,6 +147,18 @@
     "js/writeSolutionAndLabels.js": {
       "pct": 6.51,
       "lines": 22
+    },
+    "js/ciAnalystPost.js": {
+      "pct": 2.66,
+      "lines": 21
+    },
+    "js/common/tokenBurnAnalystVerdict.js": {
+      "pct": 6.15,
+      "lines": 15
+    },
+    "js/tokenBurnAnalystPost.js": {
+      "pct": 1.10,
+      "lines": 6
     }
   }
 }

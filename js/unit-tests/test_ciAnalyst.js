@@ -28,7 +28,9 @@ function loadContext(mocks) {
 }
 
 function loadPost(mocks) {
-    return loadModule('js/ciAnalystPost.js', makeRequire({}), mocks || {});
+    return loadModule('js/ciAnalystPost.js',
+        makeRequire({ './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({})) }),
+        mocks || {});
 }
 
 var VERDICT_OK = '{"verdict": "repo-fixable", "classification": "test_regression", "reason": "test_regression", "summary": "s", "suspected_cause": "c", "suggestedFix": "fix the tracked file"}';

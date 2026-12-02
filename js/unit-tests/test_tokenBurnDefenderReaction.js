@@ -1,0 +1,403 @@
+/**
+ * Unit tests for js/common/tokenBurnReaction.js — the needs-human filing.
+ *
+ * Pins the ciAnalystPost-derived contract: ONE unassigned issue per key per
+ * tick, exact label vocabulary (token-burn / needs-human / agent:skip /
+ * tb:<key>), body carries run urls + token-row JSON + missing postconditions
+ * and never a `Closes`, tb:<key> dedup, wf:<workflowFile> dedup for red
+ * (P6) keys, observeOnly recording, and dryRun touching no io at all.
+ * The io adapter is a plain mock recorder — no dmtools global is loaded.
+ */
+/* global suite, test, assert, loadModule, makeRequire */
+
+var reaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
+
+var NOW = Date.parse('2026-12-01T12:00:00Z');
+
+function cfgOf(overrides) {
+    var cfg = {
+        dryRun: false,
+        repository: 'acme/acme-org',
+        owner: 'acme',
+        name: 'acme-org',
+        workflowFile: 'ai-teammate.yml',
+        observeOnly: {},
+        titlePrefix: '[token-burn]'
+    };
+    for (var k in (overrides || {})) {
+        if (overrides.hasOwnProperty(k)) cfg[k] = overrides[k];
+    }
+    return cfg;
+}
+
+function strike(key, predicate, legType, extras) {
+    var base = {
+        key: key,
+        predicate: predicate,
+        legType: legType,
+        streak: 2,
+        threshold: 2,
+        storm: false,
+        runs: [{ url: 'https://example.com/acme/acme-org/actions/runs/1',
+            conclusion: 'success', startedAt: '2026-12-01T11:00:00Z',
+            endedAt: '2026-12-01T11:10:00Z', durationMinutes: 10 }],
+        rows: [{ leg: legType || 'dev', at: '2026-12-01T11:11:00Z', requests: 10,
+            source: 'reported', total: 1000, prompt: 800, completion: 200,
+            cacheRead: 0, model: 'acme-model' }],
+        missingPostconditions: ['no PR with head ai/gh-123']
+    };
+    for (var k in (extras || {})) {
+        if (extras.hasOwnProperty(k)) base[k] = extras[k];
+    }
+    return base;
+}
+
+/** Mock io with a call recorder. */
+function ioOf(openByLabel, created, overrides) {
+    var calls = { searches: [], creates: [], anchors: [] };
+    var io = {
+        searchOpenIssuesByLabel: function (cfg, label) {
+            calls.searches.push(label);
+            return (openByLabel && openByLabel[label]) || [];
+        },
+        createIssue: function (cfg, args) {
+            calls.creates.push(args);
+            return created || { number: 42, url: 'https://example.com/acme/acme-org/issues/42' };
+        },
+        labelAnchor: function (cfg, anchorNumber, labels) {
+            calls.anchors.push({ number: anchorNumber, labels: labels });
+            return null;
+        }
+    };
+    for (var k in (overrides || {})) {
+        if (overrides.hasOwnProperty(k)) io[k] = overrides[k];
+    }
+    return { io: io, calls: calls };
+}
+
+function titlesOf(list) {
+    return list.map(function (e) { return e.title; });
+}
+
+// ── title / labels / body ───────────────────────────────────────────────────
+
+suite('tokenBurnReaction — title, labels, body', function() {
+
+    test('title follows the contract shape', function() {
+        assert.equal(reaction.buildTitle(strike('gh-123', 'P1', 'dev'), cfgOf({})),
+            '[token-burn] gh-123 dev: green but no landing (needs-human)');
+    });
+
+    test('rowless strikes title an unknown leg instead of fabricating one', function() {
+        assert.equal(reaction.buildTitle(strike('gh-123', 'P4b', null), cfgOf({})),
+            '[token-burn] gh-123 unknown-leg: concluded run with no token row (needs-human)');
+    });
+
+    test('labels are exactly the four contract labels incl. the tb: dedup label', function() {
+        assert.deepEqual(reaction.buildLabels(strike('gh-123', 'P1', 'dev'), cfgOf({})),
+            ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123']);
+    });
+
+    test('body lists runs, token rows and missing postconditions', function() {
+        var body = reaction.buildBody([strike('gh-123', 'P1', 'dev')], cfgOf({}));
+        assert.contains(body, 'https://example.com/acme/acme-org/actions/runs/1');
+        assert.contains(body, '"leg":"dev"');
+        assert.contains(body, 'no PR with head ai/gh-123');
+        assert.contains(body, 'conclusion `success`');
+    });
+
+    test('body is deliberately unassigned and never emits Closes', function() {
+        var body = reaction.buildBody([strike('gh-123', 'P1', 'dev')], cfgOf({}));
+        assert.contains(body, 'unassigned');
+        assert.notContains(body, 'Closes');
+    });
+
+    test('primaryStrike prefers the lowest predicate number (P1 over P6)', function() {
+        var primary = reaction.primaryStrike(
+            [strike('gh-123', 'P6', 'dev'), strike('gh-123', 'P1', 'dev')]);
+        assert.equal(primary.predicate, 'P1');
+    });
+});
+
+// ── filing ──────────────────────────────────────────────────────────────────
+
+suite('tokenBurnReaction — filing via the io adapter', function() {
+
+    test('files one issue per key with the contract labels', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.equal(result.filed[0].issueNumber, 42);
+        var args = h.calls.creates[0];
+        assert.deepEqual(args.labels, ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123']);
+        assert.equal(args.title, '[token-burn] gh-123 dev: green but no landing (needs-human)');
+        assert.equal(args.assignees, undefined, 'no assignee ever');
+        assert.equal(args.assignee, undefined, 'no assignee ever (singular)');
+    });
+
+    test('several strikes of one key file ONE issue with both sections', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P1', 'dev'), strike('gh-123', 'P2', 'review')],
+            cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'one issue per key per tick');
+        assert.equal(h.calls.creates.length, 1);
+        assert.contains(h.calls.creates[0].body, '### P1');
+        assert.contains(h.calls.creates[0].body, '### P2');
+        assert.equal(h.calls.creates[0].title.indexOf('green but no landing') !== -1, true,
+            'title comes from the primary strike');
+    });
+
+    test('different keys file separate issues', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P1', 'dev'), strike('pr-45', 'P3', 'rework')],
+            cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 2);
+        assert.equal(h.calls.creates.length, 2);
+    });
+
+    test('open tb:<key> issue dedups the filing (FP guard: dedup)', function() {
+        var h = ioOf({ 'tb:gh-123': [{ number: 5, title: '[token-burn] gh-123 dev: …' }] });
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0);
+        assert.equal(result.duplicates.length, 1);
+        assert.equal(result.duplicates[0].existingIssue, 5);
+        assert.equal(h.calls.creates.length, 0);
+        assert.deepEqual(h.calls.searches, ['tb:gh-123']);
+    });
+
+    test('MAJOR-2: same-title open issue with NO tb: label dedups (labeling failure recovery)', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        h.io.searchOpenIssuesByTitle = function (cfg, title) {
+            h.calls.titleSearches = (h.calls.titleSearches || 0) + 1;
+            h.calls.lastTitle = title;
+            return [{ number: 8, title: '[token-burn] gh-123 dev: green but no landing (needs-human)' }];
+        };
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0, 'no duplicate issue created');
+        assert.equal(result.duplicates.length, 1);
+        assert.equal(result.duplicates[0].existingIssue, 8);
+        assert.equal(result.duplicates[0].matchedBy, 'title');
+        assert.equal(h.calls.creates.length, 0);
+        assert.equal(h.calls.titleSearches, 1, 'title fallback consulted only after the tb: miss');
+        assert.contains(h.calls.lastTitle, '[token-burn] gh-123 dev: green but no landing (needs-human)');
+    });
+
+    test('MAJOR-2: the title fallback is consulted only on a tb: miss', function() {
+        var h = ioOf({ 'tb:gh-123': [{ number: 5, title: 'x' }] });
+        h.io.searchOpenIssuesByTitle = function () {
+            h.calls.titleSearches = (h.calls.titleSearches || 0) + 1;
+            return [];
+        };
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(h.calls.titleSearches, undefined, 'labeled hit short-circuits the title probe');
+    });
+
+    test('MINOR-2: a P6 strike anywhere in the group consults the wf: surface', function() {
+        var h = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
+        var cfg = cfgOf({ observeOnly: {} }); // P5 files in this scenario
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P5', 'dev'), strike('gh-123', 'P6', 'review',
+                { missingPostconditions: [] })],
+            cfg, h.io, NOW);
+        assert.equal(result.filed.length, 0, 'the P6 section must not file under a P5 title');
+        assert.equal(result.suppressedCiHeal.length, 1, 'ci-heal owns the whole key once a red strike exists');
+        assert.deepEqual(h.calls.searches, ['tb:gh-123', 'wf:ai-teammate.yml']);
+    });
+
+    test('red (P6) keys also dedup against open wf:<workflowFile> issues (FP guard 3)', function() {
+        var h = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
+        var result = reaction.fileIssues([strike('gh-123', 'P6', 'dev',
+            { missingPostconditions: [] })], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0);
+        assert.equal(result.suppressedCiHeal.length, 1);
+        assert.equal(h.calls.creates.length, 0);
+    });
+
+    test('green strikes do NOT consult the wf:<file> surface', function() {
+        var h = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.searches, ['tb:gh-123']);
+        assert.equal(h.calls.creates.length, 1, 'green burn files even when ci-heal owns a red issue');
+    });
+
+    test('empty tb: search result proceeds to creation', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.equal(result.duplicates.length, 0);
+    });
+
+    test('observeOnly strikes are recorded, never filed', function() {
+        var h = ioOf({});
+        var cfg = cfgOf({ observeOnly: { P5: true } });
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P5', 'dev', { storm: true, streak: 1 })], cfg, h.io, NOW);
+        assert.equal(result.filed.length, 0);
+        assert.equal(result.observed.length, 1);
+        assert.equal(result.observed[0].predicate, 'P5');
+        assert.equal(h.calls.creates.length, 0);
+        assert.equal(h.calls.searches.length, 0, 'observe-only keys do not even dedup-search');
+    });
+
+    test('a filing strike alongside an observe-only strike still files', function() {
+        var h = ioOf({});
+        var cfg = cfgOf({ observeOnly: { P5: true } });
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P1', 'dev'), strike('gh-123', 'P5', 'review', { streak: 1, storm: true })],
+            cfg, h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.equal(result.observed.length, 1);
+        assert.contains(h.calls.creates[0].body, '### P1');
+        assert.notContains(h.calls.creates[0].body, '### P5');
+    });
+
+    test('observe-only strikes never steer the filed-issue title', function() {
+        var h = ioOf({});
+        // The observe-only P1 outranks the fileable P5 — the title must still
+        // name the P5 (the strike the body documents), not the hidden P1.
+        var cfg = cfgOf({ observeOnly: { P1: true } });
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P1', 'dev'), strike('gh-123', 'P5', 'review', { streak: 1, storm: true })],
+            cfg, h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.equal(result.observed.length, 1);
+        assert.equal(h.calls.creates[0].title,
+            '[token-burn] gh-123 review: heavy request volume without landing (needs-human)');
+        assert.notContains(h.calls.creates[0].title, 'green but no landing');
+    });
+
+    test('bodies stamp the caller tick (nowMs) as the iso time', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        var cfg = cfgOf({});
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfg, h.io, NOW);
+        assert.contains(h.calls.creates[0].body, '2026-12-01T12:00:00.000Z');
+        assert.notContains(h.calls.creates[0].body, '(time unavailable)');
+        assert.equal(cfg.generatedAtIso, undefined, 'the caller cfg is not mutated');
+    });
+
+    test('an explicit cfg.generatedAtIso wins over the tick clock', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        var cfg = cfgOf({ generatedAtIso: '2027-01-02T03:04:05.000Z' });
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfg, h.io, NOW);
+        assert.contains(h.calls.creates[0].body, '2027-01-02T03:04:05.000Z');
+    });
+
+    test('dryRun files nothing and searches nothing (verdict only)', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')],
+            cfgOf({ dryRun: true }), h.io, NOW);
+        assert.equal(result.filed.length, 0);
+        assert.equal(result.planned.length, 1);
+        assert.deepEqual(result.planned[0].labels,
+            ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123']);
+        assert.equal(h.calls.creates.length, 0);
+        assert.equal(h.calls.searches.length, 0);
+    });
+
+    test('a failed create is recorded as file-failed, not silently lost', function() {
+        var h = ioOf({}, null, {
+            createIssue: function () { throw new Error('acme bridge down'); }
+        });
+        var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0);
+        assert.equal(result.planned.length, 1);
+        assert.equal(result.planned[0].action, 'file-failed');
+        assert.contains(result.planned[0].error, 'acme bridge down');
+        assert.deepEqual(h.calls.anchors, [], 'no anchor stamp when the filing failed');
+    });
+
+    // ── fix round 5 — anchor labeling (the leg gate reads the anchor) ───────
+
+    test('filing stamps agent:skip on the ANCHOR ticket too (gh-N)', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.deepEqual(h.calls.creates[0].labels,
+            ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-154'], 'the 4 reaction labels');
+        assert.deepEqual(h.calls.anchors,
+            [{ number: 154, labels: ['agent:skip'] }], 'the anchor gets agent:skip');
+        assert.equal(result.filed[0].anchorLabeled, true);
+        assert.equal(result.filed[0].anchorNumber, 154);
+        assert.equal(result.filed[0].anchorLabelError, null);
+    });
+
+    test('pr-N keys anchor on the PR (labels ride the issues API)', function() {
+        var h = ioOf({});
+        reaction.fileIssues([strike('pr-45', 'P3', 'rework')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.anchors, [{ number: 45, labels: ['agent:skip'] }]);
+    });
+
+    test('dryRun stamps neither the reaction issue nor the anchor', function() {
+        var h = ioOf({ 'tb:gh-154': [] });
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')],
+            cfgOf({ dryRun: true }), h.io, NOW);
+        assert.equal(result.planned.length, 1);
+        assert.deepEqual(h.calls.anchors, [], 'no anchor call in dryRun');
+        assert.equal(h.calls.creates.length, 0);
+    });
+
+    test('observeOnly-only keys file nothing and label nothing', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues(
+            [strike('gh-154', 'P5', 'dev', { storm: true, streak: 1 })],
+            cfgOf({ observeOnly: { P5: true } }), h.io, NOW);
+        assert.equal(result.observed.length, 1);
+        assert.deepEqual(h.calls.anchors, [], 'observation is not enforcement');
+    });
+
+    test('a P1 filing anchor is labeled even when P5 rides observe-only', function() {
+        var h = ioOf({});
+        var cfg = cfgOf({ observeOnly: { P5: true } });
+        reaction.fileIssues(
+            [strike('gh-154', 'P1', 'dev'), strike('gh-154', 'P5', 'review', { streak: 1, storm: true })],
+            cfg, h.io, NOW);
+        assert.deepEqual(h.calls.anchors, [{ number: 154, labels: ['agent:skip'] }],
+            'observeOnly must not change anchor labeling for P1–P3');
+    });
+
+    test('duplicates and ci-heal suppression never label the anchor', function() {
+        var h = ioOf({ 'tb:gh-154': [{ number: 5, title: 'x' }] });
+        reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.anchors, [], 'duplicate: no anchor stamp');
+
+        var h2 = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
+        reaction.fileIssues([strike('gh-155', 'P6', 'dev', { missingPostconditions: [] })],
+            cfgOf({}), h2.io, NOW);
+        assert.deepEqual(h2.calls.anchors, [], 'ci-heal owns the key: no anchor stamp');
+    });
+
+    test('anchor label failure is recorded, filing survives (non-fatal)', function() {
+        var h = ioOf({}, null, {
+            labelAnchor: function () { throw new Error('acme label bridge down'); }
+        });
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'the reaction issue still files');
+        assert.equal(result.filed[0].anchorLabeled, false);
+        assert.contains(result.filed[0].anchorLabelError, 'acme label bridge down');
+    });
+
+    test('labelAnchor: false opts a consuming repo out', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')],
+            cfgOf({ labelAnchor: false }), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'the reaction issue still files');
+        assert.deepEqual(h.calls.anchors, [], 'opt-out respected');
+    });
+
+    test('anchorNumberFromKey parses gh-N and pr-N, rejects junk', function() {
+        assert.equal(reaction.anchorNumberFromKey('gh-154'), 154);
+        assert.equal(reaction.anchorNumberFromKey('pr-45'), 45);
+        assert.equal(reaction.anchorNumberFromKey('weird-9'), null);
+        assert.equal(reaction.anchorNumberFromKey(null), null);
+    });
+
+    test('an empty strike list produces an empty result without io calls', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues([], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0);
+        assert.equal(h.calls.creates.length, 0);
+        assert.equal(h.calls.searches.length, 0);
+    });
+});
