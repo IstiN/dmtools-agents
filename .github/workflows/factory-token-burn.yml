@@ -76,16 +76,10 @@ env:
   # latest (FA_VERSION: latest in the install steps) by design.
   AGENTS_VERSION: ${{ vars.AGENTS_VERSION || 'latest' }}
   DMTOOLS_VERSION: ${{ vars.DMTOOLS_VERSION || 'latest' }}
-  # Code-pin contract (immutable commit SHAs; bump = edit these two
-  # values): the executed kit scripts and the agents setup/ tree are
-  # fetched from these commits, never from a moving branch head — a
-  # main-HEAD fetch would let a future push run arbitrary code here
-  # with SOURCE_GITHUB_TOKEN in env. Bump AGENTS_SETUP_SHA together
-  # with an AGENTS_VERSION bump when the new release changes setup/.
-  #   KIT_SHA          — IstiN/dmtools-agentic-workflows main (kit scripts)
-  #   AGENTS_SETUP_SHA — IstiN/dmtools-agents main (setup/ tree)
-  KIT_SHA: 'a2c95163325926e50a00b24649b22bd338a21e53'
-  AGENTS_SETUP_SHA: '748f60b8b084f99333106b4060dbcabd5aa0187c'
+  # KIT_VERSION resolves the kit scripts' release (first release: kit-v1)
+  # via the factory-sm resolve_tag pattern — same freeze semantics as
+  # AGENTS_VERSION/DMTOOLS_VERSION above; a moving branch head is never
+  # fetched or executed, and a typo'd pin fails the tick loudly.
 
 jobs:
   defender:
@@ -183,10 +177,24 @@ jobs:
           DMTOOLS_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # factory-sm resolve_tag pattern (loud failure on a missing tag —
+          # no silent fallback): KIT_TAG pins the kit scripts' release,
+          # AGENTS_TAG the agents release whose setup/ tree this tick runs.
+          resolve_tag() {
+            if [ "$2" = "latest" ]; then
+              gh api "repos/$1/releases/latest" --jq .tag_name
+            else
+              gh api "repos/$1/releases/tags/$2" --jq .tag_name
+            fi
+          }
+          KIT_TAG="$(resolve_tag IstiN/dmtools-agentic-workflows "$KIT_VERSION")"
+          AGENTS_TAG="$(resolve_tag IstiN/dmtools-agents "$AGENTS_VERSION")"
+          echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
+          echo "agents release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
           KIT="$RUNNER_TEMP/factory-kit"
           git init -q "$KIT"
           git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
-          git -C "$KIT" fetch -q --depth 1 origin "${KIT_SHA}"  # code-pin (immutable), see env contract
+          git -C "$KIT" fetch -q --depth 1 origin "refs/tags/${KIT_TAG}"  # release-pin, factory-sm pattern
           git -C "$KIT" checkout -q FETCH_HEAD
           if [ "${DMTOOLS_VERSION}" = "latest" ]; then
             # GITHUB_ENV writes only reach LATER steps — resolve inline instead
@@ -199,10 +207,10 @@ jobs:
           AG="$RUNNER_TEMP/dmtools-agents"
           git init -q "$AG"
           git -C "$AG" remote add origin https://github.com/IstiN/dmtools-agents
-          git -C "$AG" fetch -q --depth 1 origin "${AGENTS_SETUP_SHA}"  # code-pin (immutable), see env contract
+          git -C "$AG" fetch -q --depth 1 origin "refs/tags/${AGENTS_TAG}"  # release-pin, factory-sm pattern
           git -C "$AG" sparse-checkout set setup
           git -C "$AG" checkout -q FETCH_HEAD
-          export FACTORY_ROOT="$AG"
+          export FACTORY_ROOT="$AG"  # setup/ fetched AT the packs' release tag — always matches the packs
           bash "$KIT/scripts/install-dmtools-cli.sh"
           bash "$KIT/scripts/install-fa-cli.sh"
           echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
@@ -368,10 +376,24 @@ jobs:
           DMTOOLS_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # factory-sm resolve_tag pattern (loud failure on a missing tag —
+          # no silent fallback): KIT_TAG pins the kit scripts' release,
+          # AGENTS_TAG the agents release whose setup/ tree this tick runs.
+          resolve_tag() {
+            if [ "$2" = "latest" ]; then
+              gh api "repos/$1/releases/latest" --jq .tag_name
+            else
+              gh api "repos/$1/releases/tags/$2" --jq .tag_name
+            fi
+          }
+          KIT_TAG="$(resolve_tag IstiN/dmtools-agentic-workflows "$KIT_VERSION")"
+          AGENTS_TAG="$(resolve_tag IstiN/dmtools-agents "$AGENTS_VERSION")"
+          echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
+          echo "agents release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
           KIT="$RUNNER_TEMP/factory-kit"
           git init -q "$KIT"
           git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
-          git -C "$KIT" fetch -q --depth 1 origin "${KIT_SHA}"  # code-pin (immutable), see env contract
+          git -C "$KIT" fetch -q --depth 1 origin "refs/tags/${KIT_TAG}"  # release-pin, factory-sm pattern
           git -C "$KIT" checkout -q FETCH_HEAD
           if [ "${DMTOOLS_VERSION}" = "latest" ]; then
             # GITHUB_ENV writes only reach LATER steps — resolve inline instead
@@ -384,10 +406,10 @@ jobs:
           AG="$RUNNER_TEMP/dmtools-agents"
           git init -q "$AG"
           git -C "$AG" remote add origin https://github.com/IstiN/dmtools-agents
-          git -C "$AG" fetch -q --depth 1 origin "${AGENTS_SETUP_SHA}"  # code-pin (immutable), see env contract
+          git -C "$AG" fetch -q --depth 1 origin "refs/tags/${AGENTS_TAG}"  # release-pin, factory-sm pattern
           git -C "$AG" sparse-checkout set setup
           git -C "$AG" checkout -q FETCH_HEAD
-          export FACTORY_ROOT="$AG"
+          export FACTORY_ROOT="$AG"  # setup/ fetched AT the packs' release tag — always matches the packs
           bash "$KIT/scripts/install-dmtools-cli.sh"
           bash "$KIT/scripts/install-fa-cli.sh"
           echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
