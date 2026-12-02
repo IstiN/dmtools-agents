@@ -76,6 +76,15 @@ suite('tokenBurnEval — key extraction', function() {
         assert.equal(tokenBurnEval.keyOf(raw), 'gh-123');
     });
 
+    test('factory-leg title with a leg prefix finds the key token (dmtools-agents dispatch shape)', function() {
+        assert.equal(tokenBurnEval.keyOf('teammate: workflow_dispatch # · pr-1573 review'), 'pr-1573');
+        assert.equal(tokenBurnEval.keyOf('teammate: workflow_dispatch # · gh-401 dev'), 'gh-401');
+    });
+
+    test('a title with no key-shaped token yields null (cannot join anything)', function() {
+        assert.equal(tokenBurnEval.keyOf('refactor: internal cleanup pass'), null);
+    });
+
     test('missing or blank title yields null key', function() {
         assert.equal(tokenBurnEval.keyOf(null), null);
         assert.equal(tokenBurnEval.keyOf('   '), null);
