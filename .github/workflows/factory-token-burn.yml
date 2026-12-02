@@ -1,59 +1,62 @@
-# Factory · Token-burn defender + analyst — CANONICAL DORMANT LANE
-# (kit rollout phase of the token-burn defender spec,
-# .agent-reports/2026-12-01-token-burn-defender/spec-kit-rollout.md).
+# Factory · Token-burn defender + analyst lane
+# (reviewed in dmtools-agentic-workflows#100).
 #
-# DORMANT BY DEFAULT — this file is structurally unable to launch on any
-# repo that has not opted in, by THREE independent guarantees:
+# GREEN BY DEFAULT — a tick on any repo carrying this file is
+# structurally unable to do anything unless that repo opted in, by
+# THREE independent guarantees:
 #
-#  1. TRIGGER: `workflow_dispatch` ONLY. There is NO schedule line in this
-#     file — it can never self-fire, on any repo. A repo adds a schedule
-#     trigger of its own ONLY after step 1 of the enable checklist below
-#     is done (never before).
-#  2. JOB-1 CONFIG GATE — the FIRST meaningful step re-reads the repo's
-#     own .dmtools/config.js: unless `tokenBurnDefender.enabled` is
-#     exactly true, the job prints
+#  1. JOB-1 CONFIG GATE — the FIRST meaningful step (only checkout
+#     precedes it) re-reads the repo's own .dmtools/config.js: unless
+#     `tokenBurnDefender.enabled` is exactly true, the job prints
 #     "token-burn: disabled for this repo — skipping" and exits 0 —
-#     a clean GREEN NO-OP even if someone dispatches it by accident.
-#     Nothing is installed, nothing runs, nothing costs.
-#  3. JOB-2 GATES — the analyst job runs ONLY when job 1's verdict carries
-#     strikes AND `tokenBurnAnalyst.enabled` is exactly true in the same
-#     config. If the analyst is disabled the message is
+#     a clean GREEN NO-OP whether the tick arrived via the schedule or
+#     a manual dispatch. Nothing is installed, nothing runs, nothing
+#     costs.
+#  2. DRY RUN BY DEFAULT — even on a repo that IS enabled, `dryRun`
+#     defaults to true in the workflow; real filing happens ONLY where
+#     the repo sets `dryRun: false` explicitly (fa + dmtools-agents).
+#  3. JOB-2 GATES — the analyst job runs ONLY when job 1's verdict
+#     carries strikes AND `tokenBurnAnalyst.enabled` is exactly true in
+#     the same config. If the analyst is disabled the message is
 #     "analyst disabled — strike evidence stays in the tick verdict".
 #
-# Enable a repo (minimal config changes — no workflow edits needed to
-# turn the system on; the enable/dryRun knobs NEVER default to on here):
+# TRIGGERS: workflow_dispatch (manual tick) + schedule — continuous
+# watching at a 30-minute cadence offset from :00/:30 (cron 11,41),
+# de-synced from ci-heal's */30. The schedule fires on every repo that
+# carries the file; guarantee #1 is what keeps it a green no-op on the
+# repos that have not opted in.
+#
+# Enable a repo (config changes only — no workflow edits needed):
 #  1. `.dmtools/config.js`: add/flip the opt-in blocks —
 #       tokenBurnDefender: { enabled: true, dryRun: true },
 #       tokenBurnAnalyst:  { enabled: true, dryRun: true },   // analyst optional
 #     `dryRun` defaults to true in the workflow; real filing happens ONLY
-#     where a repo sets `dryRun: false` explicitly (fa + dmtools-agents).
-#  2. Secrets: SOURCE_GITHUB_TOKEN (PAT with repo scope — the kit-install
-#     and release-resolution steps need it; fa ships from a private
-#     harness repo that github.token cannot even list).
-#  3. ONLY THEN, if continuous watching is wanted, copy this file into
-#     the repo and add its own schedule trigger (the proven polygon lane
-#     ticks every 30 minutes; healthy state costs nothing — the probe is
-#     read-only and the tick is a green no-op while the gate says off).
+#     where a repo sets `dryRun: false` explicitly.
+#  2. Secrets: SOURCE_GITHUB_TOKEN (PAT with repo scope — required for
+#     the tick at all: the kit-script release resolution, the setup/
+#     fetch and label ensure all authenticate with it; fa ships from a
+#     private harness repo that github.token cannot even list).
 #
 # Shape proven live on the polygon (ajaxspace/dm_tools_worflow_test_example,
-# token-burn-kicker.yml + ci-heal.yml): the kit-install step below is the
-# verbatim ci-heal step; the machineAuthor parse is ci-heal parity (made a
-# LOUD failure so an enabled repo never silently mis-attributes once
-# enforcement flips); the verdict surfacing is polygon parity. Pack
-# resolution mirrors the factory-merge.yml / factory-sm.yml registry
-# precedent: a versioned agent pack from the dmtools-agents release
-# selected by vars.AGENTS_VERSION — registry refs only, no local zip
-# paths, no versions hardcoded in this file.
+# token-burn-kicker.yml + ci-heal.yml): the kit-install step is the
+# ci-heal step PLUS the factory freeze resolution (release-tag pins via
+# the resolve_tag pattern, never a moving branch HEAD); the machineAuthor
+# parse is ci-heal parity (made a LOUD failure so an enabled repo never
+# silently mis-attributes once enforcement flips); the verdict surfacing
+# is polygon parity. Pack resolution mirrors the factory-merge.yml /
+# factory-sm.yml registry precedent: a versioned agent pack from the
+# dmtools-agents release selected by vars.AGENTS_VERSION — registry
+# refs only, no local zip paths, no versions hardcoded in this file.
 
 name: 'Factory · Token Burn Defender'
 
 on:
   workflow_dispatch: {}
   schedule:
-    # Continuous watching (enable step 3 of the agentic-workflows README):
-    # 30-minute cadence offset from :00/:30 and from ci-heal's */30. The
-    # tick is read-only gh queries + one factory-data fetch; healthy
-    # costs nothing.
+    # Continuous watching: 30-minute cadence offset from :00/:30 to dodge
+    # the cron thundering herd and to de-sync from ci-heal (which ticks
+    # */30). The tick is read-only gh queries + one factory-data fetch;
+    # healthy costs nothing (config gate keeps it green where off).
     - cron: '11,41 * * * *'
 
 permissions:
@@ -70,16 +73,17 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Freeze contract: agent pack + dmtools CLI resolve from CALLER repo
-  # variables (vars.AGENTS_VERSION / vars.DMTOOLS_VERSION, 'latest'
-  # default). FA_VERSION has NO knob: the fa CLI always installs at
-  # latest (FA_VERSION: latest in the install steps) by design.
+  # Freeze contract: agent pack + dmtools CLI + kit scripts resolve from
+  # CALLER repo variables (vars.AGENTS_VERSION / vars.DMTOOLS_VERSION /
+  # vars.KIT_VERSION, 'latest' defaults). 'latest' resolves the newest
+  # RELEASE at tick time via the factory-sm resolve_tag pattern — a
+  # moving branch head is never fetched or executed, and a typo'd pin
+  # fails the tick loudly instead of silently falling back.
+  # FA_VERSION has NO knob: the fa CLI always installs at latest
+  # (FA_VERSION: latest in the install steps) by design.
   AGENTS_VERSION: ${{ vars.AGENTS_VERSION || 'latest' }}
   DMTOOLS_VERSION: ${{ vars.DMTOOLS_VERSION || 'latest' }}
-  # KIT_VERSION resolves the kit scripts' release (first release: kit-v1)
-  # via the factory-sm resolve_tag pattern — same freeze semantics as
-  # AGENTS_VERSION/DMTOOLS_VERSION above; a moving branch head is never
-  # fetched or executed, and a typo'd pin fails the tick loudly.
+  KIT_VERSION: ${{ vars.KIT_VERSION || 'latest' }}
 
 jobs:
   defender:
@@ -95,23 +99,8 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Ensure defender labels exist
-        env:
-          # The workflow token stays read-only (P1) — label creation rides
-          # the same PAT the packs' write bridges use; missing secret or
-          # missing scope degrades to a no-op (labels are one-time setup,
-          # the owner can also create them in the UI).
-          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          gh label create token-burn -R "$GITHUB_REPOSITORY" --color D93F0B \
-            --description "Token-burn defender issue" 2>/dev/null || true
-          gh label create needs-human -R "$GITHUB_REPOSITORY" --color F9D0C4 \
-            --description "Cause outside the repo — human attention" 2>/dev/null || true
-          gh label create agent:skip -R "$GITHUB_REPOSITORY" --color D4C5F9 \
-            --description "Machine loop must not pick this up" 2>/dev/null || true
-
-      # STRUCTURAL GUARANTEE #2 — gate FIRST, before anything installs.
+      # STRUCTURAL GUARANTEE #1 — gate FIRST, before anything (labels
+      # included) is created or installed.
       # "Exactly true" is the only on: absent block, absent config file,
       # false, quoted, or commented out are all OFF (fail closed).
       - name: 'Config gate: tokenBurnDefender.enabled (default off)'
@@ -163,7 +152,34 @@ jobs:
           fi
           echo "machineAuthor=$MA" >> "$GITHUB_OUTPUT"
 
-      - name: Install factory kit + CLIs (dmtools, fa)  # verbatim ci-heal step
+      # Label ensure rides AFTER the gate (a non-opted repo must not spend
+      # a single API call) and after the machineAuthor parse (the first
+      # meaningful steps stay first). Pre-existing labels are tolerated;
+      # a genuine failure (bad token, network) surfaces as a ::warning
+      # annotation instead of full silence.
+      - name: Ensure defender labels exist
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          # The workflow token stays read-only (P1) — label creation rides
+          # the same PAT the packs' write bridges use (SOURCE_GITHUB_TOKEN;
+          # required for the tick at all, see the header).
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ensure_label() {
+            local name="$1" color="$2" desc="$3" err
+            if ! err="$(gh label create "$name" -R "$GITHUB_REPOSITORY" \
+                          --color "$color" --description "$desc" 2>&1 >/dev/null)"; then
+              if [ -z "$err" ] || ! grep -qi 'already exists' <<<"$err"; then
+                echo "::warning::label ensure failed: ${err:-gh label create $name failed with no output}"
+              fi
+            fi
+          }
+          ensure_label token-burn D93F0B "Token-burn defender issue"
+          ensure_label needs-human F9D0C4 "Cause outside the repo — human attention"
+          ensure_label agent:skip D4C5F9 "Machine loop must not pick this up"
+
+      - name: Install factory kit + CLIs (dmtools, fa)  # ci-heal step + factory freeze resolution (resolve_tag release pins)
         if: steps.gate.outputs.enabled == 'true'
         env:
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
@@ -258,8 +274,17 @@ jobs:
           echo "defender dryRun: ${DRY} (config knob, default true)"
           export DMTOOLS_PACK_REGISTRY="https://github.com/IstiN/dmtools-agents/releases/download/${AGENTS_TAG}"
           CONTEXT_ID="token-burn-${GITHUB_RUN_ID}"
-          PAYLOAD="$(printf '{"params":{"metadata":{"contextId":"%s"},"jobParams":{"repo":"%s"},"customParams":{"tokenBurnDefender":{"dryRun":%s}}}' \
-            "$CONTEXT_ID" "$GITHUB_REPOSITORY" "$DRY")"
+          # jq -n --arg build (ci-heal precedent). The old printf payload
+          # shipped with unbalanced braces (missing its root close); jq
+          # emits the same fields, valid.
+          PAYLOAD="$(jq -nc --arg contextId "$CONTEXT_ID" --arg repo "$GITHUB_REPOSITORY" \
+            --argjson dry "$DRY" \
+            '{params:{metadata:{contextId:$contextId},
+                      jobParams:{repo:$repo},
+                      customParams:{tokenBurnDefender:{dryRun:$dry}}}}')"
+          jq -e '.params.metadata.contextId != null and .params.jobParams.repo != null
+            and (.params.customParams.tokenBurnDefender.dryRun | type == "boolean")' \
+            >/dev/null <<<"$PAYLOAD"   # shape check, ci-heal precedent
           echo "$PAYLOAD"
           dmtools run token_burn_defender@latest "$PAYLOAD"
 
@@ -362,7 +387,7 @@ jobs:
           name: token-burn-defender-verdict
           path: outputs
 
-      - name: Install factory kit + CLIs (dmtools, fa)  # verbatim ci-heal step
+      - name: Install factory kit + CLIs (dmtools, fa)  # ci-heal step + factory freeze resolution (resolve_tag release pins)
         if: steps.agate.outputs.enabled == 'true'
         env:
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
@@ -454,8 +479,17 @@ jobs:
           [ -f "$VERDICT" ] || { echo "::error::defender verdict artifact missing — analyst has no fuse input"; exit 1; }
           export DMTOOLS_PACK_REGISTRY="https://github.com/IstiN/dmtools-agents/releases/download/${AGENTS_TAG}"
           CONTEXT_ID="token-burn-analyst-${GITHUB_RUN_ID}"
-          PAYLOAD="$(printf '{"params":{"metadata":{"contextId":"%s"},"jobParams":{"repo":"%s","machineAuthor":"%s"},"customParams":{"tokenBurnAnalyst":{"dryRun":%s,"defenderVerdictPath":"%s"}}}' \
-            "$CONTEXT_ID" "$GITHUB_REPOSITORY" "$MA" "$DRY" "$VERDICT")"
+          # jq -n --arg build (ci-heal precedent), same fields as before.
+          PAYLOAD="$(jq -nc --arg contextId "$CONTEXT_ID" --arg repo "$GITHUB_REPOSITORY" \
+            --arg ma "$MA" --arg verdictPath "$VERDICT" --argjson dry "$DRY" \
+            '{params:{metadata:{contextId:$contextId},
+                      jobParams:{repo:$repo, machineAuthor:$ma},
+                      customParams:{tokenBurnAnalyst:{dryRun:$dry, defenderVerdictPath:$verdictPath}}}}')"
+          jq -e '.params.metadata.contextId != null and .params.jobParams.repo != null
+            and .params.jobParams.machineAuthor != null
+            and (.params.customParams.tokenBurnAnalyst.dryRun | type == "boolean")
+            and .params.customParams.tokenBurnAnalyst.defenderVerdictPath != null' \
+            >/dev/null <<<"$PAYLOAD"   # shape check, ci-heal precedent
           echo "$PAYLOAD"
           dmtools run token_burn_analyst@latest "$PAYLOAD"
 
