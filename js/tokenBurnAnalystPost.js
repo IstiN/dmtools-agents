@@ -40,8 +40,6 @@ var ANALYST_CONTEXT_TARGET = 'input/token_burn_analyst_context.md';
 var SKIP_LABEL = 'agent:skip';
 var ARMING_VERDICT = 'contained';
 var ARMING_CAUSE = 'tracked-file';
-var MARKER_PREFIX = '<!-- token-burn-analyst: ';
-var MARKER_SUFFIX = ' -->';
 // Comment bridges differ across dmtools builds and a typeof check cannot be
 // trusted (proxied globals report 'function' for unknown names) — candidates
 // are TRIED IN ORDER (ciAnalystPost linkToOpenIncident parity).
@@ -62,6 +60,8 @@ var reportBelowVerdict = tokenBurnAnalystVerdict.reportBelowVerdict;
 var buildCommentBody = tokenBurnAnalystVerdict.buildCommentBody;
 var mcpCommentList = tokenBurnAnalystVerdict.mcpCommentList;
 var VERDICT_CLASSES = tokenBurnAnalystVerdict.VERDICT_CLASSES;
+// ONE canonical marker definition (the verdict module's — this file's former
+// local literal pair was a byte-identical duplicate; dedup gate residue).
 var MARKER_PREFIX = tokenBurnAnalystVerdict.MARKER_PREFIX;
 var MARKER_SUFFIX = tokenBurnAnalystVerdict.MARKER_SUFFIX;
 

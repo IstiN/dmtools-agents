@@ -23,11 +23,11 @@ routes.
   stages nothing, probes nothing, and returns a falsy result that skips the
   CLI run entirely; the postJS (if ever reached) does zero io. Not even the
   result file is written when disabled.
-- `enabled: true` exists ONLY on `fa` (flutter_agent_harness) and
-  `dmtools-agents`, flipped by the per-agent patch route
+- `enabled: true` exists ONLY in the owner repos (the agent-harness repo and
+  the agents repo), flipped by the per-agent patch route
   (`.dmtools/config.js` → `jobParamPatches['token_burn_analyst']
   .customParams.tokenBurnAnalyst`) — deep-merged knob by knob over the job
-  block, same route as `tokenBurnDefender`. Those two repos also carry
+  block, same route as `tokenBurnDefender`. Owner repos also carry
   `dryRun: false` (REAL). Everywhere else the workflow gate never launches the
   job and the in-pack gate keeps it inert even if something did.
 - On/off = ONE config key (`enabled`), dryRun is the second (`dryRun`).

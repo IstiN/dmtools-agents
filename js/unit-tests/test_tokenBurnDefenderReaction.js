@@ -253,6 +253,37 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         assert.notContains(h.calls.creates[0].body, '### P5');
     });
 
+    test('observe-only strikes never steer the filed-issue title', function() {
+        var h = ioOf({});
+        // The observe-only P1 outranks the fileable P5 — the title must still
+        // name the P5 (the strike the body documents), not the hidden P1.
+        var cfg = cfgOf({ observeOnly: { P1: true } });
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P1', 'dev'), strike('gh-123', 'P5', 'review', { streak: 1, storm: true })],
+            cfg, h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.equal(result.observed.length, 1);
+        assert.equal(h.calls.creates[0].title,
+            '[token-burn] gh-123 review: heavy request volume without landing (needs-human)');
+        assert.notContains(h.calls.creates[0].title, 'green but no landing');
+    });
+
+    test('bodies stamp the caller tick (nowMs) as the iso time', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        var cfg = cfgOf({});
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfg, h.io, NOW);
+        assert.contains(h.calls.creates[0].body, '2026-12-01T12:00:00.000Z');
+        assert.notContains(h.calls.creates[0].body, '(time unavailable)');
+        assert.equal(cfg.generatedAtIso, undefined, 'the caller cfg is not mutated');
+    });
+
+    test('an explicit cfg.generatedAtIso wins over the tick clock', function() {
+        var h = ioOf({ 'tb:gh-123': [] });
+        var cfg = cfgOf({ generatedAtIso: '2027-01-02T03:04:05.000Z' });
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfg, h.io, NOW);
+        assert.contains(h.calls.creates[0].body, '2027-01-02T03:04:05.000Z');
+    });
+
     test('dryRun files nothing and searches nothing (verdict only)', function() {
         var h = ioOf({ 'tb:gh-123': [] });
         var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')],

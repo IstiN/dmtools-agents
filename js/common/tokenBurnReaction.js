@@ -4,7 +4,8 @@
  * Reuses the ciAnalystPost needs-human contract verbatim (feasibility §4):
  *   - ONE unassigned issue per key per tick: `[token-burn] <key> <leg>:
  *     <reason> (needs-human)` — several strikes of the same key are grouped,
- *     the title comes from the highest-priority strike (P1 → P6), the body
+ *     the title comes from the highest-priority FILED strike (P1 → P6;
+ *     observe-only strikes never steer the title), the body
  *     lists every strike of that key with run urls, token-row JSON and the
  *     missing-postcondition list;
  *   - labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`
@@ -389,9 +390,14 @@ function recordFiled(result, key, primary, title, created, anchor) {
  * the key is done (filed / duplicate / suppressed / planned / observed) and
  * the loop should move on. Every phase keeps its pre-split order. */
 function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
-    var primary = primaryStrike(keyStrikes);
     var filing = classifyStrikes(result, cfg, key, keyStrikes);
     if (filing.length === 0) return true;
+    // Title derives from the FILED strikes only: observe-only strikes land in
+    // `result.observed` and must not steer the title a human triages from
+    // (with an observe-only P1 over a fileable P5 the title would otherwise
+    // name evidence the body never shows). All-filed-observe-only keys exit
+    // above. Behavior is identical when observeOnly is empty.
+    var primary = primaryStrike(filing);
 
     var title = buildTitle(primary, cfg);
     var body = buildBody(filing, cfg);
@@ -418,9 +424,19 @@ function fileIssues(strikes, cfg, io, nowMs) {
     var result = { filed: [], duplicates: [], suppressedCiHeal: [], observed: [], planned: [] };
     if (!Array.isArray(strikes) || strikes.length === 0) return result;
 
+    // Stamp the bodies with the caller's tick clock: `generatedAtIso` was set
+    // at no layer, so bodies always printed "(time unavailable)" — nowMs (the
+    // defender's Date.now(), the same tick the verdict's generatedAt uses) is
+    // the honest timestamp here. A shallow copy keeps the caller's cfg
+    // untouched; an explicit cfg.generatedAtIso still wins.
+    var stamped = (cfg && cfg.generatedAtIso) ? cfg : Object.assign({}, cfg, {
+        generatedAtIso: new Date(typeof nowMs === 'number' ? nowMs : Date.now())
+            .toISOString()
+    });
+
     var grouped = groupByStrikeKey(strikes);
     for (var g = 0; g < grouped.order.length; g++) {
-        fileOneKey(result, cfg, io, grouped.order[g], grouped.groups[grouped.order[g]], nowMs);
+        fileOneKey(result, stamped, io, grouped.order[g], grouped.groups[grouped.order[g]], nowMs);
     }
     return result;
 }
