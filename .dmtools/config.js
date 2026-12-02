@@ -33,5 +33,21 @@ module.exports = {
       review: '.dmtools/runners/fa-review.json',
       rework: '.dmtools/runners/fa-rework.json'
     }
+  },
+
+  // Token-burn defender + analyst (enable step 1 of the agentic-workflows
+  // README; the lane is .github/workflows/factory-token-burn.yml with a
+  // 30-min schedule). DRY-RUN FIRST: the tick is read-only gh queries +
+  // a verdict artifact, healthy state costs zero agent tokens. Flip
+  // dryRun to false ONLY by explicit owner decision (that turns on real
+  // needs-human filing; observeOnly and the streak threshold ride the
+  // pack defaults until then).
+  tokenBurnDefender: {
+    enabled: true,
+    dryRun: true
+  },
+  tokenBurnAnalyst: {
+    enabled: true,
+    dryRun: true
   }
 };
