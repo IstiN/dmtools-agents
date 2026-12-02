@@ -201,18 +201,27 @@ function fetchBranchCommits(cfg, branch) {
     }
 }
 
+/** The commit stamp: author date first, committer date second, else null. */
+function commitDateOf(commit) {
+    return (commit.author && commit.author.date) ||
+        (commit.committer && commit.committer.date) || null;
+}
+
+/** One REST commit entry -> {sha, date, message} row. */
+function commitRowOf(entry) {
+    var e = entry || {};
+    var commit = e.commit || {};
+    return { sha: e.sha || null, date: commitDateOf(commit),
+        message: String(commit.message || '') };
+}
+
 /** REST commit list → [{sha, date, message}] rows for the landing-window
  * check; non-array payloads degrade to an empty list (caller logs). */
 function parseCommitList(parsed, branch) {
     if (!Array.isArray(parsed)) return [];
     var commits = [];
     for (var i = 0; i < parsed.length; i++) {
-        var entry = parsed[i] || {};
-        var commit = entry.commit || {};
-        var date = (commit.author && commit.author.date) ||
-            (commit.committer && commit.committer.date) || null;
-        commits.push({ sha: entry.sha || null, date: date,
-            message: String(commit.message || '') });
+        commits.push(commitRowOf(parsed[i]));
     }
     return commits;
 }
@@ -269,6 +278,30 @@ function searchOpenIssuesByTitle(cfg, title) {
  * is tolerated by the READ bridges but dies on writes with
  * "requires owner/repo or a composite key/project 'owner/repo'".
  * Parity: trackers.js githubCreateTicket, ciAnalystPost githubIssueArgs. */
+/** The created-issue number out of the bridge payload (null when absent). */
+function createdNumber(created) {
+    if (created && created.number !== undefined && created.number !== null) return created.number;
+    return null;
+}
+
+/** The label stamp after creation — non-fatal (the issue exists), but NOT
+ *  self-healing: an unlabeled issue is invisible to the tb: label dedup, so
+ *  the next tick's exact-title search finds it instead of a duplicate. */
+function labelCreatedIssue(cfg, number, labels) {
+    if (typeof github_add_labels !== 'function' || !labels || labels.length === 0) return;
+    try {
+        github_add_labels({
+            owner: repoOwner(cfg),
+            repo: repoName(cfg),
+            number: number,
+            labels: labels
+        });
+    } catch (eLabel) {
+        console.error('token-burn: labeling #' + number + ' failed (' + eLabel + ')' +
+            ' — the next tick\'s exact-title dedup will find this unlabeled issue instead of creating a duplicate');
+    }
+}
+
 function createIssue(cfg, args) {
     if (typeof github_create_issue !== 'function') {
         throw new Error('github_create_issue unavailable');
@@ -279,24 +312,11 @@ function createIssue(cfg, args) {
         title: String(args.title),
         body: String(args.body)
     }));
-    var number = created && (created.number !== undefined && created.number !== null)
-        ? created.number : null;
+    var number = createdNumber(created);
     if (number === null) {
         throw new Error('github_create_issue returned no issue number');
     }
-    if (typeof github_add_labels === 'function' && args.labels && args.labels.length > 0) {
-        try {
-            github_add_labels({
-                owner: repoOwner(cfg),
-                repo: repoName(cfg),
-                number: number,
-                labels: args.labels
-            });
-        } catch (eLabel) {
-            console.error('token-burn: labeling #' + number + ' failed (' + eLabel + ')' +
-                ' — the next tick\'s exact-title dedup will find this unlabeled issue instead of creating a duplicate');
-        }
-    }
+    labelCreatedIssue(cfg, number, args.labels);
     return { number: number, url: created.html_url || created.url || null };
 }
 
@@ -357,26 +377,34 @@ function gatherEvidence(cfg, keyList) {
  * gh-N keys review the dev PR the factory opened (head ai/gh-N) — its
  * review objects are P2 landing evidence exactly like the ticket verdict
  * comment. All probes are memoized per number/branch (twin keys share). */
+/** Memoized fetch: write the probe result once per map slot. */
+function memoFetch(map, key, fetch) {
+    if (map[key] === undefined) map[key] = fetch();
+}
+
+/** The PR numbers whose review objects are landing evidence for one key:
+ *  pr-N keys review their own PR; gh-N keys review the dev PR the factory
+ *  opened (head ai/gh-N). */
+function reviewNumbersFor(keyFrame, evidence, n) {
+    if (keyFrame.kind === 'pr') return [n];
+    return (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
+}
+
+/** Per-key landing probes: labels, comments, review objects and branch
+ * commits for ONE key. All probes are memoized per number/branch (twin keys
+ * share). */
 function probeKeyEvidence(evidence, cfg, keyFrame) {
     var n = keyFrame.number;
-    if (evidence.labels[String(n)] === undefined) {
-        evidence.labels[String(n)] = fetchIssueLabels(cfg, n);
-    }
-    if (evidence.comments[String(n)] === undefined) {
-        evidence.comments[String(n)] = fetchComments(cfg, n);
-    }
-    var reviewNumbers = keyFrame.kind === 'pr'
-        ? [n]
-        : (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
+    memoFetch(evidence.labels, String(n), function () { return fetchIssueLabels(cfg, n); });
+    memoFetch(evidence.comments, String(n), function () { return fetchComments(cfg, n); });
+    var reviewNumbers = reviewNumbersFor(keyFrame, evidence, n);
     for (var r = 0; r < reviewNumbers.length; r++) {
-        if (evidence.reviews[String(reviewNumbers[r])] === undefined) {
-            evidence.reviews[String(reviewNumbers[r])] = fetchReviews(cfg, reviewNumbers[r]);
-        }
+        memoFetch(evidence.reviews, String(reviewNumbers[r]), function () {
+            return fetchReviews(cfg, reviewNumbers[r]);
+        });
     }
     var branch = keyFrame.kind === 'pr' ? null : 'ai/gh-' + n;
-    if (branch && evidence.commits[branch] === undefined) {
-        evidence.commits[branch] = fetchBranchCommits(cfg, branch);
-    }
+    if (branch) memoFetch(evidence.commits, branch, function () { return fetchBranchCommits(cfg, branch); });
 }
 
 // ── the io object (entry replaces methods via jobParams.ioOverrides) ─────────

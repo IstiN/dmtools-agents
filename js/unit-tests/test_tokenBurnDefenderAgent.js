@@ -18,8 +18,14 @@ var realStrikeBuild = loadModule('js/common/tokenBurnStrikeBuild.js', makeRequir
 var realEvalRows = loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {});
 var realEval = loadModule('js/common/tokenBurnEval.js',
     makeRequire({ './tokenBurnEvalRows.js': realEvalRows }), {});
+var realLandingEvidence = loadModule('js/common/tokenBurnLandingEvidence.js',
+    makeRequire({ './tokenBurnEval.js': realEval }), {});
 var realPredicates = loadModule('js/common/tokenBurnPredicates.js',
-    makeRequire({ './tokenBurnEval.js': realEval, './tokenBurnStrikeBuild.js': realStrikeBuild }), {});
+    makeRequire({
+        './tokenBurnEval.js': realEval,
+        './tokenBurnStrikeBuild.js': realStrikeBuild,
+        './tokenBurnLandingEvidence.js': realLandingEvidence
+    }), {});
 var realReaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
 var realIo = loadModule('js/common/tokenBurnIo.js', makeRequire({ './mcpParse.js':
     loadModule('js/common/mcpParse.js', makeRequire({}), {}) }), {});

@@ -100,14 +100,6 @@ function defenderVerdict(extra) {
     return verdict;
 }
 
-function filesMap(extra) {
-    var files = { 'outputs/token_burn_defender_result.json': JSON.stringify(defenderVerdict()) };
-    for (var p in (extra || {})) {
-        if (extra.hasOwnProperty(p)) files[p] = extra[p];
-    }
-    return files;
-}
-
 /** Mock realm: file_read over a map (the default verdict staged at the kit's
  *  checkout location unless overridden), recorded file_write, guarded io probes. */
 function realm(opts) {

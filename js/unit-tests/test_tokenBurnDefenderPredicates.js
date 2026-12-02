@@ -12,7 +12,10 @@ var predicates = loadModule('js/common/tokenBurnPredicates.js',
     makeRequire({
         './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js',
             makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}),
-        './tokenBurnStrikeBuild.js': loadModule('js/common/tokenBurnStrikeBuild.js', makeRequire({}), {})
+        './tokenBurnStrikeBuild.js': loadModule('js/common/tokenBurnStrikeBuild.js', makeRequire({}), {}),
+        './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js',
+            makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js',
+                makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }))
     }), {});
 
 var NOW = Date.parse('2026-12-01T12:00:00Z');
