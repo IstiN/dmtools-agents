@@ -69,17 +69,26 @@ function listRuns(cfg) {
  * base64 -d` → JSON map (keyed issue-N / pr-N), or null on ANY miss
  * (404, transport error, invalid JSON, non-map shape).
  */
-function fetchTokenRows(cfg) {
+/** The gh api fetch command for the factory-data tokens asset. */
+function tokensFetchCommand(cfg) {
     var branch = String((cfg && cfg.dataBranch) || DEFAULT_DATA_BRANCH);
     var asset = String((cfg && cfg.tokensAsset) || DEFAULT_TOKENS_ASSET);
     var repo = repoOwner(cfg) + '/' + repoName(cfg);
+    return 'gh api repos/' + repo +
+        '/contents/data/' + asset + '?ref=' + branch + ' --jq .content | base64 -d';
+}
+
+/** The parsed rows map (null on empty/garbage — the skip-the-tick contract). */
+function parsedTokensMap(raw) {
+    if (!raw || !raw.trim()) return null;
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+    return parsed;
+}
+
+function fetchTokenRows(cfg) {
     try {
-        var raw = textOf(cli_execute_command({ command: 'gh api repos/' + repo +
-            '/contents/data/' + asset + '?ref=' + branch + ' --jq .content | base64 -d' }));
-        if (!raw || !raw.trim()) return null;
-        var parsed = JSON.parse(raw);
-        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-        return parsed;
+        return parsedTokensMap(textOf(cli_execute_command({ command: tokensFetchCommand(cfg) })));
     } catch (e) {
         console.error('token-burn: token-row fetch failed — skipping tick (' + e + ')');
         return null;

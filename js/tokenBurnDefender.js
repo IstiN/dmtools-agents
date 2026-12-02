@@ -102,11 +102,21 @@ function loadProjectConfigSafe(p) {
     }
 }
 
+/** jobParams in JSRunner runs, params itself otherwise (CliAgent realm parity). */
+function jobParamsOf(params) {
+    return (params && params.jobParams) || params || {};
+}
+
+/** customParams from the JSRunner jobParams or the flat CliAgent params. */
+function customParamsOf(params) {
+    var p = jobParamsOf(params);
+    return (p && p.customParams) || (params && params.customParams) || {};
+}
+
 /** The tokenBurnDefender block from wherever the job carried it. */
 function blockFromParams(params) {
-    var p = (params && params.jobParams) || params || {};
-    var custom = (params && params.jobParams && params.jobParams.customParams) ||
-        (params && params.customParams) || {};
+    var p = jobParamsOf(params);
+    var custom = customParamsOf(params);
     return (custom && custom.tokenBurnDefender) || p.tokenBurnDefender || {};
 }
 
@@ -143,14 +153,25 @@ function resolveConfig(params, projectConfig) {
     return cfg;
 }
 
-/** machineSm resolveRepoCfg parity: projectConfig.repository | jobParams. */
-function resolveRepoCfg(projectConfig, params) {
-    var p = (params && params.jobParams) || params || {};
+/** The projectConfig.repository when fully bound (owner AND repo). */
+function repoFromProject(projectConfig) {
     var projectRepo = projectConfig && projectConfig.repository;
-    if (projectRepo && projectRepo.owner && projectRepo.repo) return projectRepo;
+    return (projectRepo && projectRepo.owner && projectRepo.repo) ? projectRepo : null;
+}
+
+/** The jobParams repository: p.repository object wins, 'owner/repo' splits. */
+function repoFromJobParams(params) {
+    var p = (params && params.jobParams) || params || {};
     if (p.repository) return p.repository;
     if (p.repo) return { owner: String(p.repo).split('/')[0], repo: String(p.repo).split('/')[1] };
     return null;
+}
+
+/** machineSm resolveRepoCfg parity: projectConfig.repository | jobParams. */
+function resolveRepoCfg(projectConfig, params) {
+    var fromProject = repoFromProject(projectConfig);
+    if (fromProject) return fromProject;
+    return repoFromJobParams(params);
 }
 
 function createIo(overrides) {
@@ -167,8 +188,9 @@ function writeVerdict(verdict) {
     }
 }
 
-function summarize(verdict) {
-    console.log('Token-burn defender — ' + verdict.repository +
+/** The one-line tick summary (window counters + the blind-spot callout). */
+function summarizeLine(verdict) {
+    return 'Token-burn defender — ' + verdict.repository +
         (verdict.dryRun ? ' [DRY RUN]' : '') +
         ' — runs ' + verdict.window.runsScanned +
         ', keys ' + verdict.window.keysScanned +
@@ -180,7 +202,11 @@ function summarize(verdict) {
         (verdict.planned.length > 0 ? ', would-file ' + verdict.planned.length : '') +
         (verdict.window.keysWithoutEvidence && verdict.window.keysWithoutEvidence.length > 0
             ? ', EVIDENCE-BLIND keys ' + verdict.window.keysWithoutEvidence.join(',')
-            : ''));
+            : '');
+}
+
+/** One ⚠️ line per strike (predicate, streak, missing postconditions). */
+function summarizeStrikes(verdict) {
     for (var i = 0; i < verdict.strikes.length; i++) {
         var strike = verdict.strikes[i];
         console.log('  ⚠️ ' + strike.predicate + ' ' + strike.key +
@@ -192,7 +218,51 @@ function summarize(verdict) {
     }
 }
 
+function summarize(verdict) {
+    console.log(summarizeLine(verdict));
+    summarizeStrikes(verdict);
+}
+
 // ── action ───────────────────────────────────────────────────────────────────
+
+/** The repository binding is unusable (absent or missing a half). */
+function repositoryMissing(repoCfg) {
+    return !repoCfg || !repoCfg.owner || !repoCfg.repo;
+}
+
+/** The rows-unavailable skip result (decorative contract, factoryState parity). */
+function rowsUnavailableResult(cfg) {
+    return {
+        success: true,
+        skipped: 'token rows unavailable',
+        dryRun: cfg.dryRun === true,
+        repository: cfg.repository
+    };
+}
+
+/** Keys whose landing evidence was NOT probed this tick (MAJOR-1 blind spot:
+ *  their landing predicates were skipped — P4a/P4b still ran). */
+function keysWithoutEvidenceOf(evidence, frame) {
+    var coveredKeys = (evidence && evidence.coveredKeys) || null;
+    if (!coveredKeys) return [];
+    return frame.keyList.filter(function (k) { return coveredKeys[k] !== true; });
+}
+
+/** The verdict.window block (what the tick actually looked at). */
+function verdictWindow(cfg, frame, keysWithoutEvidence) {
+    return {
+        workflowFile: cfg.workflowFile,
+        runsScanned: frame.keyList.reduce(function (sum, k) {
+            return sum + frame.keys[k].runs.length;
+        }, 0),
+        keysScanned: frame.keyList.length,
+        keysWithoutEvidence: keysWithoutEvidence,
+        maxKeysPerTick: cfg.maxKeysPerTick,
+        evalWindowRuns: cfg.evalWindowRuns,
+        graceMinutes: cfg.graceMinutes,
+        strikeThreshold: cfg.strikeThreshold
+    };
+}
 
 /**
  * One defender tick: probe (runs × token rows × postconditions → strikes)
@@ -205,7 +275,7 @@ function action(params) {
     var cfg = resolveConfig(params, projectConfig);
     var repoCfg = resolveRepoCfg(projectConfig, params);
 
-    if (!repoCfg || !repoCfg.owner || !repoCfg.repo) {
+    if (repositoryMissing(repoCfg)) {
         console.error('❌ token-burn: repository required (jobParams.repo owner/repo or .dmtools/config.js repository)');
         return { success: false, error: 'Missing repository' };
     }
@@ -222,12 +292,7 @@ function action(params) {
         // Decorative contract (factoryState parity): without token rows the
         // frame has no legTypes — evaluating would storm P4b false strikes.
         console.error('❌ token-burn: token rows unavailable — skipping tick (nothing evaluated, nothing filed)');
-        return {
-            success: true,
-            skipped: 'token rows unavailable',
-            dryRun: cfg.dryRun === true,
-            repository: cfg.repository
-        };
+        return rowsUnavailableResult(cfg);
     }
 
     var frame = tokenBurnEval.buildFrame({ runs: rawRuns, rowsMap: rowsMap, cfg: cfg, nowMs: nowMs });
@@ -235,31 +300,12 @@ function action(params) {
     var strikes = tokenBurnPredicates.findStrikes(frame, evidence, cfg);
     var reaction = tokenBurnReaction.fileIssues(strikes, cfg, io, nowMs);
 
-    // MAJOR-1 (review) observability: keys whose landing evidence was NOT
-    // probed this tick (beyond maxKeysPerTick) — their landing predicates
-    // were skipped (P4a/P4b still ran), so the verdict shows the blind spot.
-    var coveredKeys = (evidence && evidence.coveredKeys) || null;
-    var keysWithoutEvidence = coveredKeys
-        ? frame.keyList.filter(function (k) { return coveredKeys[k] !== true; })
-        : [];
-
     var verdict = {
         success: true,
         dryRun: cfg.dryRun === true,
         repository: cfg.repository,
         generatedAt: new Date(nowMs).toISOString(),
-        window: {
-            workflowFile: cfg.workflowFile,
-            runsScanned: frame.keyList.reduce(function (sum, k) {
-                return sum + frame.keys[k].runs.length;
-            }, 0),
-            keysScanned: frame.keyList.length,
-            keysWithoutEvidence: keysWithoutEvidence,
-            maxKeysPerTick: cfg.maxKeysPerTick,
-            evalWindowRuns: cfg.evalWindowRuns,
-            graceMinutes: cfg.graceMinutes,
-            strikeThreshold: cfg.strikeThreshold
-        },
+        window: verdictWindow(cfg, frame, keysWithoutEvidenceOf(evidence, frame)),
         strikes: strikes,
         filed: reaction.filed,
         duplicates: reaction.duplicates,

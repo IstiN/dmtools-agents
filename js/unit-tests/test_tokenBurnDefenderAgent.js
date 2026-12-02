@@ -14,9 +14,12 @@
 // Real pure modules; configLoader is stubbed (config discovery must never
 // reach a parent repo), but its REAL deepMerge powers the resolution chain.
 var realConfigLoader = loadModule('js/configLoader.js', makeRequire({}), {});
-var realEval = loadModule('js/common/tokenBurnEval.js', makeRequire({}), {});
+var realStrikeBuild = loadModule('js/common/tokenBurnStrikeBuild.js', makeRequire({}), {});
+var realEvalRows = loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {});
+var realEval = loadModule('js/common/tokenBurnEval.js',
+    makeRequire({ './tokenBurnEvalRows.js': realEvalRows }), {});
 var realPredicates = loadModule('js/common/tokenBurnPredicates.js',
-    makeRequire({ './tokenBurnEval.js': realEval }), {});
+    makeRequire({ './tokenBurnEval.js': realEval, './tokenBurnStrikeBuild.js': realStrikeBuild }), {});
 var realReaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
 var realIo = loadModule('js/common/tokenBurnIo.js', makeRequire({ './mcpParse.js':
     loadModule('js/common/mcpParse.js', makeRequire({}), {}) }), {});

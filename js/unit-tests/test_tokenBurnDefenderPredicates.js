@@ -9,7 +9,11 @@
 /* global suite, test, assert, loadModule, makeRequire */
 
 var predicates = loadModule('js/common/tokenBurnPredicates.js',
-    makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({}), {}) }), {});
+    makeRequire({
+        './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js',
+            makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}),
+        './tokenBurnStrikeBuild.js': loadModule('js/common/tokenBurnStrikeBuild.js', makeRequire({}), {})
+    }), {});
 
 var NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -111,7 +115,8 @@ function evidenceOf(overrides) {
 
 /** Full probe of a synthetic tick: frame → predicates → strikes. */
 function strikesOf(runs, rowsMap, evidenceOverrides, cfgOverrides) {
-    var evalFrame = loadModule('js/common/tokenBurnEval.js', makeRequire({}), {});
+    var evalFrame = loadModule('js/common/tokenBurnEval.js',
+        makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {});
     var frame = evalFrame.buildFrame({
         runs: runs, rowsMap: rowsMap, cfg: cfgOf(cfgOverrides), nowMs: NOW });
     return predicates.findStrikes(frame, evidenceOf(evidenceOverrides), cfgOf(cfgOverrides));

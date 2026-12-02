@@ -29,7 +29,8 @@ function realCommon() {
         'mcpParse': mcpParse,
         './common/mcpParse.js': mcpParse,
         './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse })),
-        './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({}))
+        './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({})),
+        './common/tokenBurnAnalystVerdict.js': loadModule('js/common/tokenBurnAnalystVerdict.js', makeRequire({}))
     };
 }
 
@@ -72,16 +73,33 @@ function responseOf(verdictLine) {
 function postModule(opts) {
     var calls = [];
     var files = opts && opts.files ? opts.files : {};
-    var mocks = {
+    var mocks = ioMocks(files, calls);
+    guardMocks(mocks, calls);
+    existingCommentMock(opts, mocks, calls);
+    labelFailMock(opts, mocks, calls);
+    commentFailMocks(opts, mocks, calls);
+    return {
+        mod: loadPost(mocks),
+        calls: calls,
+        files: files
+    };
+}
+
+/** The file/io mock pair (file_read serves the opts.files fixture map). */
+function ioMocks(files, calls) {
+    return {
         file_read: function (o) {
             var p = o && (o.path || o);
             return files[p] !== undefined ? files[p] : null;
         },
         file_write: function (o) { calls.push({ tool: 'file_write', args: o }); }
     };
+}
+
+/** Every plausible write/dedup bridge is recorded; the NEVER-tools (assign/
+ *  create/close/update/reopen) are asserted at ZERO calls on every branch. */
+function guardMocks(mocks, calls) {
     var guarded = ['github_add_labels', 'github_get_pr_comments', 'github_create_comment', 'github_add_issue_comment', 'github_add_pr_comment',
-        // NEVER-tools: every plausible assign/create/close/update/reopen API —
-        // asserted at ZERO calls on every branch.
         'github_assign_issue', 'github_create_issue', 'github_close_issue', 'github_update_issue',
         'github_edit_issue', 'github_set_issue_state', 'github_reopen_issue'];
     for (var g = 0; g < guarded.length; g++) {
@@ -89,18 +107,30 @@ function postModule(opts) {
             mocks[name] = function (args) { calls.push({ tool: name, args: args }); };
         })(guarded[g]);
     }
+}
+
+/** The dedup-read override (an existing-comments payload to match markers against). */
+function existingCommentMock(opts, mocks, calls) {
     if (opts && opts.existingComments) {
         mocks.github_get_pr_comments = function (args) {
             calls.push({ tool: 'github_get_pr_comments', args: args });
             return opts.existingComments;
         };
     }
+}
+
+/** A failing github_add_labels (the anchor stamp failure leg). */
+function labelFailMock(opts, mocks, calls) {
     if (opts && opts.labelFails) {
         mocks.github_add_labels = function (args) {
             calls.push({ tool: 'github_add_labels', args: args });
             throw new Error('bridge down');
         };
     }
+}
+
+/** Failing comment bridges (the candidate-chain failure leg). */
+function commentFailMocks(opts, mocks, calls) {
     if (opts && opts.commentFails) {
         mocks.github_create_comment = function (args) {
             calls.push({ tool: 'github_create_comment', args: args });
@@ -115,16 +145,11 @@ function postModule(opts) {
             throw new Error('bridge down');
         };
     }
-    return {
-        mod: loadPost(mocks),
-        calls: calls,
-        files: files
-    };
 }
 
 /** Run action() with the kit-lane call shape: customParams.tokenBurnAnalyst
  *  block + jobParams.repo/machineAuthor + the CLI response text. */
-function runAction(m, opts) {
+function analystBlockPatch(opts) {
     var block = {
         enabled: opts.enabled !== undefined ? opts.enabled : true,
         dryRun: opts.dryRun !== undefined ? opts.dryRun : false
@@ -134,6 +159,11 @@ function runAction(m, opts) {
             if (opts.blockPatch.hasOwnProperty(k)) block[k] = opts.blockPatch[k];
         }
     }
+    return block;
+}
+
+/** jobParamsFor: the kit-lane call shape (repo defaults to acme/acme-org). */
+function jobParamsFor(opts, block) {
     var jobParams = {
         response: opts.response,
         customParams: { tokenBurnAnalyst: block }
@@ -141,6 +171,11 @@ function runAction(m, opts) {
     if (opts.repo !== undefined) jobParams.repo = opts.repo;
     else jobParams.repo = 'acme/acme-org';
     if (opts.machineAuthor !== undefined) jobParams.machineAuthor = opts.machineAuthor;
+    return jobParams;
+}
+
+function runAction(m, opts) {
+    var jobParams = jobParamsFor(opts, analystBlockPatch(opts));
     var threw = null;
     var res;
     try {

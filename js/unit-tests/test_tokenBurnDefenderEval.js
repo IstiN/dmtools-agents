@@ -10,7 +10,8 @@
  */
 /* global suite, test, assert, loadModule, makeRequire */
 
-var tokenBurnEval = loadModule('js/common/tokenBurnEval.js', makeRequire({}), {});
+var tokenBurnEval = loadModule('js/common/tokenBurnEval.js',
+    makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {});
 
 var NOW = Date.parse('2026-12-01T12:00:00Z');
 

@@ -41,6 +41,21 @@ function knobFrom(custom, name) {
     return undefined;
 }
 
+/** The owner gate: the pack is structurally inert unless enabled is exactly
+ *  true (boolean or the string flag; knob block wins over legacy top-level).
+ *  EVERYTHING else — absent, '', 'false', junk — is disabled. */
+function normalizeEnabled(value) {
+    if (value === true) return true;
+    if (value === false || value === null || value === undefined || value === '') return false;
+    return String(value).toLowerCase() === 'true';
+}
+
+function resolveEnabled(custom) {
+    var block = analystBlock(custom);
+    if (block && block.enabled !== undefined) return normalizeEnabled(block.enabled);
+    return normalizeEnabled(custom ? custom.enabled : undefined);
+}
+
 /** dryRun: the knob block wins, legacy top-level falls back; NOTHING set
  *  defaults to true (the safe direction — report only). */
 function resolveDryRun(custom) {
@@ -140,6 +155,8 @@ function resolveRepoCfg(params, custom) {
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         analystBlock: analystBlock,
+        normalizeEnabled: normalizeEnabled,
+        resolveEnabled: resolveEnabled,
         resolveDryRun: resolveDryRun,
         resolveMachineAuthor: resolveMachineAuthor,
         resolveOwnerRepo: resolveOwnerRepo,

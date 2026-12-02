@@ -98,36 +98,65 @@ function buildLabels(strike) {
     return [LABEL_TOKEN_BURN, LABEL_NEEDS_HUMAN, LABEL_AGENT_SKIP, 'tb:' + strike.key];
 }
 
-function strikeSection(strike) {
+/** The `###` section header (reason gloss when known). */
+function strikeHeaderLine(strike) {
+    return '### ' + strike.predicate + ' — ' + legText(strike) +
+        ' (' + (REASONS[strike.predicate] || strike.predicate) + ')';
+}
+
+/** The streak bullet (STORM rows are named). */
+function strikeStreakLine(strike) {
+    return '- streak: ' + strike.streak + ' violating (threshold ' + strike.threshold + ')' +
+        (strike.storm ? ' — STORM row (single row over cap × multiplier)' : '');
+}
+
+/** One concluded-run bullet (url or the loud unavailable marker). */
+function strikeRunLine(run) {
+    return '  - ' + (run.url ? run.url : '(run url unavailable)') +
+        ' — conclusion `' + run.conclusion + '`, ended ' +
+        (run.endedAt || '?') + ', duration ' + run.durationMinutes + ' min';
+}
+
+/** The runs bullets (absent/empty list -> none). */
+function strikeRunLines(strike) {
     var lines = [];
-    lines.push('### ' + strike.predicate + ' — ' + legText(strike) +
-        ' (' + (REASONS[strike.predicate] || strike.predicate) + ')');
-    lines.push('');
-    lines.push('- streak: ' + strike.streak + ' violating (threshold ' + strike.threshold + ')' +
-        (strike.storm ? ' — STORM row (single row over cap × multiplier)' : ''));
-    if (strike.runs && strike.runs.length > 0) {
-        lines.push('- runs:');
-        for (var i = 0; i < strike.runs.length; i++) {
-            var run = strike.runs[i] || {};
-            lines.push('  - ' + (run.url ? run.url : '(run url unavailable)') +
-                ' — conclusion `' + run.conclusion + '`, ended ' +
-                (run.endedAt || '?') + ', duration ' + run.durationMinutes + ' min');
-        }
+    if (!strike.runs || strike.runs.length === 0) return lines;
+    lines.push('- runs:');
+    for (var i = 0; i < strike.runs.length; i++) {
+        lines.push(strikeRunLine(strike.runs[i] || {}));
     }
-    if (strike.rows && strike.rows.length > 0) {
-        lines.push('- token rows:');
-        for (var r = 0; r < strike.rows.length; r++) {
-            lines.push('  - ```json');
-            lines.push('  ' + JSON.stringify(strike.rows[r]));
-            lines.push('  ```');
-        }
+    return lines;
+}
+
+/** The token-row bullets (fenced JSON per row). */
+function strikeRowLines(strike) {
+    var lines = [];
+    if (!strike.rows || strike.rows.length === 0) return lines;
+    lines.push('- token rows:');
+    for (var r = 0; r < strike.rows.length; r++) {
+        lines.push('  - ```json');
+        lines.push('  ' + JSON.stringify(strike.rows[r]));
+        lines.push('  ```');
     }
-    if (strike.missingPostconditions && strike.missingPostconditions.length > 0) {
-        lines.push('- missing postconditions:');
-        for (var m = 0; m < strike.missingPostconditions.length; m++) {
-            lines.push('  - ' + strike.missingPostconditions[m]);
-        }
+    return lines;
+}
+
+/** The missing-postconditions bullets. */
+function strikeMissingLines(strike) {
+    var lines = [];
+    if (!strike.missingPostconditions || strike.missingPostconditions.length === 0) return lines;
+    lines.push('- missing postconditions:');
+    for (var m = 0; m < strike.missingPostconditions.length; m++) {
+        lines.push('  - ' + strike.missingPostconditions[m]);
     }
+    return lines;
+}
+
+function strikeSection(strike) {
+    var lines = [strikeHeaderLine(strike), '', strikeStreakLine(strike)];
+    lines = lines.concat(strikeRunLines(strike));
+    lines = lines.concat(strikeRowLines(strike));
+    lines = lines.concat(strikeMissingLines(strike));
     return lines.join('\n');
 }
 
@@ -198,24 +227,64 @@ function record(kind, key, strike, extra) {
  * label and would be re-created EVERY tick. Fall back to the exact-title
  * search (ciAnalystPost findOpenDuplicate parity). Returns
  * {issue, via} or null; probe failures are loud on console, never fatal. */
-function findDuplicate(io, cfg, key, title) {
+/** The open-issue list from one search bridge (absent bridge -> []; a bridge
+ *  failure THROWS — the caller decides loudness). */
+function openIssuesFrom(io, methodName, cfg, query) {
+    return (io[methodName] && io[methodName](cfg, query)) || [];
+}
+
+/** The tb:<key> label search leg (null on miss AND on loud failure). */
+function searchTbLabelDuplicate(io, cfg, key) {
     try {
-        var open = (io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, 'tb:' + key)) || [];
+        var open = openIssuesFrom(io, 'searchOpenIssuesByLabel', cfg, 'tb:' + key);
         if (open.length > 0) return { issue: open[0], via: 'tb:' + key };
     } catch (eSearch) {
         console.error('token-burn: dedup search failed for ' + key +
             ' — proceeding to create (' + eSearch + ')');
     }
-    if (title) {
-        try {
-            var byTitle = (io.searchOpenIssuesByTitle && io.searchOpenIssuesByTitle(cfg, title)) || [];
-            if (byTitle.length > 0) return { issue: byTitle[0], via: 'title' };
-        } catch (eTitle) {
-            console.error('token-burn: title dedup search failed for ' + key +
-                ' (' + eTitle + ')');
-        }
+    return null;
+}
+
+/** The exact-title search leg (skipped without a title; loud on failure). */
+function searchTitleDuplicate(io, cfg, key, title) {
+    if (!title) return null;
+    try {
+        var byTitle = openIssuesFrom(io, 'searchOpenIssuesByTitle', cfg, title);
+        if (byTitle.length > 0) return { issue: byTitle[0], via: 'title' };
+    } catch (eTitle) {
+        console.error('token-burn: title dedup search failed for ' + key +
+            ' (' + eTitle + ')');
     }
     return null;
+}
+
+/** Dedup probe (MAJOR-2, review): the tb: label probe alone is non-atomic
+ *  with labeling — an issue whose github_add_labels failed carries no tb:
+ *  label and would be re-created EVERY tick. Fall back to the exact-title
+ *  search (ciAnalystPost findOpenDuplicate parity). Returns
+ *  {issue, via} or null; probe failures are loud on console, never fatal. */
+function findDuplicate(io, cfg, key, title) {
+    return searchTbLabelDuplicate(io, cfg, key) || searchTitleDuplicate(io, cfg, key, title);
+}
+
+/** True when ANY strike of the key is the red-after-spend predicate (P6). */
+function hasRedStrike(keyStrikes) {
+    for (var r = 0; r < keyStrikes.length; r++) {
+        if (keyStrikes[r].predicate === 'P6') return true;
+    }
+    return false;
+}
+
+/** The wf:<workflowFile> coverage probe (null when uncovered or on failure). */
+function wfCoveredLabel(io, cfg) {
+    var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
+    try {
+        var covered = openIssuesFrom(io, 'searchOpenIssuesByLabel', cfg, wfLabel).length > 0;
+        return covered ? wfLabel : null;
+    } catch (eWf) {
+        console.error('token-burn: wf dedup search failed (' + eWf + ')');
+        return null;
+    }
 }
 
 /** MINOR-2 (review): the ci-heal surface covers the key when ANY of its
@@ -223,19 +292,8 @@ function findDuplicate(io, cfg, key, title) {
  * group must not file the P6 section just because P5 outranks it. Returns
  * the covering wf: label or null. */
 function suppressedByCiHeal(io, cfg, keyStrikes) {
-    var hasRedStrike = false;
-    for (var r = 0; r < keyStrikes.length; r++) {
-        if (keyStrikes[r].predicate === 'P6') hasRedStrike = true;
-    }
-    if (!hasRedStrike) return null;
-    var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
-    try {
-        var covered = ((io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, wfLabel)) || []).length > 0;
-        return covered ? wfLabel : null;
-    } catch (eWf) {
-        console.error('token-burn: wf dedup search failed (' + eWf + ')');
-        return null;
-    }
+    if (!hasRedStrike(keyStrikes)) return null;
+    return wfCoveredLabel(io, cfg);
 }
 
 /** Anchor labeling (fix round 5): the factory's leg gate reads the ANCHOR
@@ -261,12 +319,9 @@ function stampAnchor(cfg, io, key) {
     return { anchorNumber: anchorNumber, anchorLabeled: anchorLabeled, anchorLabelError: anchorLabelError };
 }
 
-/** All filing work for ONE strike family (a single key). Returns true when
- * the key is done (filed / duplicate / suppressed / planned / observed) and
- * the loop should move on. Every phase keeps its pre-split order. */
-function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
-    var primary = primaryStrike(keyStrikes);
-
+/** Strikes split by the observe-only knob: fileable list into `filing`,
+ *  observe-only ones recorded (P4a/P5/P6 observe-only defaults). */
+function classifyStrikes(result, cfg, key, keyStrikes) {
     var filing = [];
     for (var s = 0; s < keyStrikes.length; s++) {
         if (observeOnlyFor(cfg, keyStrikes[s].predicate)) {
@@ -275,52 +330,50 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
             filing.push(keyStrikes[s]);
         }
     }
-    if (filing.length === 0) return true;
+    return filing;
+}
 
-    var title = buildTitle(primary, cfg);
-    var body = buildBody(filing, cfg);
-    var labels = buildLabels(primary);
+function planDryRun(result, key, primary, title, labels) {
+    result.planned.push(record('would-file', key, primary,
+        { title: title, labels: labels }));
+    return true;
+}
 
-    if (cfg && cfg.dryRun === true) {
-        result.planned.push(record('would-file', key, primary,
-            { title: title, labels: labels }));
-        return true;
-    }
+function recordDuplicate(result, key, primary, dup) {
+    result.duplicates.push(record('duplicate', key, primary, {
+        existingIssue: dup.issue.number !== undefined && dup.issue.number !== null
+            ? dup.issue.number : null,
+        existingTitle: dup.issue.title || null,
+        matchedBy: dup.via
+    }));
+    return true;
+}
 
-    var dup = findDuplicate(io, cfg, key, title);
-    if (dup) {
-        result.duplicates.push(record('duplicate', key, primary, {
-            existingIssue: dup.issue.number !== undefined && dup.issue.number !== null
-                ? dup.issue.number : null,
-            existingTitle: dup.issue.title || null,
-            matchedBy: dup.via
-        }));
-        return true;
-    }
+function recordSuppressedCiHeal(result, key, primary, wf) {
+    result.suppressedCiHeal.push(record('suppressed-ci-heal', key, primary,
+        { coveredByLabel: wf }));
+    return true;
+}
 
-    var wf = suppressedByCiHeal(io, cfg, keyStrikes);
-    if (wf) {
-        result.suppressedCiHeal.push(record('suppressed-ci-heal', key, primary,
-            { coveredByLabel: wf }));
-        return true;
-    }
-
-    var created = null;
-    var createError = null;
+/** createIssue with the error captured (never throws). */
+function createIssueSafe(io, cfg, title, body, labels) {
     try {
-        created = io.createIssue(cfg, { title: title, body: body, labels: labels }) || null;
+        return { created: io.createIssue(cfg, { title: title, body: body, labels: labels }) || null, error: null };
     } catch (eCreate) {
-        createError = String(eCreate);
+        return { created: null, error: String(eCreate) };
     }
-    if (createError !== null || !created) {
-        console.error('token-burn: issue creation failed for ' + key +
-            (createError ? ' (' + createError + ')' : ' (no result)'));
-        result.planned.push(record('file-failed', key, primary,
-            { title: title, error: createError || 'no result from createIssue' }));
-        return true;
-    }
+}
 
-    var anchor = stampAnchor(cfg, io, key);
+/** The loud file-failure record (bridge down OR no result). */
+function recordCreateFailure(result, key, primary, title, createError) {
+    console.error('token-burn: issue creation failed for ' + key +
+        (createError ? ' (' + createError + ')' : ' (no result)'));
+    result.planned.push(record('file-failed', key, primary,
+        { title: title, error: createError || 'no result from createIssue' }));
+    return true;
+}
+
+function recordFiled(result, key, primary, title, created, anchor) {
     result.filed.push(record('filed', key, primary, {
         title: title,
         issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
@@ -330,6 +383,35 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
         anchorLabelError: anchor.anchorLabelError
     }));
     return true;
+}
+
+/** All filing work for ONE strike family (a single key). Returns true when
+ * the key is done (filed / duplicate / suppressed / planned / observed) and
+ * the loop should move on. Every phase keeps its pre-split order. */
+function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
+    var primary = primaryStrike(keyStrikes);
+    var filing = classifyStrikes(result, cfg, key, keyStrikes);
+    if (filing.length === 0) return true;
+
+    var title = buildTitle(primary, cfg);
+    var body = buildBody(filing, cfg);
+    var labels = buildLabels(primary);
+
+    if (cfg && cfg.dryRun === true) return planDryRun(result, key, primary, title, labels);
+
+    var dup = findDuplicate(io, cfg, key, title);
+    if (dup) return recordDuplicate(result, key, primary, dup);
+
+    var wf = suppressedByCiHeal(io, cfg, keyStrikes);
+    if (wf) return recordSuppressedCiHeal(result, key, primary, wf);
+
+    var attempt = createIssueSafe(io, cfg, title, body, labels);
+    if (attempt.error !== null || !attempt.created) {
+        return recordCreateFailure(result, key, primary, title, attempt.error);
+    }
+
+    var anchor = stampAnchor(cfg, io, key);
+    return recordFiled(result, key, primary, title, attempt.created, anchor);
 }
 
 function fileIssues(strikes, cfg, io, nowMs) {

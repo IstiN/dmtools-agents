@@ -38,8 +38,6 @@
 var ANALYST_RESULT_TARGET = 'outputs/token_burn_analyst_result.json';
 var ANALYST_CONTEXT_TARGET = 'input/token_burn_analyst_context.md';
 var SKIP_LABEL = 'agent:skip';
-var VERDICT_CLASSES = ['active-burn', 'contained', 'clean'];
-var CAUSE_CLASSES = ['tracked-file', 'provider', 'human-owned', 'unknown'];
 var ARMING_VERDICT = 'contained';
 var ARMING_CAUSE = 'tracked-file';
 var MARKER_PREFIX = '<!-- token-burn-analyst: ';
@@ -49,12 +47,23 @@ var MARKER_SUFFIX = ' -->';
 // are TRIED IN ORDER (ciAnalystPost linkToOpenIncident parity).
 // Comment bridge NAMES, in try order (dmtools builds differ; see postIssueComment).
 var MAX_ANCHORS = 25;
-var MAX_REPORT_CHARS = 60000;
-
 var ciAnalystParams = require('./common/ciAnalystParams.js');
 // The four customParams/flag resolvers are DEDUPED here (identical copies in
 // the context pre-action and this post action — one canonical module).
 var tokenBurnAnalystResolve = require('./common/tokenBurnAnalystResolve.js');
+// The verdict parser + report comment assembly live in their own module (the
+// module-size ratchet); these aliases keep every call site/export untouched.
+var tokenBurnAnalystVerdict = require('./common/tokenBurnAnalystVerdict.js');
+var parseVerdict = tokenBurnAnalystVerdict.parseVerdict;
+var resolveVerdictClass = tokenBurnAnalystVerdict.resolveVerdictClass;
+var normalizeShape = tokenBurnAnalystVerdict.normalizeShape;
+var verdictHash = tokenBurnAnalystVerdict.verdictHash;
+var reportBelowVerdict = tokenBurnAnalystVerdict.reportBelowVerdict;
+var buildCommentBody = tokenBurnAnalystVerdict.buildCommentBody;
+var mcpCommentList = tokenBurnAnalystVerdict.mcpCommentList;
+var VERDICT_CLASSES = tokenBurnAnalystVerdict.VERDICT_CLASSES;
+var MARKER_PREFIX = tokenBurnAnalystVerdict.MARKER_PREFIX;
+var MARKER_SUFFIX = tokenBurnAnalystVerdict.MARKER_SUFFIX;
 
 // ── customParams / response resolution (ciAnalystPost parity) ────────────────
 
@@ -106,20 +115,9 @@ function normalizeDryRun(value) {
  *  NOTHING set defaults to true — the safe direction). */
 var resolveDryRun = tokenBurnAnalystResolve.resolveDryRun;
 
-/** Owner gate — pack-local copy (normalizeEnabled, context pre-action parity;
- *  kept out of the shared ciAnalystParams module so the ci_analyst pack's
- *  dependency surface stays untouched). Absent/falsy/junk = disabled. */
-function normalizeEnabled(value) {
-    if (value === true) return true;
-    if (value === false || value === null || value === undefined || value === '') return false;
-    return String(value).toLowerCase() === 'true';
-}
-
-function resolveEnabled(custom) {
-    var block = analystBlock(custom);
-    if (block && block.enabled !== undefined) return normalizeEnabled(block.enabled);
-    return normalizeEnabled(custom ? custom.enabled : undefined);
-}
+/** The owner gate — the shared module (absent/falsy/junk = disabled). */
+var normalizeEnabled = tokenBurnAnalystResolve.normalizeEnabled;
+var resolveEnabled = tokenBurnAnalystResolve.resolveEnabled;
 
 /** machineAuthor resolution: the shared module (jobParams win, block /
  *  legacy customParams fall back — either may be absent -> ''). */
@@ -135,115 +133,12 @@ var resolveRepoCfg = tokenBurnAnalystResolve.resolveRepoCfg;
 
 // ── verdict parsing (tolerant; ciAnalystPost scan pattern, analyst contract) ──
 
-/** Route a parsed verdict object to its class; null when it matches no contract. */
-function resolveVerdictClass(parsed) {
-    if (!parsed || typeof parsed !== 'object') return null;
-    if (typeof parsed.verdict === 'string' && VERDICT_CLASSES.indexOf(parsed.verdict) !== -1) {
-        return parsed.verdict;
-    }
-    return null;
-}
-
 /** Normalized shape row: cause off-vocabulary degrades to 'unknown' (never dropped). */
 /** The reliable array check (no Node APIs; cross-realm safe). */
 function isArrayValue(value) {
     return Object.prototype.toString.call(value) === '[object Array]';
 }
 
-/** Raw shapes[].keys -> trimmed, deduped, first-seen key names. */
-function shapeKeyNames(shape) {
-    var keys = isArrayValue(shape.keys) ? shape.keys : [];
-    var keyNames = [];
-    for (var i = 0; i < keys.length; i++) {
-        var k = String(keys[i] || '').trim();
-        if (k && keyNames.indexOf(k) === -1) keyNames.push(k);
-    }
-    return keyNames;
-}
-
-/** The cause class; anything outside the contract degrades to 'unknown'. */
-function shapeCauseClass(shape) {
-    var cause = String(shape.cause || '').trim();
-    return CAUSE_CLASSES.indexOf(cause) !== -1 ? cause : 'unknown';
-}
-
-function normalizeShape(raw) {
-    var shape = raw && typeof raw === 'object' ? raw : {};
-    return {
-        shape: String(shape.shape || '').trim(),
-        keys: shapeKeyNames(shape),
-        cause: shapeCauseClass(shape),
-        evidence: String(shape.evidence || '').trim()
-    };
-}
-
-/** Raw parsed.shapes -> normalizeShape per entry ([] when absent/not an array). */
-function arrayOfNormalized(parsed) {
-    var shapes = isArrayValue(parsed && parsed.shapes) ? parsed.shapes : [];
-    var normalized = [];
-    for (var s = 0; s < shapes.length; s++) normalized.push(normalizeShape(shapes[s]));
-    return normalized;
-}
-
-/** Raw parsed.stopActions -> trimmed non-empty strings (order preserved). */
-function trimmedStopActions(parsed) {
-    var stopActions = isArrayValue(parsed && parsed.stopActions) ? parsed.stopActions : [];
-    var actions = [];
-    for (var a = 0; a < stopActions.length; a++) {
-        var action = String(stopActions[a] || '').trim();
-        if (action) actions.push(action);
-    }
-    return actions;
-}
-
-/** First single-line strict JSON object in the response that carries an
- *  analyst verdict class. Tolerates fence markers, leading whitespace and
- *  noise lines before/after (the FIRST contract line still wins). */
-function parseVerdict(responseText) {
-    /** Cheap shape filter before JSON.parse: '{'-wrapped line mentioning "verdict". */
-    function looksLikeVerdictLine(line) {
-        if (line.length < 2 || line.charAt(0) !== '{' || line.charAt(line.length - 1) !== '}') return false;
-        return line.indexOf('"verdict"') !== -1;
-    }
-    /** Strip a markdown fence prefix ("```json") if the agent wrapped the line. */
-    function stripFence(line) {
-        var stripped = line;
-        while (stripped.charAt(0) === '`') {
-            var nl = stripped.indexOf('\n');
-            if (nl === -1) return '';
-            stripped = stripped.substring(nl + 1);
-        }
-        return stripped;
-    }
-    /** Verdict object from a parsed strict-JSON line (null if no contract class). */
-    function verdictFromParsed(parsed, lineNumber) {
-        var verdictClass = resolveVerdictClass(parsed);
-        if (verdictClass === null) return null;
-        var spend = (parsed.spend && typeof parsed.spend === 'object' &&
-            !isArrayValue(parsed.spend)) ? parsed.spend : {};
-        return {
-            verdict: verdictClass,
-            shapes: arrayOfNormalized(parsed),
-            spend: spend,
-            stopActions: trimmedStopActions(parsed),
-            summary: typeof parsed.summary === 'string' ? parsed.summary : '',
-            line: lineNumber
-        };
-    }
-    if (!responseText) return null;
-    var lines = String(responseText).split('\n');
-    for (var i = 0; i < lines.length; i++) {
-        var line = stripFence(lines[i]).trim();
-        if (!looksLikeVerdictLine(line)) continue;
-        try {
-            var verdict = verdictFromParsed(JSON.parse(line), i + 1);
-            if (verdict) return verdict;
-        } catch (e) {
-            // not JSON — keep scanning
-        }
-    }
-    return null;
-}
 
 // ── staged context (the preJS dossier — filed issues + containment) ──────────
 
@@ -394,99 +289,6 @@ function routesArming(verdict) {
 
 // ── comment assembly + dedup ─────────────────────────────────────────────────
 
-/** FNV-1a 32-bit, hex 8 chars (no Node crypto in GraalJS). */
-function verdictHash(text) {
-    var hash = 0x811c9dc5;
-    for (var i = 0; i < text.length; i++) {
-        hash = hash ^ (text.charCodeAt(i) & 0xff);
-        hash = (hash * 0x01000193) & 0xffffffff;
-    }
-    var hex = (hash >>> 0).toString(16);
-    while (hex.length < 8) hex = '0' + hex;
-    return hex;
-}
-
-/** The response below the verdict line (the report the prompt wrote). */
-function reportBelowVerdict(responseText) {
-    var lines = String(responseText || '').split('\n');
-    var start = 0;
-    for (var i = 0; i < lines.length; i++) {
-        if (lines[i].indexOf('"verdict"') !== -1) {
-            start = i + 1;
-            break;
-        }
-    }
-    var report = lines.slice(start).join('\n').trim();
-    if (report.length > MAX_REPORT_CHARS) {
-        report = report.substring(0, MAX_REPORT_CHARS) + '\n... (truncated)';
-    }
-    return report;
-}
-
-/** Comment body pieces: dedup marker + verdict header + summary block. */
-function verdictHeaderLines(verdict) {
-    var lines = [];
-    lines.push(MARKER_PREFIX + verdictHash(JSON.stringify(verdict)) + MARKER_SUFFIX);
-    lines.push('## Token-burn analyst verdict: `' + verdict.verdict + '`');
-    lines.push('');
-    if (verdict.summary) {
-        lines.push(verdict.summary);
-        lines.push('');
-    }
-    return lines;
-}
-
-/** One bullet per verdict shape, then a blank line when any were written. */
-function verdictShapeLines(verdict) {
-    var lines = [];
-    for (var s = 0; s < verdict.shapes.length; s++) {
-        var shape = verdict.shapes[s];
-        lines.push('- **' + (shape.shape || 'unshaped') + '** (' + shape.cause + '): ' +
-            shape.keys.join(', ') + (shape.evidence ? ' — ' + shape.evidence : ''));
-    }
-    if (verdict.shapes.length > 0) lines.push('');
-    return lines;
-}
-
-/** The per-verdict-class notice lines (clean = closing rationale, contained
- *  = triage routing). */
-function verdictNoticeLines(verdict) {
-    var lines = [];
-    if (verdict.verdict === 'clean') {
-        lines.push('_Noise verdict — closing rationale for the humans. This issue is NOT closed by the analyst; humans close._');
-        lines.push('');
-    }
-    if (verdict.verdict === 'contained') {
-        lines.push('_The machinery already tripped; this report routes the triage (repair vs escalation vs close)._');
-        lines.push('');
-    }
-    return lines;
-}
-
-/** The report below the verdict line, fenced (absent report -> no block). */
-function reportLines(responseText) {
-    var lines = [];
-    var report = reportBelowVerdict(responseText);
-    if (report) {
-        lines.push('---');
-        lines.push('');
-        lines.push(report);
-        lines.push('');
-    }
-    return lines;
-}
-
-/** Comment body: dedup marker + verdict header + shapes + the full report. */
-function buildCommentBody(verdict, responseText) {
-    var lines = verdictHeaderLines(verdict);
-    lines = lines.concat(verdictShapeLines(verdict));
-    lines = lines.concat(verdictNoticeLines(verdict));
-    lines = lines.concat(reportLines(responseText));
-    lines.push('---');
-    lines.push('<sub>Posted by the token_burn_analyst agent leg. The analyst never assigns and never closes.</sub>');
-    return lines.join('\n');
-}
-
 /** True when one existing comment carries the marker. */
 function commentCarriesMarker(comment, marker) {
     var text = String((comment || {}).body || (comment || {}).text || '');
@@ -525,14 +327,6 @@ function commentAlreadyPosted(ownerRepo, number, marker) {
         console.error('token_burn_analyst: dedup read failed for #' + number + ' (' + e + ') — posting anyway');
         return false;
     }
-}
-
-/** mcpParse-lite: pull the comment array out of a bridge payload shape. */
-function mcpCommentList(res) {
-    if (!res) return [];
-    if (Object.prototype.toString.call(res.items) === '[object Array]') return res.items;
-    if (Object.prototype.toString.call(res.comments) === '[object Array]') return res.comments;
-    return [];
 }
 
 /** Try the runtime's comment globals in order; returns {via, error} — exactly one is set.

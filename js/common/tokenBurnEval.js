@@ -25,6 +25,14 @@
 
 var CONCLUDED_CONCLUSIONS = { success: true, failure: true, timed_out: true };
 var RED_CONCLUSIONS = { failure: true, timed_out: true };
+// Time/field primitives + the row normalizer live in their own module (the
+// module-size ratchet); these aliases keep every call site untouched.
+var tokenBurnEvalRows = require('./tokenBurnEvalRows.js');
+var parseMs = tokenBurnEvalRows.parseMs;
+var rowAtMs = tokenBurnEvalRows.rowAtMs;
+var firstDefined = tokenBurnEvalRows.firstDefined;
+var normalizeRow = tokenBurnEvalRows.normalizeRow;
+var normalizedRowsSorted = tokenBurnEvalRows.normalizedRowsSorted;
 var DEFAULT_ROW_WINDOW_BEFORE_MINUTES = 2;
 var DEFAULT_GRACE_MINUTES = 15;
 var DEFAULT_WORKFLOW_FILE = 'ai-teammate.yml';
@@ -69,13 +77,6 @@ function rowKeyFor(key) {
 
 // ── time helpers ─────────────────────────────────────────────────────────────
 
-/** ISO-8601 → epoch ms, or null when unparsable/absent. */
-function parseMs(iso) {
-    if (iso === null || iso === undefined || iso === '') return null;
-    var ms = Date.parse(String(iso));
-    return isNaN(ms) ? null : ms;
-}
-
 function runStartedMs(run) {
     return parseMs(run && run.createdAt);
 }
@@ -92,20 +93,7 @@ function durationMinutes(startedMs, endedMs) {
     return (endedMs - startedMs) / MS_PER_MINUTE;
 }
 
-function rowAtMs(row) {
-    return parseMs(row && row.at);
-}
-
 // ── run normalization / filtering ────────────────────────────────────────────
-
-/** First non-null/undefined/empty-string value among the candidates. */
-function firstDefined() {
-    for (var i = 0; i < arguments.length; i++) {
-        var v = arguments[i];
-        if (v !== null && v !== undefined && v !== '') return v;
-    }
-    return null;
-}
 
 /** The workflow FILENAME of one bridge run record — the scope-guard key.
  *
@@ -159,6 +147,21 @@ function normalizeRun(raw) {
     };
 }
 
+/** The workflow-exclusion FP guard (@fa sessions, chaos drills). */
+function isExcludedWorkflow(name, cfg) {
+    var excluded = (cfg && cfg.excludeWorkflows) || [];
+    for (var i = 0; i < excluded.length; i++) {
+        if (name === String(excluded[i])) return true;
+    }
+    return false;
+}
+
+/** The monitored workflow match (exact .yml name or the bare stem). */
+function matchesMonitoredWorkflow(name, cfg) {
+    var monitored = String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
+    return name === monitored || name === monitored.replace(/\.yml$/, '');
+}
+
 /** FP guard 'session-only @fa legs': keep the monitored workflow only.
  * A run without a workflow name is dropped (fail-closed — the guard would
  * otherwise void to API-level scoping alone); runs from other workflows
@@ -167,21 +170,36 @@ function normalizeRun(raw) {
 function runInScope(run, cfg) {
     var name = String(run.workflowName || '');
     if (!name) return false;
-    var excluded = (cfg && cfg.excludeWorkflows) || [];
-    for (var i = 0; i < excluded.length; i++) {
-        if (name === String(excluded[i])) return false;
-    }
-    var monitored = String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
-    return name === monitored || name === monitored.replace(/\.yml$/, '');
+    if (isExcludedWorkflow(name, cfg)) return false;
+    return matchesMonitoredWorkflow(name, cfg);
+}
+
+/** Runs without a computable lookback bound stay in the frame (the guard is
+ *  a noise bound, not a contract: no cfg limit / no tick time). */
+function lookbackUnbounded(cfg, nowMs) {
+    return !(cfg && cfg.maxRunAgeDays) || nowMs === null || nowMs === undefined;
 }
 
 /** Drop runs older than the lookback window (noise bound). */
 function runWithinLookback(run, cfg, nowMs) {
-    var maxAgeDays = (cfg && cfg.maxRunAgeDays) || 0;
-    if (!maxAgeDays || nowMs === null || nowMs === undefined) return true;
+    if (lookbackUnbounded(cfg, nowMs)) return true;
     var ended = runEndedMs(run);
     if (ended === null) return true;
-    return (nowMs - ended) <= maxAgeDays * 24 * 60 * MS_PER_MINUTE;
+    return (nowMs - ended) <= (cfg.maxRunAgeDays) * 24 * 60 * MS_PER_MINUTE;
+}
+
+/** The run passes the frame guards (gh-/pr- key, concluded, scoped, recent). */
+function frameRunAccepted(run, cfg, nowMs) {
+    if (!evalFrameKeyValid(run.key)) return false;  // MINOR-3: gh-/pr- keys only
+    if (!isConcluded(run.conclusion)) return false; // FP guard: active legs
+    if (!runInScope(run, cfg)) return false;        // FP guard: @fa / chaos
+    if (!runWithinLookback(run, cfg, nowMs)) return false;
+    return true;
+}
+
+/** Dedup id: the run id, or an index fallback for id-less runs. */
+function runDedupeId(run, index) {
+    return String(run.id === null || run.id === undefined ? 'idx-' + index : run.id);
 }
 
 /** Concluded + scoped + lookback-bounded runs, normalized, id-deduped.
@@ -195,11 +213,8 @@ function scopedRuns(rawRuns, cfg, nowMs) {
     for (var i = 0; i < list.length; i++) {
         var run = normalizeRun(list[i]);
         if (!run) continue;
-        if (!evalFrameKeyValid(run.key)) continue;  // MINOR-3: gh-/pr- keys only
-        if (!isConcluded(run.conclusion)) continue; // FP guard: active legs
-        if (!runInScope(run, cfg)) continue;        // FP guard: @fa / chaos
-        if (!runWithinLookback(run, cfg, nowMs)) continue;
-        var dedupeId = String(run.id === null || run.id === undefined ? 'idx-' + i : run.id);
+        if (!frameRunAccepted(run, cfg, nowMs)) continue;
+        var dedupeId = runDedupeId(run, i);
         if (seen[dedupeId]) continue;
         seen[dedupeId] = true;
         out.push(run);
@@ -209,53 +224,36 @@ function scopedRuns(rawRuns, cfg, nowMs) {
 
 // ── token-row normalization / join ───────────────────────────────────────────
 
-/** Normalize one agents-tokens.json row (unknown fields dropped). */
-function normalizeRow(raw) {
-    if (!raw || typeof raw !== 'object') return null;
-    return {
-        leg: firstDefined(raw.leg, null),
-        at: firstDefined(raw.at, null),
-        requests: typeof raw.requests === 'number' ? raw.requests : null,
-        // '' IS a meaningful source (the P4a population) — only absent stays ''.
-        source: (raw.source === undefined || raw.source === null) ? '' : String(raw.source),
-        total: typeof raw.total === 'number' ? raw.total : null,
-        prompt: typeof raw.prompt === 'number' ? raw.prompt : null,
-        completion: typeof raw.completion === 'number' ? raw.completion : null,
-        cacheRead: typeof raw.cacheRead === 'number' ? raw.cacheRead : null,
-        model: firstDefined(raw.model, null)
-    };
+/** The raw rows for one key: the rowKeyFor spelling wins when present. */
+function rawRowsFor(rowsMap, key) {
+    if (!rowsMap || typeof rowsMap !== 'object') return null;
+    var rowKey = rowKeyFor(key);
+    if (rowKey !== null && rowsMap[rowKey] !== undefined) return rowsMap[rowKey];
+    return rowsMap[key];
 }
 
 /** Rows for one run-name key out of the factory-data map (both spellings). */
 function rowsFor(rowsMap, key) {
-    if (!rowsMap || typeof rowsMap !== 'object') return [];
-    var rowKey = rowKeyFor(key);
-    var raw = (rowKey !== null && rowsMap[rowKey] !== undefined) ? rowsMap[rowKey] : rowsMap[key];
-    if (!Array.isArray(raw)) return [];
-    var out = [];
-    for (var i = 0; i < raw.length; i++) {
-        var row = normalizeRow(raw[i]);
-        if (row) out.push(row);
-    }
-    out.sort(function (a, b) {
-        var am = rowAtMs(a), bm = rowAtMs(b);
-        if (am === null && bm === null) return 0;
-        if (am === null) return -1;
-        if (bm === null) return 1;
-        return am - bm;
-    });
-    return out;
+    return normalizedRowsSorted(rawRowsFor(rowsMap, key));
+}
+
+/** The join window's grace half in ms. */
+function joinGraceMs(cfg) {
+    return ((cfg && cfg.graceMinutes) || DEFAULT_GRACE_MINUTES) * MS_PER_MINUTE;
+}
+
+/** The join window's before half in ms (a junk/negative cfg keeps the default). */
+function joinBeforeMs(cfg) {
+    var beforeCfg = cfg ? cfg.rowWindowBeforeMinutes : undefined;
+    return (typeof beforeCfg === 'number' && beforeCfg >= 0
+        ? beforeCfg : DEFAULT_ROW_WINDOW_BEFORE_MINUTES) * MS_PER_MINUTE;
 }
 
 /** Row `at` inside the join window [end − before, end + grace]. */
 function rowInWindow(row, endedMs, cfg) {
     var at = rowAtMs(row);
     if (at === null || endedMs === null) return false;
-    var grace = ((cfg && cfg.graceMinutes) || DEFAULT_GRACE_MINUTES) * MS_PER_MINUTE;
-    var beforeCfg = cfg ? cfg.rowWindowBeforeMinutes : undefined;
-    var before = (typeof beforeCfg === 'number' && beforeCfg >= 0
-        ? beforeCfg : DEFAULT_ROW_WINDOW_BEFORE_MINUTES) * MS_PER_MINUTE;
-    return at >= (endedMs - before) && at <= (endedMs + grace);
+    return at >= (endedMs - joinBeforeMs(cfg)) && at <= (endedMs + joinGraceMs(cfg));
 }
 
 /** Closest-to-run-end row inside the join window, or null. */

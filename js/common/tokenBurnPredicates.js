@@ -30,23 +30,19 @@
 'use strict';
 
 var evalFrame = require('./tokenBurnEval.js');
+// The strike-record builder + the P4b walk live in their own module (the
+// module-size ratchet); these aliases keep every call site untouched.
+var tokenBurnStrikeBuild = require('./tokenBurnStrikeBuild.js');
 
 var PREDICATE_ORDER = ['P1', 'P2', 'P3', 'P4a', 'P4b', 'P5', 'P6'];
-var DEFAULT_STRIKE_THRESHOLD = 2;
 
-function strikeThreshold(cfg) {
-    var n = cfg && cfg.strikeThreshold;
-    return (typeof n === 'number' && n >= 1) ? n : DEFAULT_STRIKE_THRESHOLD;
-}
+// Aliases (no behavior change, call sites untouched): the builder module owns
+// the strike-record shape + the P4b walk; this file owns the predicate logic.
+var strikeThreshold = tokenBurnStrikeBuild.strikeThreshold;
+var capFor = tokenBurnStrikeBuild.capFor;
+var makeStrike = tokenBurnStrikeBuild.makeStrike;
+var rowlessRunStrike = tokenBurnStrikeBuild.rowlessRunStrike;
 
-/** Spend cap per leg (predicates.md §0 config block); a leg without its
- * own cap (unknown leg) gets null — P5/P6 then never fire for it
- * (MINOR-1: the maxCap fallback used to fabricate unknown-leg strikes). */
-function capFor(cfg, legType) {
-    var caps = (cfg && cfg.caps) || {};
-    var cap = caps[String(legType)];
-    return (typeof cap === 'number' && cap > 0) ? cap : null;
-}
 
 // ── evidence probes (pure reads of the evidence map) ─────────────────────────
 
@@ -204,21 +200,35 @@ function issueNumberFor(keyFrame) {
     return keyFrame.number; // gh-N IS the issue; pr-N's ticket number is the PR
 }
 
+/** The P4 grace window in ms (cfg.graceMinutes, 15 min default). */
+function graceMsOf(cfg) {
+    return ((cfg && cfg.graceMinutes) || 15) * 60000;
+}
+
+/** The machine review verdict markers (cfg override, the verified defaults). */
+function markersOf(cfg) {
+    return (cfg && cfg.verdictCommentMarkers) ||
+        ['Automated PR Review Completed', 'Automated Code Review'];
+}
+
+/** The landing-evidence context: run window (+grace), markers, no landing yet. */
+function landingContext(obs, cfg) {
+    return {
+        startedMs: obs.startedMs,
+        markers: markersOf(cfg),
+        landedWindowEnd: obs.endedMs === null ? null : obs.endedMs + graceMsOf(cfg),
+        landed: false,
+        missing: []
+    };
+}
+
 /**
  * Landing evidence for one leg observation.
  * Returns { landed: bool, missing: [strings] } — missing lists EVERY absent
  * postcondition (the issue body carries the list verbatim).
  */
 function landingEvidence(legType, keyFrame, obs, evidence, cfg) {
-    var graceMs = ((cfg && cfg.graceMinutes) || 15) * 60000;
-    var ctx = {
-        startedMs: obs.startedMs,
-        markers: (cfg && cfg.verdictCommentMarkers) ||
-            ['Automated PR Review Completed', 'Automated Code Review'],
-        landedWindowEnd: obs.endedMs === null ? null : obs.endedMs + graceMs,
-        landed: false,
-        missing: []
-    };
+    var ctx = landingContext(obs, cfg);
     if (legType === 'dev') return devLanding(ctx, keyFrame, evidence, cfg);
     if (legType === 'review') return reviewLanding(ctx, keyFrame, evidence, cfg);
     if (legType === 'rework') return reworkLanding(ctx, keyFrame, evidence, cfg);
@@ -370,43 +380,6 @@ function applyVolumeViolations(obs, leg, cfg) {
     }
 }
 
-// ── strike assembly ──────────────────────────────────────────────────────────
-
-function runEvidenceOf(obs) {
-    return {
-        url: obs.url || null,
-        conclusion: obs.run ? obs.run.conclusion : null,
-        startedAt: obs.run ? obs.run.createdAt : null,
-        endedAt: obs.run ? obs.run.updatedAt : null,
-        durationMinutes: Math.round(obs.durationMinutes * 10) / 10
-    };
-}
-
-function makeStrike(keyFrame, predicate, legType, violating, cfg) {
-    var rows = [];
-    var missing = [];
-    var runs = [];
-    for (var i = 0; i < violating.length; i++) {
-        if (violating[i].row) rows.push(violating[i].row);
-        if (violating[i].missing && violating[i].missing.length > 0) {
-            for (var m = 0; m < violating[i].missing.length; m++) {
-                if (missing.indexOf(violating[i].missing[m]) === -1) missing.push(violating[i].missing[m]);
-            }
-        }
-        runs.push(runEvidenceOf(violating[i]));
-    }
-    return {
-        key: keyFrame.key,
-        legType: legType,
-        predicate: predicate,
-        streak: violating.length,
-        threshold: strikeThreshold(cfg),
-        runs: runs,
-        rows: rows,
-        missingPostconditions: missing
-    };
-}
-
 function hasViolation(obs, predicate) {
     return obs.violations && obs.violations.indexOf(predicate) !== -1;
 }
@@ -478,26 +451,6 @@ function emptySourceRowStrike(keyFrame, cfg) {
 /** P4b: key-level walk over ALL concluded runs — violation = rowless AND
  * older than grace; a run WITH a row resets; young rowless runs stop the
  * walk (their row may still land). */
-function rowlessRunStrike(keyFrame, cfg, nowMs) {
-    var threshold = strikeThreshold(cfg);
-    var grace = ((cfg && cfg.graceMinutes) || 15) * 60000;
-    var streak = 0;
-    var violating = [];
-    for (var i = keyFrame.runs.length - 1; i >= 0; i--) {
-        var obs = keyFrame.runs[i];
-        if (obs.row) break; // landing/reset: a row exists for this run
-        var ended = obs.endedMs;
-        if (ended !== null && nowMs !== null && nowMs !== undefined && ended + grace >= nowMs) {
-            break; // within grace — the row may still be landing
-        }
-        streak++;
-        violating.push(obs);
-    }
-    if (streak < threshold) return null;
-    violating.reverse();
-    return makeStrike(keyFrame, 'P4b', null, violating, cfg);
-}
-
 // ── main entry ───────────────────────────────────────────────────────────────
 
 function groupByLegType(observations) {
