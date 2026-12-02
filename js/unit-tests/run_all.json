@@ -258,6 +258,8 @@
         "js/unit-tests/test_tokenBurnDefenderEval.js",
         "js/unit-tests/test_tokenBurnDefenderPredicates.js",
         "js/unit-tests/test_tokenBurnDefenderReaction.js",
+        "js/unit-tests/test_tokenBurnAnalystContext.js",
+        "js/unit-tests/test_tokenBurnAnalystPost.js",
         "js/unit-tests/test_tokenUsageComment.js",        "js/unit-tests/test_toolchainSummary.js",
         "js/unit-tests/test_trackerFieldValue.js",
         "js/unit-tests/test_trackerHolder.js",
