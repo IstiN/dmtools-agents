@@ -45,13 +45,24 @@ function evalFrameKeyValid(key) {
 
 // ── key / row-key shapes ─────────────────────────────────────────────────────
 
-/** First whitespace token of the run display title (U2); null when absent. */
+/** The run key from the run display title. Contract U2: the title's FIRST
+ * whitespace token is the key («pr-1530 · review»). Tolerance for the
+ * dispatch-title formats that carry the key deeper («teammate: workflow
+ * dispatch # · pr-1573 review» — the factory lanes name their runs with a
+ * leg prefix): when the first token is not key-shaped, scan the tokens for
+ * the first gh-N/pr-N shaped one; null when neither — the run cannot join
+ * anything and is dropped downstream (keyKind returns null either way). */
 function keyOf(displayTitle) {
     var text = String(displayTitle == null ? '' : displayTitle).trim();
     if (!text) return null;
-    var space = text.indexOf(' ');
-    var token = space === -1 ? text : text.substring(0, space);
-    return token || null;
+    var tokens = text.split(/\s+/);
+    var first = tokens[0] || '';
+    if (/^(gh|pr)-\d+$/.test(first)) return first;
+    for (var i = 1; i < tokens.length; i++) {
+        var m = /^(gh|pr)-\d+$/.exec(tokens[i]);
+        if (m) return m[0];
+    }
+    return null;
 }
 
 /** 'gh-123' → 'issue' (dev legs arm on issues), 'pr-45' → 'pr', else null. */
