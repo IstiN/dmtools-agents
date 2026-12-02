@@ -52,6 +52,9 @@ var MAX_ANCHORS = 25;
 var MAX_REPORT_CHARS = 60000;
 
 var ciAnalystParams = require('./common/ciAnalystParams.js');
+// The four customParams/flag resolvers are DEDUPED here (identical copies in
+// the context pre-action and this post action — one canonical module).
+var tokenBurnAnalystResolve = require('./common/tokenBurnAnalystResolve.js');
 
 // ── customParams / response resolution (ciAnalystPost parity) ────────────────
 
@@ -60,18 +63,38 @@ function resolveCustomParams(params) {
     return ciAnalystParams.resolveCustomParams(params, typeof customParams !== 'undefined' ? customParams : undefined);
 }
 
-/** The pack's knob block (kit-lane contract: the workflow's canonical call
- *  shape and the per-agent patch route both land here — context parity). */
+/** The pack's knob block — the shared module's (both analyst packs resolve
+ *  their knobs through one canonical block reader). */
 function analystBlock(custom) {
-    var block = custom && custom.tokenBurnAnalyst;
-    return (block && typeof block === 'object') ? block : {};
+    return tokenBurnAnalystResolve.analystBlock(custom);
 }
 
-function resolveResponseText(params) {
+/** jobParams.response — the JSRunner workflow call shape. */
+function jobParamsResponseText(params) {
     if (params && params.jobParams && params.jobParams.response) return String(params.jobParams.response);
+    return '';
+}
+
+/** params.response — the flat call shape. */
+function paramsResponseText(params) {
     if (params && params.response) return String(params.response);
+    return '';
+}
+
+/** The injected `response` global (CliAgent realm). */
+function globalResponseText() {
     if (typeof response !== 'undefined' && response) return String(response);
     return '';
+}
+
+/** The strict-verdict carrier text: jobParams.response | params.response |
+ *  the injected `response` global | '' (first meaningful source wins). */
+function resolveResponseText(params) {
+    var fromJobParams = jobParamsResponseText(params);
+    if (fromJobParams) return fromJobParams;
+    var fromParams = paramsResponseText(params);
+    if (fromParams) return fromParams;
+    return globalResponseText();
 }
 
 /** Delegates to the shared module (identical normalization in the context pre-action). */
@@ -79,18 +102,9 @@ function normalizeDryRun(value) {
     return ciAnalystParams.normalizeDryRun(value);
 }
 
-/** dryRun: the knob block wins, legacy top-level falls back; NOTHING set
- *  defaults to true (context resolveDryRun parity — the safe direction). */
-function resolveDryRun(custom) {
-    var block = analystBlock(custom);
-    if (block && block.dryRun !== undefined && block.dryRun !== null && block.dryRun !== '') {
-        return normalizeDryRun(block.dryRun);
-    }
-    if (custom && custom.dryRun !== undefined && custom.dryRun !== null && custom.dryRun !== '') {
-        return normalizeDryRun(custom.dryRun);
-    }
-    return true;
-}
+/** dryRun resolution: the shared module (knob block wins, legacy falls back,
+ *  NOTHING set defaults to true — the safe direction). */
+var resolveDryRun = tokenBurnAnalystResolve.resolveDryRun;
 
 /** Owner gate — pack-local copy (normalizeEnabled, context pre-action parity;
  *  kept out of the shared ciAnalystParams module so the ci_analyst pack's
@@ -107,53 +121,17 @@ function resolveEnabled(custom) {
     return normalizeEnabled(custom ? custom.enabled : undefined);
 }
 
-/** machineAuthor: the workflow passes it on jobParams (the arming act's
- *  login); block / legacy customParams fall back (context parity). */
-function resolveMachineAuthor(params, custom) {
-    var p = (params && params.jobParams) || params || {};
-    if (p.machineAuthor !== undefined && p.machineAuthor !== null && String(p.machineAuthor) !== '') {
-        return String(p.machineAuthor).trim();
-    }
-    var block = analystBlock(custom);
-    if (block && block.machineAuthor) return String(block.machineAuthor).trim();
-    return custom && custom.machineAuthor ? String(custom.machineAuthor).trim() : '';
-}
+/** machineAuthor resolution: the shared module (jobParams win, block /
+ *  legacy customParams fall back — either may be absent -> ''). */
+var resolveMachineAuthor = tokenBurnAnalystResolve.resolveMachineAuthor;
 
-/** "owner/repo" | {repository|repo|full_name:"owner/repo"} | "" -> {owner, repo} (either may stay null). */
-function resolveOwnerRepo(targetRepository) {
-    /** Pull the "owner/repo" text out of a string or object form. */
-    function repoTextFrom(raw) {
-        if (raw && typeof raw === 'object') {
-            return String(raw.repository || raw.repo || raw.full_name || '').trim();
-        }
-        return raw ? String(raw).trim() : '';
-    }
-    /** Split on the first inner slash; either side may stay null. */
-    function splitOwnerRepo(text) {
-        var slash = text.indexOf('/');
-        if (slash <= 0 || slash >= text.length - 1) return { owner: null, repo: null };
-        return { owner: text.slice(0, slash), repo: text.slice(slash + 1) };
-    }
-    return splitOwnerRepo(repoTextFrom(targetRepository));
-}
+/** owner/repo from the legacy targetRepository customParam — the shared module. */
+var resolveOwnerRepo = tokenBurnAnalystResolve.resolveOwnerRepo;
 
-/** owner/repo for the writes: jobParams.repo ('owner/name', the workflow
- *  contract) wins over the legacy targetRepository customParam; absent ->
- *  unbound calls and the runtime's configured repo applies (ciAnalystPost
- *  parity; context resolveRepoCfg copy). */
-function resolveRepoCfg(params, custom) {
-    var p = (params && params.jobParams) || params || {};
-    if (p.repo && String(p.repo).indexOf('/') > 0) {
-        var parts = String(p.repo).split('/');
-        return { owner: parts[0], repo: parts.slice(1).join('/'), repository: String(p.repo) };
-    }
-    var fromCustom = resolveOwnerRepo(custom ? custom.targetRepository : '');
-    return {
-        owner: fromCustom.owner || '',
-        repo: fromCustom.repo || '',
-        repository: fromCustom.owner && fromCustom.repo ? fromCustom.owner + '/' + fromCustom.repo : ''
-    };
-}
+/** owner/repo for the writes: the shared module (jobParams.repo wins over
+ *  the legacy targetRepository customParam; absent -> unbound calls and the
+ *  runtime's configured repo applies). */
+var resolveRepoCfg = tokenBurnAnalystResolve.resolveRepoCfg;
 
 // ── verdict parsing (tolerant; ciAnalystPost scan pattern, analyst contract) ──
 
@@ -167,21 +145,55 @@ function resolveVerdictClass(parsed) {
 }
 
 /** Normalized shape row: cause off-vocabulary degrades to 'unknown' (never dropped). */
-function normalizeShape(raw) {
-    var shape = raw && typeof raw === 'object' ? raw : {};
-    var cause = String(shape.cause || '').trim();
-    var keys = Object.prototype.toString.call(shape.keys) === '[object Array]' ? shape.keys : [];
+/** The reliable array check (no Node APIs; cross-realm safe). */
+function isArrayValue(value) {
+    return Object.prototype.toString.call(value) === '[object Array]';
+}
+
+/** Raw shapes[].keys -> trimmed, deduped, first-seen key names. */
+function shapeKeyNames(shape) {
+    var keys = isArrayValue(shape.keys) ? shape.keys : [];
     var keyNames = [];
     for (var i = 0; i < keys.length; i++) {
         var k = String(keys[i] || '').trim();
         if (k && keyNames.indexOf(k) === -1) keyNames.push(k);
     }
+    return keyNames;
+}
+
+/** The cause class; anything outside the contract degrades to 'unknown'. */
+function shapeCauseClass(shape) {
+    var cause = String(shape.cause || '').trim();
+    return CAUSE_CLASSES.indexOf(cause) !== -1 ? cause : 'unknown';
+}
+
+function normalizeShape(raw) {
+    var shape = raw && typeof raw === 'object' ? raw : {};
     return {
         shape: String(shape.shape || '').trim(),
-        keys: keyNames,
-        cause: CAUSE_CLASSES.indexOf(cause) !== -1 ? cause : 'unknown',
+        keys: shapeKeyNames(shape),
+        cause: shapeCauseClass(shape),
         evidence: String(shape.evidence || '').trim()
     };
+}
+
+/** Raw parsed.shapes -> normalizeShape per entry ([] when absent/not an array). */
+function arrayOfNormalized(parsed) {
+    var shapes = isArrayValue(parsed && parsed.shapes) ? parsed.shapes : [];
+    var normalized = [];
+    for (var s = 0; s < shapes.length; s++) normalized.push(normalizeShape(shapes[s]));
+    return normalized;
+}
+
+/** Raw parsed.stopActions -> trimmed non-empty strings (order preserved). */
+function trimmedStopActions(parsed) {
+    var stopActions = isArrayValue(parsed && parsed.stopActions) ? parsed.stopActions : [];
+    var actions = [];
+    for (var a = 0; a < stopActions.length; a++) {
+        var action = String(stopActions[a] || '').trim();
+        if (action) actions.push(action);
+    }
+    return actions;
 }
 
 /** First single-line strict JSON object in the response that carries an
@@ -203,26 +215,17 @@ function parseVerdict(responseText) {
         }
         return stripped;
     }
-    /** Build the verdict object from a parsed strict-JSON line (null if no contract class). */
+    /** Verdict object from a parsed strict-JSON line (null if no contract class). */
     function verdictFromParsed(parsed, lineNumber) {
         var verdictClass = resolveVerdictClass(parsed);
         if (verdictClass === null) return null;
-        var shapes = Object.prototype.toString.call(parsed.shapes) === '[object Array]' ? parsed.shapes : [];
-        var stopActions = Object.prototype.toString.call(parsed.stopActions) === '[object Array]' ? parsed.stopActions : [];
-        var actions = [];
-        for (var a = 0; a < stopActions.length; a++) {
-            var action = String(stopActions[a] || '').trim();
-            if (action) actions.push(action);
-        }
-        var normalized = [];
-        for (var s = 0; s < shapes.length; s++) normalized.push(normalizeShape(shapes[s]));
         var spend = (parsed.spend && typeof parsed.spend === 'object' &&
-            Object.prototype.toString.call(parsed.spend) !== '[object Array]') ? parsed.spend : {};
+            !isArrayValue(parsed.spend)) ? parsed.spend : {};
         return {
             verdict: verdictClass,
-            shapes: normalized,
+            shapes: arrayOfNormalized(parsed),
             spend: spend,
-            stopActions: actions,
+            stopActions: trimmedStopActions(parsed),
             summary: typeof parsed.summary === 'string' ? parsed.summary : '',
             line: lineNumber
         };
@@ -244,42 +247,71 @@ function parseVerdict(responseText) {
 
 // ── staged context (the preJS dossier — filed issues + containment) ──────────
 
-/** Parse the staged dossier JSON (best effort — a broken context degrades to
- *  an empty one: the report then embeds in the result record instead of a
- *  comment target that does not exist). */
-function parseContext(contextPath) {
-    var empty = { filedIssues: [], agentSkipOnAnchor: {}, anchorPr: {}, keys: [] };
-    if (!contextPath) return empty;
-    var raw;
+/** The empty dossier (broken/absent context degrades to it: the report then
+ *  embeds in the result record instead of a comment target that does not exist). */
+function emptyContext() {
+    return { filedIssues: [], agentSkipOnAnchor: {}, anchorPr: {}, keys: [] };
+}
+
+/** file_read wrapper: '' on absence AND on throw (best effort, loud reason). */
+function tryReadContext(contextPath) {
     try {
-        raw = file_read({ path: contextPath });
+        var raw = file_read({ path: contextPath });
+        return raw ? String(raw) : '';
     } catch (readErr) {
         console.error('token_burn_analyst: dossier read failed (' + readErr + ') — no comment targets');
-        return empty;
+        return '';
     }
-    if (!raw) return empty;
+}
+
+/** The containment block; {} when absent/malformed. */
+function containmentOf(parsed) {
+    return (parsed.containment && typeof parsed.containment === 'object') ? parsed.containment : {};
+}
+
+/** A containment map field (agentSkipOnAnchor / anchorPr); {} when malformed. */
+function containmentField(containment, name) {
+    var value = containment ? containment[name] : undefined;
+    return (value && typeof value === 'object') ? value : {};
+}
+
+/** filedIssues from the containment block ([] when absent/not an array). */
+function contextFiledIssues(containment) {
+    return isArrayValue(containment.filedIssues) ? containment.filedIssues : [];
+}
+
+/** struck keys from the dossier's strikeFamily ([] for array/garbage forms). */
+function contextKeys(parsed) {
+    var family = (parsed || {}).strikeFamily;
+    if (!family || isArrayValue(family)) return [];
+    return isArrayValue(family.keys) ? family.keys : [];
+}
+
+/** The dossier shape from parsed JSON (garbage-tolerant). */
+function contextFromParsed(parsed) {
+    if (!parsed || typeof parsed !== 'object') return emptyContext();
+    var containment = containmentOf(parsed);
+    return {
+        filedIssues: contextFiledIssues(containment),
+        agentSkipOnAnchor: containmentField(containment, 'agentSkipOnAnchor'),
+        anchorPr: containmentField(containment, 'anchorPr'),
+        keys: contextKeys(parsed)
+    };
+}
+
+/** Parse the staged dossier JSON (best effort — see emptyContext). */
+function parseContext(contextPath) {
+    if (!contextPath) return emptyContext();
+    var raw = tryReadContext(contextPath);
+    if (!raw) return emptyContext();
     var parsed;
     try {
-        parsed = JSON.parse(String(raw));
+        parsed = JSON.parse(raw);
     } catch (e) {
         console.error('token_burn_analyst: dossier is not parsable JSON — no comment targets');
-        return empty;
+        return emptyContext();
     }
-    if (!parsed || typeof parsed !== 'object') return empty;
-    var containment = (parsed.containment && typeof parsed.containment === 'object') ? parsed.containment : {};
-    var filed = Object.prototype.toString.call(containment.filedIssues) === '[object Array]'
-        ? containment.filedIssues : [];
-    var keys = Object.prototype.toString.call(parsed.strikeFamily) === '[object Array]' ? []
-        : (parsed.strikeFamily && parsed.strikeFamily.keys &&
-            Object.prototype.toString.call(parsed.strikeFamily.keys) === '[object Array]')
-            ? parsed.strikeFamily.keys : [];
-    return {
-        filedIssues: filed,
-        agentSkipOnAnchor: (containment.agentSkipOnAnchor && typeof containment.agentSkipOnAnchor === 'object')
-            ? containment.agentSkipOnAnchor : {},
-        anchorPr: (containment.anchorPr && typeof containment.anchorPr === 'object') ? containment.anchorPr : {},
-        keys: keys
-    };
+    return contextFromParsed(parsed);
 }
 
 /** Filed [token-burn] issue numbers from the staged dossier (numeric only). */
@@ -308,6 +340,26 @@ function anchorNumberFromKey(key) {
     return m ? parseInt(m[1], 10) : null;
 }
 
+/** One candidate anchor into the list: null/NaN/dupes skipped, cap enforced. */
+function pushAnchorNumber(numbers, number) {
+    if (number === null || number === undefined) return;
+    if (isNaN(number) || numbers.indexOf(number) !== -1) return;
+    if (numbers.length >= MAX_ANCHORS) return;
+    numbers.push(number);
+}
+
+/** The family's key anchors + every verdict shape key (first-seen order). */
+function shapeKeySources(verdict, context) {
+    var keySources = (context && context.keys ? context.keys : []).slice(0);
+    for (var s = 0; s < verdict.shapes.length; s++) {
+        var keys = verdict.shapes[s].keys;
+        for (var k = 0; k < keys.length; k++) {
+            if (keySources.indexOf(keys[k]) === -1) keySources.push(keys[k]);
+        }
+    }
+    return keySources;
+}
+
 /**
  * Suppression anchors for an active-burn verdict: every anchor named in
  * stopActions ('gh-999 — agent:skip on anchor #999'); when stopActions name
@@ -316,24 +368,14 @@ function anchorNumberFromKey(key) {
  */
 function anchorNumbersFor(verdict, context) {
     var numbers = [];
-    function push(number) {
-        if (number === null || number === undefined) return;
-        if (isNaN(number) || numbers.indexOf(number) !== -1) return;
-        if (numbers.length >= MAX_ANCHORS) return;
-        numbers.push(number);
-    }
     for (var a = 0; a < verdict.stopActions.length; a++) {
-        push(anchorNumberFromAction(verdict.stopActions[a]));
+        pushAnchorNumber(numbers, anchorNumberFromAction(verdict.stopActions[a]));
     }
     if (numbers.length === 0) {
-        var keySources = (context && context.keys ? context.keys : []).slice(0);
-        for (var s = 0; s < verdict.shapes.length; s++) {
-            var keys = verdict.shapes[s].keys;
-            for (var k = 0; k < keys.length; k++) {
-                if (keySources.indexOf(keys[k]) === -1) keySources.push(keys[k]);
-            }
+        var keySources = shapeKeySources(verdict, context);
+        for (var i = 0; i < keySources.length; i++) {
+            pushAnchorNumber(numbers, anchorNumberFromKey(keySources[i]));
         }
-        for (var i = 0; i < keySources.length; i++) push(anchorNumberFromKey(keySources[i]));
     }
     return numbers;
 }
@@ -381,8 +423,8 @@ function reportBelowVerdict(responseText) {
     return report;
 }
 
-/** Comment body: dedup marker + verdict header + shapes + the full report. */
-function buildCommentBody(verdict, responseText) {
+/** Comment body pieces: dedup marker + verdict header + summary block. */
+function verdictHeaderLines(verdict) {
     var lines = [];
     lines.push(MARKER_PREFIX + verdictHash(JSON.stringify(verdict)) + MARKER_SUFFIX);
     lines.push('## Token-burn analyst verdict: `' + verdict.verdict + '`');
@@ -391,12 +433,25 @@ function buildCommentBody(verdict, responseText) {
         lines.push(verdict.summary);
         lines.push('');
     }
+    return lines;
+}
+
+/** One bullet per verdict shape, then a blank line when any were written. */
+function verdictShapeLines(verdict) {
+    var lines = [];
     for (var s = 0; s < verdict.shapes.length; s++) {
         var shape = verdict.shapes[s];
         lines.push('- **' + (shape.shape || 'unshaped') + '** (' + shape.cause + '): ' +
             shape.keys.join(', ') + (shape.evidence ? ' — ' + shape.evidence : ''));
     }
     if (verdict.shapes.length > 0) lines.push('');
+    return lines;
+}
+
+/** The per-verdict-class notice lines (clean = closing rationale, contained
+ *  = triage routing). */
+function verdictNoticeLines(verdict) {
+    var lines = [];
     if (verdict.verdict === 'clean') {
         lines.push('_Noise verdict — closing rationale for the humans. This issue is NOT closed by the analyst; humans close._');
         lines.push('');
@@ -405,6 +460,12 @@ function buildCommentBody(verdict, responseText) {
         lines.push('_The machinery already tripped; this report routes the triage (repair vs escalation vs close)._');
         lines.push('');
     }
+    return lines;
+}
+
+/** The report below the verdict line, fenced (absent report -> no block). */
+function reportLines(responseText) {
+    var lines = [];
     var report = reportBelowVerdict(responseText);
     if (report) {
         lines.push('---');
@@ -412,9 +473,40 @@ function buildCommentBody(verdict, responseText) {
         lines.push(report);
         lines.push('');
     }
+    return lines;
+}
+
+/** Comment body: dedup marker + verdict header + shapes + the full report. */
+function buildCommentBody(verdict, responseText) {
+    var lines = verdictHeaderLines(verdict);
+    lines = lines.concat(verdictShapeLines(verdict));
+    lines = lines.concat(verdictNoticeLines(verdict));
+    lines = lines.concat(reportLines(responseText));
     lines.push('---');
     lines.push('<sub>Posted by the token_burn_analyst agent leg. The analyst never assigns and never closes.</sub>');
     return lines.join('\n');
+}
+
+/** True when one existing comment carries the marker. */
+function commentCarriesMarker(comment, marker) {
+    var text = String((comment || {}).body || (comment || {}).text || '');
+    return text.indexOf(marker) !== -1;
+}
+
+/** First comment in the list carrying the marker (order preserved). */
+function markerInComments(list, marker) {
+    for (var i = 0; i < list.length; i++) {
+        if (commentCarriesMarker(list[i], marker)) return true;
+    }
+    return false;
+}
+
+/** Comment list out of the read payload: an array as-is, an object through
+ *  mcpCommentList ({items} / {comments} shapes), anything else []. */
+function commentListFromPayload(res) {
+    if (isArrayValue(res)) return res;
+    if (res && typeof res === 'object') return mcpCommentList(res);
+    return [];
 }
 
 /** True when a comment carrying the same verdict marker already sits on the
@@ -428,18 +520,7 @@ function commentAlreadyPosted(ownerRepo, number, marker) {
             repository: ownerRepo.repo || '',
             pullRequestId: String(number)
         });
-        var list = [];
-        if (Object.prototype.toString.call(res) === '[object Array]') {
-            list = res;
-        } else if (res && typeof res === 'object') {
-            list = mcpCommentList(res);
-        }
-        for (var i = 0; i < list.length; i++) {
-            var comment = list[i] || {};
-            var text = String(comment.body || comment.text || '');
-            if (text.indexOf(marker) !== -1) return true;
-        }
-        return false;
+        return markerInComments(commentListFromPayload(res), marker);
     } catch (e) {
         console.error('token_burn_analyst: dedup read failed for #' + number + ' (' + e + ') — posting anyway');
         return false;
@@ -504,6 +585,66 @@ function labelAnchorWithSkip(ownerRepo, number, result) {
 
 // ── action ───────────────────────────────────────────────────────────────────
 
+/** The verdict summary/spend ride on the result record (parsed verdicts only). */
+function applyVerdictSummary(result, verdict) {
+    if (!verdict) return;
+    result.summary = verdict.summary;
+    result.spend = verdict.spend;
+}
+
+/** OWNER/REPO comment args (workspace/repository naming dies on writes). */
+function commentArgs(ownerRepo, number, body) {
+    var args = {};
+    if (ownerRepo.owner) args.owner = ownerRepo.owner;
+    if (ownerRepo.repo) args.repo = ownerRepo.repo;
+    args.pullRequestId = String(number);
+    args.body = body;
+    return args;
+}
+
+/** Report onto ONE filed issue: marker dedup first, then the candidate
+ *  comment chain; every outcome is recorded on the result record. */
+function postReportToOneTarget(ownerRepo, number, verdict, verdictClass, body, result) {
+    var marker = MARKER_PREFIX + verdictHash(JSON.stringify(verdict)) + MARKER_SUFFIX;
+    if (commentAlreadyPosted(ownerRepo, number, marker)) {
+        result.commentSkippedDuplicates.push(number);
+        return;
+    }
+    var posted = postIssueComment(commentArgs(ownerRepo, number, body));
+    if (posted.via === null) {
+        result.commentErrors.push('#' + number + ': ' + posted.error);
+        console.error('token_burn_analyst: all comment candidates failed for #' + number + ' (' + posted.error + ')');
+    } else {
+        result.commentsPosted.push(number);
+        result.commentVia = posted.via;
+        console.log('token_burn_analyst: report commented onto #' + number + ' (verdict ' + verdictClass + ', via ' + posted.via + ')');
+    }
+}
+
+/** agent:skip stamped on every active-burn anchor (verdict -> stopActions). */
+function stampActiveBurnAnchors(ownerRepo, verdict, context, result) {
+    if (verdict.verdict !== 'active-burn') return;
+    var anchors = anchorNumbersFor(verdict, context);
+    result.stopAnchors = anchors;
+    for (var a = 0; a < anchors.length; a++) {
+        labelAnchorWithSkip(ownerRepo, anchors[a], result);
+    }
+}
+
+/** LOUD arming guard: the arming route (contained + tracked-file) with no
+ *  machineAuthor would strand a repairable family — fail BEFORE any call. */
+function guardArmingMachineAuthor(arming, machineAuthor, result, writeResult) {
+    if (!arming) return;
+    result.machineAuthor = machineAuthor;
+    if (machineAuthor !== '') return;
+    result.success = false;
+    result.machineAuthorMissing = true;
+    result.error = 'arming route (contained + tracked-file) requires customParams.machineAuthor — assignment is the repair-leg arming act; refusing a silent unarmable route';
+    console.error('token_burn_analyst: ' + result.error);
+    writeResult();
+    throw new Error('token_burn_analyst: ' + result.error);
+}
+
 function action(params) {
     var custom = resolveCustomParams(params);
     var responseText = resolveResponseText(params);
@@ -535,10 +676,7 @@ function action(params) {
         commentErrors: [],
         reportEmbedded: false
     };
-    if (verdict) {
-        result.summary = verdict.summary;
-        result.spend = verdict.spend;
-    }
+    applyVerdictSummary(result, verdict);
 
     function writeResult() {
         file_write({ path: ANALYST_RESULT_TARGET, content: JSON.stringify(result, null, 2) + '\n' });
@@ -556,28 +694,10 @@ function action(params) {
         return true;
     }
 
-    // LOUD guard: the arming route (contained + tracked-file) with no
-    // machineAuthor would strand a repairable family — fail BEFORE any call.
     var machineAuthor = resolveMachineAuthor(params, custom);
-    if (arming) {
-        result.machineAuthor = machineAuthor;
-        if (machineAuthor === '') {
-            result.success = false;
-            result.machineAuthorMissing = true;
-            result.error = 'arming route (contained + tracked-file) requires customParams.machineAuthor — assignment is the repair-leg arming act; refusing a silent unarmable route';
-            console.error('token_burn_analyst: ' + result.error);
-            writeResult();
-            throw new Error('token_burn_analyst: ' + result.error);
-        }
-    }
+    guardArmingMachineAuthor(arming, machineAuthor, result, writeResult);
 
-    if (verdictClass === 'active-burn') {
-        var anchors = anchorNumbersFor(verdict, context);
-        result.stopAnchors = anchors;
-        for (var a = 0; a < anchors.length; a++) {
-            labelAnchorWithSkip(ownerRepo, anchors[a], result);
-        }
-    }
+    stampActiveBurnAnchors(ownerRepo, verdict, context, result);
 
     var targets = filedIssueNumbers(context);
     if (targets.length === 0) {
@@ -586,26 +706,7 @@ function action(params) {
     }
     var body = buildCommentBody(verdict, responseText);
     for (var t = 0; t < targets.length; t++) {
-        var number = targets[t];
-        var marker = MARKER_PREFIX + verdictHash(JSON.stringify(verdict)) + MARKER_SUFFIX;
-        if (commentAlreadyPosted(ownerRepo, number, marker)) {
-            result.commentSkippedDuplicates.push(number);
-            continue;
-        }
-        var args = {};
-        if (ownerRepo.owner) args.owner = ownerRepo.owner;
-        if (ownerRepo.repo) args.repo = ownerRepo.repo;
-        args.pullRequestId = String(number);
-        args.body = body;
-        var posted = postIssueComment(args);
-        if (posted.via === null) {
-            result.commentErrors.push('#' + number + ': ' + posted.error);
-            console.error('token_burn_analyst: all comment candidates failed for #' + number + ' (' + posted.error + ')');
-        } else {
-            result.commentsPosted.push(number);
-            result.commentVia = posted.via;
-            console.log('token_burn_analyst: report commented onto #' + number + ' (verdict ' + verdictClass + ', via ' + posted.via + ')');
-        }
+        postReportToOneTarget(ownerRepo, targets[t], verdict, verdictClass, body, result);
     }
 
     writeResult();
@@ -638,6 +739,7 @@ if (typeof module !== 'undefined' && module.exports) {
         routesArming: routesArming,
         verdictHash: verdictHash,
         buildCommentBody: buildCommentBody,
+        commentAlreadyPosted: commentAlreadyPosted,
         reportBelowVerdict: reportBelowVerdict,
         ANALYST_RESULT_TARGET: ANALYST_RESULT_TARGET,
         ANALYST_CONTEXT_TARGET: ANALYST_CONTEXT_TARGET,

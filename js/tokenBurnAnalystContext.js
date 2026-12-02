@@ -58,6 +58,9 @@ var MAX_EVIDENCE_PER_LIST = 5;
 
 var ciAnalystParams = require('./common/ciAnalystParams.js');
 var tokenBurnIo = require('./common/tokenBurnIo.js');
+// The four customParams/flag resolvers are DEDUPED here (identical copies in
+// the post action and this pre-action — one canonical module).
+var tokenBurnAnalystResolve = require('./common/tokenBurnAnalystResolve.js');
 
 // ── customParams / flag resolution (ciAnalyst parity + kit-lane contract) ────
 
@@ -67,11 +70,10 @@ function resolveCustomParams(params) {
     return ciAnalystParams.resolveCustomParams(params, typeof customParams !== 'undefined' ? customParams : undefined);
 }
 
-/** The pack's knob block (tokenBurnDefender block parity — the per-agent
- *  patch route and the workflow's canonical call shape both land here). */
+/** The pack's knob block — the shared module's (both analyst packs resolve
+ *  their knobs through one canonical block reader). */
 function analystBlock(custom) {
-    var block = custom && custom.tokenBurnAnalyst;
-    return (block && typeof block === 'object') ? block : {};
+    return tokenBurnAnalystResolve.analystBlock(custom);
 }
 
 /** dryRun arrives as a boolean or a string flag — delegates to the shared module. */
@@ -79,18 +81,9 @@ function normalizeDryRun(value) {
     return ciAnalystParams.normalizeDryRun(value);
 }
 
-/** dryRun: the knob block wins, legacy top-level falls back; NOTHING set
- *  defaults to true (the safe direction — report only). */
-function resolveDryRun(custom) {
-    var block = analystBlock(custom);
-    if (block && block.dryRun !== undefined && block.dryRun !== null && block.dryRun !== '') {
-        return normalizeDryRun(block.dryRun);
-    }
-    if (custom && custom.dryRun !== undefined && custom.dryRun !== null && custom.dryRun !== '') {
-        return normalizeDryRun(custom.dryRun);
-    }
-    return true;
-}
+/** dryRun resolution: the shared module (knob block wins, legacy falls back,
+ *  NOTHING set defaults to true — the safe direction). */
+var resolveDryRun = tokenBurnAnalystResolve.resolveDryRun;
 
 /** The owner gate: the pack is structurally inert unless enabled is exactly
  *  true (boolean or the string flag; knob block wins over legacy top-level).
@@ -108,53 +101,18 @@ function resolveEnabled(custom) {
     return normalizeEnabled(custom ? custom.enabled : undefined);
 }
 
-/** machineAuthor: the workflow passes it on jobParams; block / legacy
- *  customParams fall back (either may be absent -> ''). */
-function resolveMachineAuthor(params, custom) {
-    var p = (params && params.jobParams) || params || {};
-    if (p.machineAuthor !== undefined && p.machineAuthor !== null && String(p.machineAuthor) !== '') {
-        return String(p.machineAuthor).trim();
-    }
-    var block = analystBlock(custom);
-    if (block && block.machineAuthor) return String(block.machineAuthor).trim();
-    return custom && custom.machineAuthor ? String(custom.machineAuthor).trim() : '';
-}
+/** machineAuthor resolution: the shared module (jobParams win, block /
+ *  legacy customParams fall back — either may be absent -> ''). */
+var resolveMachineAuthor = tokenBurnAnalystResolve.resolveMachineAuthor;
 
-/** owner/repo for the evidence reads: jobParams.repo ('owner/name', the
- *  workflow contract) wins over the legacy targetRepository customParam;
- *  absent -> unbound reads (tokenBurnIo read bridges fail open) and the
- *  runtime's configured repo applies (ciAnalystPost parity). */
-function resolveRepoCfg(params, custom) {
-    var p = (params && params.jobParams) || params || {};
-    if (p.repo && String(p.repo).indexOf('/') > 0) {
-        var parts = String(p.repo).split('/');
-        return { owner: parts[0], repo: parts.slice(1).join('/'), repository: String(p.repo) };
-    }
-    var fromCustom = resolveOwnerRepo(custom ? custom.targetRepository : '');
-    return {
-        owner: fromCustom.owner || '',
-        repo: fromCustom.repo || '',
-        repository: fromCustom.owner && fromCustom.repo ? fromCustom.owner + '/' + fromCustom.repo : ''
-    };
-}
+/** owner/repo for the evidence reads: the shared module (jobParams.repo wins
+ *  over the legacy targetRepository customParam; absent -> unbound reads
+ *  (tokenBurnIo read bridges fail open) and the runtime's configured repo
+ *  applies). */
+var resolveRepoCfg = tokenBurnAnalystResolve.resolveRepoCfg;
 
-/** "owner/repo" | {repository|repo|full_name:"owner/repo"} | "" -> {owner, repo} (ciAnalystPost parity). */
-function resolveOwnerRepo(targetRepository) {
-    /** Pull the "owner/repo" text out of a string or object form. */
-    function repoTextFrom(raw) {
-        if (raw && typeof raw === 'object') {
-            return String(raw.repository || raw.repo || raw.full_name || '').trim();
-        }
-        return raw ? String(raw).trim() : '';
-    }
-    /** Split on the first inner slash; either side may stay null. */
-    function splitOwnerRepo(text) {
-        var slash = text.indexOf('/');
-        if (slash <= 0 || slash >= text.length - 1) return { owner: null, repo: null };
-        return { owner: text.slice(0, slash), repo: text.slice(slash + 1) };
-    }
-    return splitOwnerRepo(repoTextFrom(targetRepository));
-}
+/** owner/repo from the legacy targetRepository customParam — the shared module. */
+var resolveOwnerRepo = tokenBurnAnalystResolve.resolveOwnerRepo;
 
 // ── verdict read (ciAnalystContext readContextFile parity) ───────────────────
 

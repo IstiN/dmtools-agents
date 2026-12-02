@@ -28,7 +28,8 @@ function realCommon() {
     return {
         'mcpParse': mcpParse,
         './common/mcpParse.js': mcpParse,
-        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse }))
+        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse })),
+        './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({}))
     };
 }
 
@@ -563,5 +564,148 @@ suite('tokenBurnAnalystPost.action: unbound repo + comment candidate chain', fun
             }
         }
         assert.equal(result.commentVia, 'github_add_issue_comment');
+    });
+});
+
+// ── response resolution (jobParams | params | global | '') ───────────────────
+
+suite('tokenBurnAnalystPost.resolveResponseText: source chain', function () {
+    test('jobParams.response wins; flat params.response is the next source', function () {
+        var mod = loadPost();
+        assert.equal(mod.resolveResponseText({ jobParams: { response: 'from jobParams' }, response: 'flat' }), 'from jobParams');
+        assert.equal(mod.resolveResponseText({ response: 'flat' }), 'flat');
+        assert.equal(mod.resolveResponseText({ jobParams: {} , response: 'flat' }), 'flat');
+    });
+
+    test('the injected response global is the last source; absent everywhere -> ""', function () {
+        var withGlobal = loadModule('js/tokenBurnAnalystPost.js', packRequire(), { response: 'global text' });
+        assert.equal(withGlobal.resolveResponseText(undefined), 'global text');
+        assert.equal(withGlobal.resolveResponseText({}), 'global text');
+        var mod = loadPost();
+        assert.equal(mod.resolveResponseText(undefined), '');
+        assert.equal(mod.resolveResponseText(null), '');
+        assert.equal(mod.resolveResponseText({}), '');
+        assert.equal(mod.resolveResponseText({ jobParams: {}, response: '' }), '');
+    });
+});
+
+// ── shared resolver contract (js/common/tokenBurnAnalystResolve.js) ──────────
+
+suite('tokenBurnAnalystPost: shared resolver contract (deduped module)', function () {
+    test('resolveOwnerRepo: object forms (repository | repo | full_name) and strings', function () {
+        var mod = loadPost();
+        assert.deepEqual(mod.resolveOwnerRepo({ repository: 'o1/r1' }), { owner: 'o1', repo: 'r1' });
+        assert.deepEqual(mod.resolveOwnerRepo({ repo: 'o2/r2' }), { owner: 'o2', repo: 'r2' });
+        assert.deepEqual(mod.resolveOwnerRepo({ full_name: 'o3/r3' }), { owner: 'o3', repo: 'r3' });
+        assert.deepEqual(mod.resolveOwnerRepo({}), { owner: null, repo: null });
+        assert.deepEqual(mod.resolveOwnerRepo('o/r'), { owner: 'o', repo: 'r' });
+        assert.deepEqual(mod.resolveOwnerRepo('justname'), { owner: null, repo: null });
+        assert.deepEqual(mod.resolveOwnerRepo('/leading'), { owner: null, repo: null });
+        assert.deepEqual(mod.resolveOwnerRepo('trailing/'), { owner: null, repo: null });
+        assert.deepEqual(mod.resolveOwnerRepo(''), { owner: null, repo: null });
+        assert.deepEqual(mod.resolveOwnerRepo(undefined), { owner: null, repo: null });
+    });
+
+    test('resolveRepoCfg: jobParams.repo wins incl. deep names; legacy targetRepository falls back', function () {
+        var mod = loadPost();
+        assert.deepEqual(mod.resolveRepoCfg({ jobParams: { repo: 'acme/deep/repo' } }, {}), { owner: 'acme', repo: 'deep/repo', repository: 'acme/deep/repo' });
+        assert.deepEqual(
+            mod.resolveRepoCfg({ jobParams: {} }, { targetRepository: { repo: 'o/legacy' } }),
+            { owner: 'o', repo: 'legacy', repository: 'o/legacy' });
+        assert.deepEqual(mod.resolveRepoCfg({}, {}), { owner: '', repo: '', repository: '' });
+        assert.deepEqual(mod.resolveRepoCfg(undefined, undefined), { owner: '', repo: '', repository: '' });
+        assert.deepEqual(mod.resolveRepoCfg({ jobParams: { repo: 'noslash' } }, { targetRepository: 'o/l' }),
+            { owner: 'o', repo: 'l', repository: 'o/l' });
+    });
+
+    test('resolveMachineAuthor: present-but-blank jobParams still beats the fallbacks', function () {
+        var mod = loadPost();
+        // blank-but-present jobParams wins over the block (trim-to-'' precedence)
+        assert.equal(mod.resolveMachineAuthor({ jobParams: { machineAuthor: '   ' } }, { tokenBurnAnalyst: { machineAuthor: 'block-login' } }), '');
+        assert.equal(mod.resolveMachineAuthor({ jobParams: { machineAuthor: null } }, { tokenBurnAnalyst: { machineAuthor: 'block-login' } }), 'block-login');
+        assert.equal(mod.resolveMachineAuthor({ jobParams: { machineAuthor: ' jp ' } }, {}), 'jp');
+        assert.equal(mod.resolveMachineAuthor({}, { tokenBurnAnalyst: { machineAuthor: 'block-login' } }), 'block-login');
+        assert.equal(mod.resolveMachineAuthor({}, { machineAuthor: 'legacy-login' }), 'legacy-login');
+        assert.equal(mod.resolveMachineAuthor({}, { machineAuthor: ' legacy ' }), 'legacy');
+        assert.equal(mod.resolveMachineAuthor(undefined, undefined), '');
+        assert.equal(mod.resolveMachineAuthor({ jobParams: {} }, {}), '');
+    });
+
+    test('resolveDryRun: knob block wins, legacy falls back, NOTHING set defaults true', function () {
+        var mod = loadPost();
+        assert.equal(mod.resolveDryRun({ tokenBurnAnalyst: { dryRun: false } }), false);
+        assert.equal(mod.resolveDryRun({ tokenBurnAnalyst: { dryRun: 'false' } }), false);
+        assert.equal(mod.resolveDryRun({ tokenBurnAnalyst: {}, dryRun: false }), false);
+        assert.equal(mod.resolveDryRun({ tokenBurnAnalyst: { dryRun: '' }, dryRun: false }), false);
+        assert.equal(mod.resolveDryRun({}), true);
+        assert.equal(mod.resolveDryRun(undefined), true);
+    });
+});
+
+// ── dedup read payload shapes (mcpCommentList parity) ────────────────────────
+
+suite('tokenBurnAnalystPost.commentAlreadyPosted: payload shapes', function () {
+    test('array payload, {items}, {comments} and junk payloads all resolve', function () {
+        var marker = '<!-- token-burn-analyst: deadbeef -->';
+        var ownerRepo = { owner: 'acme', repo: 'acme-org' };
+
+        function modWith(payload) {
+            return postModule({ existingComments: payload }).mod;
+        }
+        assert.equal(modWith([{ body: 'x ' + marker + ' y' }]).commentAlreadyPosted(ownerRepo, 1, marker), true);
+        assert.equal(modWith([{ text: marker }]).commentAlreadyPosted(ownerRepo, 1, marker), true);
+        assert.equal(modWith({ items: [{ body: marker }] }).commentAlreadyPosted(ownerRepo, 2, marker), true);
+        assert.equal(modWith({ comments: [{ body: 'nope' }, { body: marker }] }).commentAlreadyPosted(ownerRepo, 3, marker), true);
+        assert.equal(modWith({}).commentAlreadyPosted(ownerRepo, 4, marker), false);
+        assert.equal(modWith('junk').commentAlreadyPosted(ownerRepo, 5, marker), false);
+        assert.equal(modWith([{ body: 'clean comment' }]).commentAlreadyPosted(ownerRepo, 6, marker), false);
+    });
+});
+
+// ── anchor candidate guards (null / dup / cap) ───────────────────────────────
+
+suite('tokenBurnAnalystPost.anchorNumbersFor: candidate guards', function () {
+    test('unparsable stopActions are skipped, dupes collapse, MAX_ANCHORS caps', function () {
+        var mod = loadPost();
+        var noNumbers = mod.parseVerdict('{"verdict": "active-burn", "shapes": [], "stopActions": ["nothing parseable here"], "summary": "s"}');
+        assert.deepEqual(mod.anchorNumbersFor(noNumbers, { keys: ['gh-not-a-number'] }), []);
+
+        var dupes = mod.parseVerdict('{"verdict": "active-burn", "shapes": [], "stopActions": ["#77", "again #77", "anchor #88"], "summary": "s"}');
+        assert.deepEqual(mod.anchorNumbersFor(dupes, null), [77, 88]);
+
+        var stopActions = [];
+        for (var i = 1; i <= 30; i++) stopActions.push('anchor #' + i);
+        var capped = mod.parseVerdict(JSON.stringify({ verdict: 'active-burn', shapes: [], stopActions: stopActions, summary: 's' }));
+        var anchors = mod.anchorNumbersFor(capped, null);
+        assert.equal(anchors.length, 25);
+        assert.equal(anchors[24], 25);
+    });
+});
+
+// ── staged dossier guards (parseContext branches) ────────────────────────────
+
+suite('tokenBurnAnalystPost.parseContext: tolerant shapes', function () {
+    test('absent path, unreadable file, junk JSON, non-object JSON, garbage strikeFamily', function () {
+        var mod = loadPost();
+        assert.deepEqual(mod.parseContext(''), { filedIssues: [], agentSkipOnAnchor: {}, anchorPr: {}, keys: [] });
+
+        var files = {};
+        files['input/token_burn_analyst_context.md'] = 'not json at all {';
+        assert.deepEqual(postModule({ files: files }).mod.parseContext('input/token_burn_analyst_context.md').filedIssues, []);
+
+        files['input/token_burn_analyst_context.md'] = '"a json string"';
+        var strCtx = postModule({ files: files }).mod.parseContext('input/token_burn_analyst_context.md');
+        assert.deepEqual(strCtx, { filedIssues: [], agentSkipOnAnchor: {}, anchorPr: {}, keys: [] });
+
+        files['input/token_burn_analyst_context.md'] = '{"strikeFamily": ["array form is garbage"]}';
+        var arrCtx = postModule({ files: files }).mod.parseContext('input/token_burn_analyst_context.md');
+        assert.deepEqual(arrCtx.keys, []);
+        assert.deepEqual(arrCtx.agentSkipOnAnchor, {});
+
+        files['input/token_burn_analyst_context.md'] = '{"strikeFamily": {"keys": ["gh-5"]}, "containment": {"filedIssues": "not an array", "agentSkipOnAnchor": "junk"}}';
+        var halfCtx = postModule({ files: files }).mod.parseContext('input/token_burn_analyst_context.md');
+        assert.deepEqual(halfCtx.keys, ['gh-5']);
+        assert.deepEqual(halfCtx.filedIssues, []);
+        assert.deepEqual(halfCtx.agentSkipOnAnchor, {});
     });
 });

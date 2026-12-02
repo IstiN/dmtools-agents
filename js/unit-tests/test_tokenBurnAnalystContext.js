@@ -33,7 +33,8 @@ function realCommon() {
     return {
         'mcpParse': mcpParse,                       // tokenBurnIo's ./mcpParse.js (basename match)
         './common/mcpParse.js': mcpParse,
-        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse }))
+        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse })),
+        './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({}))
     };
 }
 
