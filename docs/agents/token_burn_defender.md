@@ -73,6 +73,13 @@ the verdict but not filed during the first week (cap tuning).
   highest-priority strike, body lists every strike (run urls, token-row JSON,
   missing-postcondition list). No `Closes`, no assignee — ever.
 - Labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`.
+- **Anchor labeling** (`labelAnchor`, default `true`): a successful filing
+  ALSO stamps `agent:skip` on the ANCHOR ticket (gh-N issue / pr-N
+  PR-as-issue) — the factory's leg gate reads the anchor's labels, so the
+  filed issue alone does not stop legs from arming (live enforcing proof
+  needed a manual stamp on the anchor). observeOnly-only keys file nothing
+  and thus label nothing; dryRun touches neither surface; a failed anchor
+  stamp is recorded (`anchorLabelError`) and is non-fatal.
 - Dedup: an open issue labeled `tb:<key>` suppresses the filing; when that
   label probe misses, an open issue with the exact title suppresses it too
   (a created-but-unlabeled issue from a failed `github_add_labels` must not
@@ -116,6 +123,7 @@ wholesale; plain objects deep-merge knob by knob.
 | `devLandedLabel` | `ai_developed` | Dev-landing label evidence. |
 | `titlePrefix` | `[token-burn]` | Issue title prefix. |
 | `commitsPerPage` | `10` | Branch-commit probe size. |
+| `labelAnchor` | `true` | Stamp `agent:skip` on the anchor ticket when filing (the factory leg gate reads the anchor's labels). |
 
 `jobParams.repo` (`owner/repo`) — or `.dmtools/config.js repository` — names
 the monitored repository. `jobParams.ioOverrides` is a test seam
