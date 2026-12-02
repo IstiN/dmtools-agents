@@ -504,6 +504,59 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.deepEqual(recorded.labeled[0], ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123']);
     });
 
+    // ── live-tick regression (fix round 4): WRITE bridges validate owner/repo ──
+
+    /** The real write-bridge arg validation, encoded from the first live
+     * enforcing tick's failure: wrong arg names must never be emitted. */
+    function validatingWriteBridge(name) {
+        return function (args) {
+            if (!args.owner || !args.repo) {
+                throw new Error(name + " requires owner/repo or a composite key/project 'owner/repo'");
+            }
+            if ('workspace' in args || 'repository' in args) {
+                throw new Error(name + ' received workspace/repository — write bridges validate owner/repo');
+            }
+            return { number: 11, html_url: 'https://example.com/issues/11' };
+        };
+    }
+
+    test('createIssue passes owner/repo — the exact live-tick error cannot recur', function() {
+        var io = ioWith({
+            github_create_issue: validatingWriteBridge('github_create_issue'),
+            github_add_labels: validatingWriteBridge('github_add_labels')
+        });
+        var created = io.createIssue(cfg(), { title: 't', body: 'b',
+            labels: ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123'] });
+        assert.equal(created.number, 11, 'validating bridges accept the call');
+    });
+
+    test('wrong arg names (workspace/repository) DO trip the validation — guard against regressions', function() {
+        var message = null;
+        try {
+            validatingWriteBridge('github_create_issue')({ workspace: 'acme', repository: 'acme-org',
+                title: 't', body: 'b' });
+        } catch (e) {
+            message = String(e.message || e);
+        }
+        assert.ok(message !== null, 'the fixture validation must reject wrong arg names');
+        assert.contains(message, "requires owner/repo or a composite key/project 'owner/repo'",
+            'the fixture mirrors the exact live-tick failure');
+    });
+
+    test('add_labels rides owner/repo too (same naming hole, symmetric fix)', function() {
+        var captured = null;
+        var io = ioWith({
+            github_create_issue: function () { return { number: 13 }; },
+            github_add_labels: function (args) { captured = args; return null; }
+        });
+        io.createIssue(cfg(), { title: 't', body: 'b', labels: ['token-burn'] });
+        assert.equal(captured.owner, 'acme');
+        assert.equal(captured.repo, 'acme-org');
+        assert.equal(captured.number, 13);
+        assert.equal(captured.workspace, undefined);
+        assert.equal(captured.repository, undefined);
+    });
+
     test('createIssue still returns the issue when labeling fails', function() {
         var io = ioWith({
             github_create_issue: function () { return { number: 12 }; },

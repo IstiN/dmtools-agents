@@ -211,6 +211,11 @@ function fetchBranchCommits(cfg, branch) {
 }
 
 // ── reaction io (dedup search + creation) ────────────────────────────────────
+// Arg-naming split (live-tick fix): the READ bridges above tolerate
+// `workspace`/`repository` and stay as-is; the WRITE bridges below
+// (github_create_issue / github_add_labels) validate `owner`/`repo` and
+// MUST NOT be renamed back. No other write bridge is used (no
+// add-issue-comment, no label ensure beyond add_labels).
 
 /** Open issues carrying one label — the tb:/wf: dedup probe. */
 function searchOpenIssuesByLabel(cfg, label) {
@@ -252,14 +257,20 @@ function searchOpenIssuesByTitle(cfg, title) {
  * issue is invisible to the tb: label dedup, so the reaction's dedup
  * falls back to the exact-title search (searchOpenIssuesByTitle,
  * ciAnalystPost findOpenDuplicate parity). NO assignee — unassigned IS
- * the contract; github_assign_issue is never called. */
+ * the contract; github_assign_issue is never called.
+ *
+ * Arg naming (live-tick fix): the WRITE bridges (github_create_issue /
+ * github_add_labels) validate `owner`/`repo` — `workspace`/`repository`
+ * is tolerated by the READ bridges but dies on writes with
+ * "requires owner/repo or a composite key/project 'owner/repo'".
+ * Parity: trackers.js githubCreateTicket, ciAnalystPost githubIssueArgs. */
 function createIssue(cfg, args) {
     if (typeof github_create_issue !== 'function') {
         throw new Error('github_create_issue unavailable');
     }
     var created = mcpParse.parseMcp(github_create_issue({
-        workspace: repoOwner(cfg),
-        repository: repoName(cfg),
+        owner: repoOwner(cfg),
+        repo: repoName(cfg),
         title: String(args.title),
         body: String(args.body)
     }));
@@ -271,8 +282,8 @@ function createIssue(cfg, args) {
     if (typeof github_add_labels === 'function' && args.labels && args.labels.length > 0) {
         try {
             github_add_labels({
-                workspace: repoOwner(cfg),
-                repository: repoName(cfg),
+                owner: repoOwner(cfg),
+                repo: repoName(cfg),
                 number: number,
                 labels: args.labels
             });
