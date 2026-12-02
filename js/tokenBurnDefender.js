@@ -84,6 +84,10 @@ var DEFAULT_CONFIG = {
     verdictCommentMarkers: ['Automated PR Review Completed', 'Automated Code Review'],
     devBranchPrefix: 'ai/gh-',
     devLandedLabel: 'ai_developed',
+    // Stamp agent:skip on the ANCHOR ticket when filing (the factory's
+    // leg gate reads the anchor's labels — the filed issue alone does not
+    // suppress legs; live enforcing proof needed a manual stamp).
+    labelAnchor: true,
     titlePrefix: '[token-burn]',
     commitsPerPage: 10
 };

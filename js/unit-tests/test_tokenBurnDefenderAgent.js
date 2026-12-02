@@ -104,6 +104,10 @@ function ioOverrides(recorded, overrides) {
         createIssue: function (cfg, args) {
             recorded.creates.push(args);
             return { number: 42, url: 'https://example.com/acme/acme-org/issues/42' };
+        },
+        labelAnchor: function (cfg, anchorNumber, labels) {
+            recorded.anchors.push({ number: anchorNumber, labels: labels });
+            return null;
         }
     };
     for (var k in (overrides || {})) {
@@ -339,6 +343,29 @@ suite('tokenBurnDefender — action flow', function() {
         }), {});
         assert.equal(cfg.workflowFile, 'ai-teammate.yml');
     });
+
+    test('labelAnchor defaults true and is opt-out-able (fix round 5)', function() {
+        var e = makeEntry({});
+        assert.equal(e.entry.resolveConfig(paramsOf({}), {}).labelAnchor, true, 'default on');
+        assert.equal(e.entry.resolveConfig(paramsOf({
+            customParams: { tokenBurnDefender: { labelAnchor: false } }
+        }), {}).labelAnchor, false, 'opt-out honored');
+        assert.equal(e.entry.DEFAULT_CONFIG.labelAnchor, true);
+    });
+
+    test('action stamps the anchor in the real file path (ioOverrides chain)', function() {
+        var recorded = { searches: [], creates: [], anchors: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded)
+        }));
+        assert.equal(result.filed.length, 1);
+        assert.deepEqual(recorded.anchors, [{ number: 123, labels: ['agent:skip'] }]);
+        assert.equal(result.filed[0].anchorLabeled, true);
+        assert.equal(result.filed[0].anchorNumber, 123);
+    });
 });
 
 // ── io adapter payload shapes (globals mocked) ──────────────────────────────
@@ -555,6 +582,32 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(captured.number, 13);
         assert.equal(captured.workspace, undefined);
         assert.equal(captured.repository, undefined);
+    });
+
+    test('labelAnchor stamps the anchor via the WRITE bridge (owner/repo, fix round 5)', function() {
+        var captured = null;
+        var io = ioWith({
+            github_add_labels: function (args) { captured = args; return null; }
+        });
+        io.labelAnchor(cfg(), 154, ['agent:skip']);
+        assert.equal(captured.owner, 'acme', 'write bridge: owner naming');
+        assert.equal(captured.repo, 'acme-org', 'write bridge: repo naming');
+        assert.equal(captured.number, 154);
+        assert.deepEqual(captured.labels, ['agent:skip']);
+        assert.equal(captured.workspace, undefined);
+        assert.equal(captured.repository, undefined);
+    });
+
+    test('labelAnchor with an unmocked write bridge fails loudly (network guard realm)', function() {
+        var io = ioWith({});
+        var message = null;
+        try {
+            io.labelAnchor(cfg(), 154, ['agent:skip']);
+        } catch (e) {
+            message = String(e.message || e);
+        }
+        assert.ok(message !== null, 'an unmocked write bridge must fail loudly, never silently');
+        assert.contains(message, 'github_add_labels');
     });
 
     test('createIssue still returns the issue when labeling fails', function() {

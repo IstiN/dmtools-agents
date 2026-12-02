@@ -295,6 +295,22 @@ function createIssue(cfg, args) {
     return { number: number, url: created.html_url || created.url || null };
 }
 
+/** Stamp labels on the ANCHOR ticket (fix round 5): the factory's leg gate
+ * reads the anchor's labels, so `agent:skip` must land on the burning
+ * ticket itself, not only on the filed reaction issue. WRITE bridge —
+ * `owner`/`repo` naming (same contract as createIssue). */
+function labelAnchor(cfg, anchorNumber, labels) {
+    if (typeof github_add_labels !== 'function') {
+        throw new Error('github_add_labels unavailable');
+    }
+    return github_add_labels({
+        owner: repoOwner(cfg),
+        repo: repoName(cfg),
+        number: anchorNumber,
+        labels: labels
+    });
+}
+
 // ── evidence orchestration ───────────────────────────────────────────────────
 
 /**
@@ -366,6 +382,7 @@ function defaultIo() {
         searchOpenIssuesByLabel: function (cfg, label) { return searchOpenIssuesByLabel(cfg, label); },
         searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
+        labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
         gatherEvidence: function (cfg, keyList) { return gatherEvidence(cfg, keyList); }
     };
 }
@@ -385,6 +402,7 @@ if (typeof module !== 'undefined' && module.exports) {
         searchOpenIssuesByLabel: searchOpenIssuesByLabel,
         searchOpenIssuesByTitle: searchOpenIssuesByTitle,
         createIssue: createIssue,
+        labelAnchor: labelAnchor,
         gatherEvidence: gatherEvidence,
         prHeadRefOf: prHeadRefOf
     };

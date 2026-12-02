@@ -54,7 +54,7 @@ function strike(key, predicate, legType, extras) {
 
 /** Mock io with a call recorder. */
 function ioOf(openByLabel, created, overrides) {
-    var calls = { searches: [], creates: [] };
+    var calls = { searches: [], creates: [], anchors: [] };
     var io = {
         searchOpenIssuesByLabel: function (cfg, label) {
             calls.searches.push(label);
@@ -63,6 +63,10 @@ function ioOf(openByLabel, created, overrides) {
         createIssue: function (cfg, args) {
             calls.creates.push(args);
             return created || { number: 42, url: 'https://example.com/acme/acme-org/issues/42' };
+        },
+        labelAnchor: function (cfg, anchorNumber, labels) {
+            calls.anchors.push({ number: anchorNumber, labels: labels });
+            return null;
         }
     };
     for (var k in (overrides || {})) {
@@ -270,6 +274,92 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         assert.equal(result.planned.length, 1);
         assert.equal(result.planned[0].action, 'file-failed');
         assert.contains(result.planned[0].error, 'acme bridge down');
+        assert.deepEqual(h.calls.anchors, [], 'no anchor stamp when the filing failed');
+    });
+
+    // ── fix round 5 — anchor labeling (the leg gate reads the anchor) ───────
+
+    test('filing stamps agent:skip on the ANCHOR ticket too (gh-N)', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.deepEqual(h.calls.creates[0].labels,
+            ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-154'], 'the 4 reaction labels');
+        assert.deepEqual(h.calls.anchors,
+            [{ number: 154, labels: ['agent:skip'] }], 'the anchor gets agent:skip');
+        assert.equal(result.filed[0].anchorLabeled, true);
+        assert.equal(result.filed[0].anchorNumber, 154);
+        assert.equal(result.filed[0].anchorLabelError, null);
+    });
+
+    test('pr-N keys anchor on the PR (labels ride the issues API)', function() {
+        var h = ioOf({});
+        reaction.fileIssues([strike('pr-45', 'P3', 'rework')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.anchors, [{ number: 45, labels: ['agent:skip'] }]);
+    });
+
+    test('dryRun stamps neither the reaction issue nor the anchor', function() {
+        var h = ioOf({ 'tb:gh-154': [] });
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')],
+            cfgOf({ dryRun: true }), h.io, NOW);
+        assert.equal(result.planned.length, 1);
+        assert.deepEqual(h.calls.anchors, [], 'no anchor call in dryRun');
+        assert.equal(h.calls.creates.length, 0);
+    });
+
+    test('observeOnly-only keys file nothing and label nothing', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues(
+            [strike('gh-154', 'P5', 'dev', { storm: true, streak: 1 })],
+            cfgOf({ observeOnly: { P5: true } }), h.io, NOW);
+        assert.equal(result.observed.length, 1);
+        assert.deepEqual(h.calls.anchors, [], 'observation is not enforcement');
+    });
+
+    test('a P1 filing anchor is labeled even when P5 rides observe-only', function() {
+        var h = ioOf({});
+        var cfg = cfgOf({ observeOnly: { P5: true } });
+        reaction.fileIssues(
+            [strike('gh-154', 'P1', 'dev'), strike('gh-154', 'P5', 'review', { streak: 1, storm: true })],
+            cfg, h.io, NOW);
+        assert.deepEqual(h.calls.anchors, [{ number: 154, labels: ['agent:skip'] }],
+            'observeOnly must not change anchor labeling for P1–P3');
+    });
+
+    test('duplicates and ci-heal suppression never label the anchor', function() {
+        var h = ioOf({ 'tb:gh-154': [{ number: 5, title: 'x' }] });
+        reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.anchors, [], 'duplicate: no anchor stamp');
+
+        var h2 = ioOf({ 'wf:ai-teammate.yml': [{ number: 9, title: '[ci-heal] …' }] });
+        reaction.fileIssues([strike('gh-155', 'P6', 'dev', { missingPostconditions: [] })],
+            cfgOf({}), h2.io, NOW);
+        assert.deepEqual(h2.calls.anchors, [], 'ci-heal owns the key: no anchor stamp');
+    });
+
+    test('anchor label failure is recorded, filing survives (non-fatal)', function() {
+        var h = ioOf({}, null, {
+            labelAnchor: function () { throw new Error('acme label bridge down'); }
+        });
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'the reaction issue still files');
+        assert.equal(result.filed[0].anchorLabeled, false);
+        assert.contains(result.filed[0].anchorLabelError, 'acme label bridge down');
+    });
+
+    test('labelAnchor: false opts a consuming repo out', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')],
+            cfgOf({ labelAnchor: false }), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'the reaction issue still files');
+        assert.deepEqual(h.calls.anchors, [], 'opt-out respected');
+    });
+
+    test('anchorNumberFromKey parses gh-N and pr-N, rejects junk', function() {
+        assert.equal(reaction.anchorNumberFromKey('gh-154'), 154);
+        assert.equal(reaction.anchorNumberFromKey('pr-45'), 45);
+        assert.equal(reaction.anchorNumberFromKey('weird-9'), null);
+        assert.equal(reaction.anchorNumberFromKey(null), null);
     });
 
     test('an empty strike list produces an empty result without io calls', function() {

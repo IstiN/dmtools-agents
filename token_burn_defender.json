@@ -49,6 +49,7 @@
         ],
         "devBranchPrefix": "ai/gh-",
         "devLandedLabel": "ai_developed",
+        "labelAnchor": true,
         "titlePrefix": "[token-burn]",
         "commitsPerPage": 10
       }

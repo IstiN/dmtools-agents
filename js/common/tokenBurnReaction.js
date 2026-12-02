@@ -21,13 +21,23 @@
  *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
  *     is ci-heal's (FP guard 'ci-heal-owned reds');
  *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
+ *   - anchor labeling (live enforcing proof, fix round 5): stamping
+ *     `agent:skip` on the FILED issue alone does not stop the factory's
+ *     leg gate, which reads the ANCHOR ticket's labels — so a successful
+ *     filing also stamps `agent:skip` on the anchor ticket (gh-N issue /
+ *     pr-N PR-as-issue, ci-heal's incident-labeling mirror). Gated by
+ *     `labelAnchor` (default true); observeOnly-only keys file nothing and
+ *     thus label nothing; dryRun touches neither surface; a failed anchor
+ *     label is recorded, non-fatal (the reaction issue already exists).
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
  *
  * I/O is injected (`io`, methods take cfg first — tokenBurnIo.defaultIo()
  * shape): { searchOpenIssuesByLabel(cfg, label) → [issue],
- * createIssue(cfg, {title, body, labels}) → {number, url} }. The
- * dmtools-globals adapter lives in tokenBurnIo.js; tests pass mocks.
+ * searchOpenIssuesByTitle(cfg, title) → [issue],
+ * createIssue(cfg, {title, body, labels}) → {number, url},
+ * labelAnchor(cfg, anchorNumber, labels) → null }. The dmtools-globals
+ * adapter lives in tokenBurnIo.js; tests pass mocks.
  *
  * GraalJS-compatible: var/plain functions, JSON-safe, no template literals.
  */
@@ -142,6 +152,13 @@ function buildBody(strikes, cfg) {
         (cfg && cfg.generatedAtIso ? cfg.generatedAtIso : '(time unavailable)') +
         ' for repository ' + (cfg && cfg.repository ? cfg.repository : '(unknown)') + '._');
     return lines.join('\n');
+}
+
+/** Anchor ticket number for a run-name key: 'gh-154' → 154 (the issue),
+ * 'pr-45' → 45 (the PR — labels ride the issues API); null otherwise. */
+function anchorNumberFromKey(key) {
+    var m = /^(?:gh|pr)-(\d+)$/.exec(String(key || ''));
+    return m ? parseInt(m[1], 10) : null;
 }
 
 function groupByStrikeKey(strikes) {
@@ -283,10 +300,34 @@ function fileIssues(strikes, cfg, io, nowMs) {
                 { title: title, error: createError || 'no result from createIssue' }));
             continue;
         }
+        // Anchor labeling (fix round 5): the factory's leg gate reads the
+        // ANCHOR ticket's labels — without agent:skip there, legs keep
+        // arming on the burning ticket until a human intervenes (the live
+        // proof needed a manual stamp on #154). Stamp on the anchor only
+        // when the filing actually happened; observeOnly-only keys never
+        // reach this point. Non-fatal: the reaction issue already exists.
+        var anchorNumber = anchorNumberFromKey(key);
+        var anchorLabeled = false;
+        var anchorLabelError = null;
+        if (cfg.labelAnchor !== false && anchorNumber !== null) {
+            try {
+                if (io.labelAnchor) {
+                    io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
+                }
+                anchorLabeled = true;
+            } catch (eAnchor) {
+                anchorLabelError = String(eAnchor);
+                console.error('token-burn: agent:skip on anchor #' + anchorNumber +
+                    ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
+            }
+        }
         result.filed.push(record('filed', key, primary, {
             title: title,
             issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
-            url: created.url || null
+            url: created.url || null,
+            anchorNumber: anchorNumber,
+            anchorLabeled: anchorLabeled,
+            anchorLabelError: anchorLabelError
         }));
     }
     return result;
@@ -305,6 +346,7 @@ if (typeof module !== 'undefined' && module.exports) {
         buildTitle: buildTitle,
         buildLabels: buildLabels,
         buildBody: buildBody,
-        fileIssues: fileIssues
+        fileIssues: fileIssues,
+        anchorNumberFromKey: anchorNumberFromKey
     };
 }
