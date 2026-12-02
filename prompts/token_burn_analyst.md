@@ -61,7 +61,7 @@ something owned by the provider/humans, or is there no defect at all?**
 ## Glossary
 
 - **key** — the ticket grouping token: the FIRST token of a run's display title
-  (`gh-N` / `pr-N`). Run titles render RAW (`gh-138 · ${…`) — never parse past
+  (`gh-N` / `pr-N`). Run titles render RAW (`gh-N · ${…`) — never parse past
   the first token.
 - **legType** — comes ONLY from the token row's `leg` field. The factory's leg
   set is NOT fixed: current legs (dev/review/rework) are examples in the
@@ -71,7 +71,7 @@ something owned by the provider/humans, or is there no defect at all?**
   `{leg, at, prompt, completion, total, cacheRead, requests, source, model}`.
   `source` is `reported` | `estimated` | `""`. A row is the burn evidence.
 - **landing artifact** — whatever a leg's successful conclusion owes. You do NOT
-  know it a priori: infer it from evidence (Step 1b). The classic triple
+  know it a priori: infer it from the evidence — see Step 1b. The classic triple
   (dev ⟹ PR + commit + `ai_developed`; review ⟹ review object or verdict
   comment; rework ⟹ head sha advanced) is appendix material, not law.
 - **anchor** — the ticket behind a key (`gh-N` issue / `pr-N` PR-as-issue). The
@@ -173,7 +173,7 @@ a defect.
 The FIRST line of `outputs/response.md` is exactly one line of strict JSON,
 nothing else on that line, no markdown fence:
 
-{"verdict": "active-burn", "shapes": [{"shape": "<free tag>", "keys": ["gh-123"], "cause": "tracked-file|provider|human-owned|unknown", "evidence": "<one line>"}], "spend": {"requests": 0, "tokens": 0}, "stopActions": ["<key — what suppresses it: agent:skip on anchor N / stop-arming>"], "summary": "<1-3 sentences>"}
+{"verdict": "active-burn", "shapes": [{"shape": "<free tag>", "keys": ["gh-N"], "cause": "tracked-file|provider|human-owned|unknown", "evidence": "<one line>"}], "spend": {"requests": 0, "tokens": 0}, "stopActions": ["<key — what suppresses it: agent:skip on anchor N / stop-arming>"], "summary": "<1-3 sentences>"}
 
 - `verdict` — the ROUTING key, exactly one of: `active-burn`, `contained`,
   `clean`. `active-burn` only when the family is uncontained AND still
