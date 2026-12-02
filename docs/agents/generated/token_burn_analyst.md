@@ -176,6 +176,7 @@ _Token-Burn Analyst — postJSAction: parse the strict verdict line, route the r
 - Parameters (customParams):
   - `enabled`
   - `machineAuthor`
+  - `tokenBurnAnalyst`
 
 
 ## LLM step
