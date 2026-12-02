@@ -185,22 +185,27 @@ function fetchBranchCommits(cfg, branch) {
         var raw = textOf(cli_execute_command({ command: 'gh api "repos/' + repo +
             '/commits?sha=' + encodeURIComponent(String(branch)) +
             '&per_page=' + perPage + '"' }));
-        var parsed = JSON.parse(raw);
-        if (!Array.isArray(parsed)) return [];
-        var commits = [];
-        for (var i = 0; i < parsed.length; i++) {
-            var entry = parsed[i] || {};
-            var commit = entry.commit || {};
-            var date = (commit.author && commit.author.date) ||
-                (commit.committer && commit.committer.date) || null;
-            commits.push({ sha: entry.sha || null, date: date,
-                message: String(commit.message || '') });
-        }
-        return commits;
+        return parseCommitList(JSON.parse(raw), branch);
     } catch (e) {
         console.error('token-burn: commit read failed for ' + branch + ' (' + e + ')');
         return [];
     }
+}
+
+/** REST commit list → [{sha, date, message}] rows for the landing-window
+ * check; non-array payloads degrade to an empty list (caller logs). */
+function parseCommitList(parsed, branch) {
+    if (!Array.isArray(parsed)) return [];
+    var commits = [];
+    for (var i = 0; i < parsed.length; i++) {
+        var entry = parsed[i] || {};
+        var commit = entry.commit || {};
+        var date = (commit.author && commit.author.date) ||
+            (commit.committer && commit.committer.date) || null;
+        commits.push({ sha: entry.sha || null, date: date,
+            message: String(commit.message || '') });
+    }
+    return commits;
 }
 
 // ── reaction io (dedup search + creation) ────────────────────────────────────
@@ -331,32 +336,38 @@ function gatherEvidence(cfg, keyList) {
     var keys = Array.isArray(keyList) ? keyList : [];
     for (var i = 0; i < keys.length && i < cap; i++) {
         var keyFrame = keys[i];
-        var n = keyFrame.number;
-        if (n === null || n === undefined) continue;
+        if (keyFrame.number === null || keyFrame.number === undefined) continue;
         evidence.coveredKeys[keyFrame.key] = true;
-        if (evidence.labels[String(n)] === undefined) {
-            evidence.labels[String(n)] = fetchIssueLabels(cfg, n);
-        }
-        if (evidence.comments[String(n)] === undefined) {
-            evidence.comments[String(n)] = fetchComments(cfg, n);
-        }
-        // Review objects: pr-N keys review their own PR; gh-N keys review the
-        // dev PR the factory opened (head ai/gh-N) — its review objects are
-        // P2 landing evidence exactly like the ticket verdict comment.
-        var reviewNumbers = keyFrame.kind === 'pr'
-            ? [n]
-            : (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
-        for (var r = 0; r < reviewNumbers.length; r++) {
-            if (evidence.reviews[String(reviewNumbers[r])] === undefined) {
-                evidence.reviews[String(reviewNumbers[r])] = fetchReviews(cfg, reviewNumbers[r]);
-            }
-        }
-        var branch = keyFrame.kind === 'pr' ? null : 'ai/gh-' + n;
-        if (branch && evidence.commits[branch] === undefined) {
-            evidence.commits[branch] = fetchBranchCommits(cfg, branch);
-        }
+        probeKeyEvidence(evidence, cfg, keyFrame);
     }
     return evidence;
+}
+
+/** Per-key landing probes: labels, comments, review objects and branch
+ * commits for ONE key. Review objects: pr-N keys review their own PR;
+ * gh-N keys review the dev PR the factory opened (head ai/gh-N) — its
+ * review objects are P2 landing evidence exactly like the ticket verdict
+ * comment. All probes are memoized per number/branch (twin keys share). */
+function probeKeyEvidence(evidence, cfg, keyFrame) {
+    var n = keyFrame.number;
+    if (evidence.labels[String(n)] === undefined) {
+        evidence.labels[String(n)] = fetchIssueLabels(cfg, n);
+    }
+    if (evidence.comments[String(n)] === undefined) {
+        evidence.comments[String(n)] = fetchComments(cfg, n);
+    }
+    var reviewNumbers = keyFrame.kind === 'pr'
+        ? [n]
+        : (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
+    for (var r = 0; r < reviewNumbers.length; r++) {
+        if (evidence.reviews[String(reviewNumbers[r])] === undefined) {
+            evidence.reviews[String(reviewNumbers[r])] = fetchReviews(cfg, reviewNumbers[r]);
+        }
+    }
+    var branch = keyFrame.kind === 'pr' ? null : 'ai/gh-' + n;
+    if (branch && evidence.commits[branch] === undefined) {
+        evidence.commits[branch] = fetchBranchCommits(cfg, branch);
+    }
 }
 
 // ── the io object (entry replaces methods via jobParams.ioOverrides) ─────────

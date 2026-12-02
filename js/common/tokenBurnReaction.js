@@ -193,142 +193,152 @@ function record(kind, key, strike, extra) {
  * @param {number} nowMs   tick time (verdict stamping only)
  * @returns {Object} { filed, duplicates, suppressedCiHeal, observed, planned }
  */
+/** Dedup probe (MAJOR-2, review): the tb: label probe alone is non-atomic
+ * with labeling — an issue whose github_add_labels failed carries no tb:
+ * label and would be re-created EVERY tick. Fall back to the exact-title
+ * search (ciAnalystPost findOpenDuplicate parity). Returns
+ * {issue, via} or null; probe failures are loud on console, never fatal. */
+function findDuplicate(io, cfg, key, title) {
+    try {
+        var open = (io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, 'tb:' + key)) || [];
+        if (open.length > 0) return { issue: open[0], via: 'tb:' + key };
+    } catch (eSearch) {
+        console.error('token-burn: dedup search failed for ' + key +
+            ' — proceeding to create (' + eSearch + ')');
+    }
+    if (title) {
+        try {
+            var byTitle = (io.searchOpenIssuesByTitle && io.searchOpenIssuesByTitle(cfg, title)) || [];
+            if (byTitle.length > 0) return { issue: byTitle[0], via: 'title' };
+        } catch (eTitle) {
+            console.error('token-burn: title dedup search failed for ' + key +
+                ' (' + eTitle + ')');
+        }
+    }
+    return null;
+}
+
+/** MINOR-2 (review): the ci-heal surface covers the key when ANY of its
+ * strikes is red-after-spend — not just the primary. A {P5 fileable, P6}
+ * group must not file the P6 section just because P5 outranks it. Returns
+ * the covering wf: label or null. */
+function suppressedByCiHeal(io, cfg, keyStrikes) {
+    var hasRedStrike = false;
+    for (var r = 0; r < keyStrikes.length; r++) {
+        if (keyStrikes[r].predicate === 'P6') hasRedStrike = true;
+    }
+    if (!hasRedStrike) return null;
+    var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
+    try {
+        var covered = ((io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, wfLabel)) || []).length > 0;
+        return covered ? wfLabel : null;
+    } catch (eWf) {
+        console.error('token-burn: wf dedup search failed (' + eWf + ')');
+        return null;
+    }
+}
+
+/** Anchor labeling (fix round 5): the factory's leg gate reads the ANCHOR
+ * ticket's labels — without agent:skip there, legs keep arming on the
+ * burning ticket until a human intervenes (the live proof needed a manual
+ * stamp on #154). Non-fatal: the reaction issue already exists. */
+function stampAnchor(cfg, io, key) {
+    var anchorNumber = anchorNumberFromKey(key);
+    var anchorLabeled = false;
+    var anchorLabelError = null;
+    if (cfg.labelAnchor !== false && anchorNumber !== null) {
+        try {
+            if (io.labelAnchor) {
+                io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
+            }
+            anchorLabeled = true;
+        } catch (eAnchor) {
+            anchorLabelError = String(eAnchor);
+            console.error('token-burn: agent:skip on anchor #' + anchorNumber +
+                ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
+        }
+    }
+    return { anchorNumber: anchorNumber, anchorLabeled: anchorLabeled, anchorLabelError: anchorLabelError };
+}
+
+/** All filing work for ONE strike family (a single key). Returns true when
+ * the key is done (filed / duplicate / suppressed / planned / observed) and
+ * the loop should move on. Every phase keeps its pre-split order. */
+function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
+    var primary = primaryStrike(keyStrikes);
+
+    var filing = [];
+    for (var s = 0; s < keyStrikes.length; s++) {
+        if (observeOnlyFor(cfg, keyStrikes[s].predicate)) {
+            result.observed.push(record('observe-only', key, keyStrikes[s]));
+        } else {
+            filing.push(keyStrikes[s]);
+        }
+    }
+    if (filing.length === 0) return true;
+
+    var title = buildTitle(primary, cfg);
+    var body = buildBody(filing, cfg);
+    var labels = buildLabels(primary);
+
+    if (cfg && cfg.dryRun === true) {
+        result.planned.push(record('would-file', key, primary,
+            { title: title, labels: labels }));
+        return true;
+    }
+
+    var dup = findDuplicate(io, cfg, key, title);
+    if (dup) {
+        result.duplicates.push(record('duplicate', key, primary, {
+            existingIssue: dup.issue.number !== undefined && dup.issue.number !== null
+                ? dup.issue.number : null,
+            existingTitle: dup.issue.title || null,
+            matchedBy: dup.via
+        }));
+        return true;
+    }
+
+    var wf = suppressedByCiHeal(io, cfg, keyStrikes);
+    if (wf) {
+        result.suppressedCiHeal.push(record('suppressed-ci-heal', key, primary,
+            { coveredByLabel: wf }));
+        return true;
+    }
+
+    var created = null;
+    var createError = null;
+    try {
+        created = io.createIssue(cfg, { title: title, body: body, labels: labels }) || null;
+    } catch (eCreate) {
+        createError = String(eCreate);
+    }
+    if (createError !== null || !created) {
+        console.error('token-burn: issue creation failed for ' + key +
+            (createError ? ' (' + createError + ')' : ' (no result)'));
+        result.planned.push(record('file-failed', key, primary,
+            { title: title, error: createError || 'no result from createIssue' }));
+        return true;
+    }
+
+    var anchor = stampAnchor(cfg, io, key);
+    result.filed.push(record('filed', key, primary, {
+        title: title,
+        issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
+        url: created.url || null,
+        anchorNumber: anchor.anchorNumber,
+        anchorLabeled: anchor.anchorLabeled,
+        anchorLabelError: anchor.anchorLabelError
+    }));
+    return true;
+}
+
 function fileIssues(strikes, cfg, io, nowMs) {
     var result = { filed: [], duplicates: [], suppressedCiHeal: [], observed: [], planned: [] };
     if (!Array.isArray(strikes) || strikes.length === 0) return result;
 
     var grouped = groupByStrikeKey(strikes);
-    var dryRun = cfg && cfg.dryRun === true;
-
     for (var g = 0; g < grouped.order.length; g++) {
-        var key = grouped.order[g];
-        var keyStrikes = grouped.groups[key];
-        var primary = primaryStrike(keyStrikes);
-
-        var filing = [];
-        for (var s = 0; s < keyStrikes.length; s++) {
-            if (observeOnlyFor(cfg, keyStrikes[s].predicate)) {
-                result.observed.push(record('observe-only', key, keyStrikes[s]));
-            } else {
-                filing.push(keyStrikes[s]);
-            }
-        }
-        if (filing.length === 0) continue;
-
-        var title = buildTitle(primary, cfg);
-        var body = buildBody(filing, cfg);
-        var labels = buildLabels(primary);
-
-        if (dryRun) {
-            result.planned.push(record('would-file', key, primary,
-                { title: title, labels: labels }));
-            continue;
-        }
-
-        var duplicate = null;
-        var duplicateVia = null;
-        try {
-            var open = (io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, 'tb:' + key)) || [];
-            if (open.length > 0) {
-                duplicate = open[0];
-                duplicateVia = 'tb:' + key;
-            }
-        } catch (eSearch) {
-            console.error('token-burn: dedup search failed for ' + key +
-                ' — proceeding to create (' + eSearch + ')');
-        }
-        // MAJOR-2 (review): the tb: label probe alone is non-atomic with
-        // labeling — an issue whose github_add_labels failed carries no
-        // tb: label and would be re-created EVERY tick. Fall back to the
-        // exact-title search (ciAnalystPost findOpenDuplicate parity).
-        if (!duplicate && title) {
-            try {
-                var byTitle = (io.searchOpenIssuesByTitle && io.searchOpenIssuesByTitle(cfg, title)) || [];
-                if (byTitle.length > 0) {
-                    duplicate = byTitle[0];
-                    duplicateVia = 'title';
-                }
-            } catch (eTitle) {
-                console.error('token-burn: title dedup search failed for ' + key +
-                    ' (' + eTitle + ')');
-            }
-        }
-        if (duplicate) {
-            result.duplicates.push(record('duplicate', key, primary, {
-                existingIssue: duplicate.number !== undefined && duplicate.number !== null
-                    ? duplicate.number : null,
-                existingTitle: duplicate.title || null,
-                matchedBy: duplicateVia
-            }));
-            continue;
-        }
-
-        // MINOR-2 (review): the ci-heal surface covers the key when ANY of
-        // its strikes is red-after-spend — not just the primary. A {P5
-        // fileable, P6} group must not file the P6 section just because P5
-        // outranks it.
-        var hasRedStrike = false;
-        for (var r = 0; r < keyStrikes.length; r++) {
-            if (keyStrikes[r].predicate === 'P6') hasRedStrike = true;
-        }
-        if (hasRedStrike) {
-            var wfLabel = 'wf:' + String((cfg && cfg.workflowFile) || DEFAULT_WORKFLOW_FILE);
-            var covered = false;
-            try {
-                covered = ((io.searchOpenIssuesByLabel && io.searchOpenIssuesByLabel(cfg, wfLabel)) || []).length > 0;
-            } catch (eWf) {
-                console.error('token-burn: wf dedup search failed (' + eWf + ')');
-            }
-            if (covered) {
-                result.suppressedCiHeal.push(record('suppressed-ci-heal', key, primary,
-                    { coveredByLabel: wfLabel }));
-                continue;
-            }
-        }
-
-        var created = null;
-        var createError = null;
-        try {
-            created = io.createIssue(cfg, { title: title, body: body, labels: labels }) || null;
-        } catch (eCreate) {
-            createError = String(eCreate);
-        }
-        if (createError !== null || !created) {
-            console.error('token-burn: issue creation failed for ' + key +
-                (createError ? ' (' + createError + ')' : ' (no result)'));
-            result.planned.push(record('file-failed', key, primary,
-                { title: title, error: createError || 'no result from createIssue' }));
-            continue;
-        }
-        // Anchor labeling (fix round 5): the factory's leg gate reads the
-        // ANCHOR ticket's labels — without agent:skip there, legs keep
-        // arming on the burning ticket until a human intervenes (the live
-        // proof needed a manual stamp on #154). Stamp on the anchor only
-        // when the filing actually happened; observeOnly-only keys never
-        // reach this point. Non-fatal: the reaction issue already exists.
-        var anchorNumber = anchorNumberFromKey(key);
-        var anchorLabeled = false;
-        var anchorLabelError = null;
-        if (cfg.labelAnchor !== false && anchorNumber !== null) {
-            try {
-                if (io.labelAnchor) {
-                    io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
-                }
-                anchorLabeled = true;
-            } catch (eAnchor) {
-                anchorLabelError = String(eAnchor);
-                console.error('token-burn: agent:skip on anchor #' + anchorNumber +
-                    ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
-            }
-        }
-        result.filed.push(record('filed', key, primary, {
-            title: title,
-            issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
-            url: created.url || null,
-            anchorNumber: anchorNumber,
-            anchorLabeled: anchorLabeled,
-            anchorLabelError: anchorLabelError
-        }));
+        fileOneKey(result, cfg, io, grouped.order[g], grouped.groups[grouped.order[g]], nowMs);
     }
     return result;
 }

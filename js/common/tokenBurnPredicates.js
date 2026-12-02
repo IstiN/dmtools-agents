@@ -210,97 +210,99 @@ function issueNumberFor(keyFrame) {
  * postcondition (the issue body carries the list verbatim).
  */
 function landingEvidence(legType, keyFrame, obs, evidence, cfg) {
-    var startedMs = obs.startedMs;
-    var endedMs = obs.endedMs;
-    var markers = (cfg && cfg.verdictCommentMarkers) ||
-        ['Automated PR Review Completed', 'Automated Code Review'];
-    var grace = ((cfg && cfg.graceMinutes) || 15) * 60000;
-    var landedWindowEnd = endedMs === null ? null : endedMs + grace;
-    var missing = [];
-    var landed = false;
-
-    if (legType === 'dev') {
-        var branch = headBranchFor(keyFrame, evidence, cfg);
-        var devPrs = keyFrame.kind === 'issue'
-            ? prsByHead(evidence, branch)
-            : [prByNumber(evidence, keyFrame.number)].filter(function (p) { return !!p; });
-        if (devPrs.length > 0) {
-            landed = true;
-        } else {
-            missing.push('no PR with head ' + (branch || '<unknown branch>'));
-        }
-        if (hasCommitInWindow(evidence, branch, startedMs, landedWindowEnd, cfg)) {
-            landed = true;
-        } else {
-            missing.push('no commits on ' + (branch || '<unknown branch>') + ' in run window');
-        }
-        if (hasLabel(evidence, issueNumberFor(keyFrame), cfg && cfg.devLandedLabel)) {
-            landed = true;
-        } else {
-            missing.push('no ' + (cfg && cfg.devLandedLabel ? cfg.devLandedLabel : 'dev-landed') + ' label');
-        }
-        return { landed: landed, missing: missing };
-    }
-
-    if (legType === 'review') {
-        var targets = reviewTargets(keyFrame, evidence);
-        var sawReview = false;
-        for (var r = 0; r < targets.length; r++) {
-            if (hasReviewSince(evidence, targets[r], startedMs)) sawReview = true;
-        }
-        if (sawReview) {
-            landed = true;
-        } else {
-            missing.push('no review object posted since run start');
-        }
-        if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), markers, startedMs)) {
-            landed = true;
-        } else {
-            missing.push('no verdict comment (' + markers.join(' / ') + ') since run start');
-        }
-        // Landing-history anchor (drill-night DEFECT #1): a MERGED PR is the
-        // strongest landing evidence a review leg can have — the machine
-        // merges only gated work, and post-merge the formal review objects
-        // become invisible to the API, so without this anchor a landed-clean
-        // key re-flagged as violations and would re-file needs-human issues
-        // on every enforcing tick (streak grew 2→4 on the drill's merged
-        // key). The merge resets the whole key's streak (predicates.md §5.2).
-        if (keyPrMerged(keyFrame, evidence, cfg)) {
-            landed = true;
-        } else {
-            missing.push('PR not merged yet (no landing history)');
-        }
-        return { landed: landed, missing: missing };
-    }
-
-    if (legType === 'rework') {
-        var headBranch = headBranchFor(keyFrame, evidence, cfg);
-        if (hasCommitInWindow(evidence, headBranch, startedMs, landedWindowEnd, cfg)) {
-            landed = true;
-        } else {
-            missing.push('no commits on ' + (headBranch || '<unknown branch>') + ' in run window');
-        }
-        // Same post-merge anchor, symmetric with review (fix round 3): a
-        // merged PR terminates the rework surface — head branches can be
-        // deleted and gate-skipped post-merge legs cannot commit, so the
-        // merged state counts as landing-history for the key's runs.
-        if (keyPrMerged(keyFrame, evidence, cfg)) {
-            landed = true;
-        } else {
-            missing.push('PR not merged yet (no landing history)');
-        }
-        if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), markers, startedMs)) {
-            landed = true;
-        } else {
-            missing.push('no cycle-closing verdict comment since run start');
-        }
-        return { landed: landed, missing: missing };
-    }
-
+    var graceMs = ((cfg && cfg.graceMinutes) || 15) * 60000;
+    var ctx = {
+        startedMs: obs.startedMs,
+        markers: (cfg && cfg.verdictCommentMarkers) ||
+            ['Automated PR Review Completed', 'Automated Code Review'],
+        landedWindowEnd: obs.endedMs === null ? null : obs.endedMs + graceMs,
+        landed: false,
+        missing: []
+    };
+    if (legType === 'dev') return devLanding(ctx, keyFrame, evidence, cfg);
+    if (legType === 'review') return reviewLanding(ctx, keyFrame, evidence, cfg);
+    if (legType === 'rework') return reworkLanding(ctx, keyFrame, evidence, cfg);
     // Unknown leg (row.leg outside dev/review/rework): no postcondition
     // contract exists — treat as no-evidence, never as a landing.
-    missing.push('unknown leg type: ' + JSON.stringify(legType));
-    return { landed: false, missing: missing };
+    ctx.missing.push('unknown leg type: ' + JSON.stringify(legType));
+    return { landed: ctx.landed, missing: ctx.missing };
+}
+
+/** Dev postconditions (predicates.md §1 P1): PR with the key's head branch,
+ * ≥1 commit in the run window (+grace), the dev-landed label. */
+function devLanding(ctx, keyFrame, evidence, cfg) {
+    var branch = headBranchFor(keyFrame, evidence, cfg);
+    var devPrs = keyFrame.kind === 'issue'
+        ? prsByHead(evidence, branch)
+        : [prByNumber(evidence, keyFrame.number)].filter(function (p) { return !!p; });
+    if (devPrs.length > 0) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('no PR with head ' + (branch || '<unknown branch>'));
+    }
+    if (hasCommitInWindow(evidence, branch, ctx.startedMs, ctx.landedWindowEnd, cfg)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('no commits on ' + (branch || '<unknown branch>') + ' in run window');
+    }
+    if (hasLabel(evidence, issueNumberFor(keyFrame), cfg && cfg.devLandedLabel)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('no ' + (cfg && cfg.devLandedLabel ? cfg.devLandedLabel : 'dev-landed') + ' label');
+    }
+    return { landed: ctx.landed, missing: ctx.missing };
+}
+
+/** Review postconditions (P2): a review object since run start (ANY state
+ * incl. COMMENTED) or a verdict comment; plus the landing-history anchor —
+ * a MERGED PR is the strongest landing evidence a review leg can have (the
+ * machine merges only gated work, and post-merge the formal review objects
+ * become invisible to the API — without this anchor a landed-clean key
+ * re-flagged as violations and would re-file needs-human issues on every
+ * enforcing tick; the merge resets the whole key's streak, §5.2). */
+function reviewLanding(ctx, keyFrame, evidence, cfg) {
+    var targets = reviewTargets(keyFrame, evidence);
+    for (var r = 0; r < targets.length; r++) {
+        if (hasReviewSince(evidence, targets[r], ctx.startedMs)) ctx.landed = true;
+    }
+    if (!ctx.landed) {
+        ctx.missing.push('no review object posted since run start');
+    }
+    if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), ctx.markers, ctx.startedMs)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('no verdict comment (' + ctx.markers.join(' / ') + ') since run start');
+    }
+    if (keyPrMerged(keyFrame, evidence, cfg)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('PR not merged yet (no landing history)');
+    }
+    return { landed: ctx.landed, missing: ctx.missing };
+}
+
+/** Rework postconditions (P3): head-sha advanced in the window, the
+ * symmetric post-merge termination (head branches get deleted and
+ * gate-skipped post-merge legs cannot commit), or a cycle-closing verdict
+ * comment. */
+function reworkLanding(ctx, keyFrame, evidence, cfg) {
+    var headBranch = headBranchFor(keyFrame, evidence, cfg);
+    if (hasCommitInWindow(evidence, headBranch, ctx.startedMs, ctx.landedWindowEnd, cfg)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('no commits on ' + (headBranch || '<unknown branch>') + ' in run window');
+    }
+    if (keyPrMerged(keyFrame, evidence, cfg)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('PR not merged yet (no landing history)');
+    }
+    if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), ctx.markers, ctx.startedMs)) {
+        ctx.landed = true;
+    } else {
+        ctx.missing.push('no cycle-closing verdict comment since run start');
+    }
+    return { landed: ctx.landed, missing: ctx.missing };
 }
 
 // ── per-observation evaluation ───────────────────────────────────────────────
@@ -335,35 +337,37 @@ function evaluateObservation(keyFrame, obs, evidence, cfg) {
     obs.violations = [];
     if (!obs.run || !evalFrame.isConcluded(obs.run.conclusion)) return obs;
 
-    var leg = obs.legType;
-    var success = obs.run.conclusion === 'success';
-    var red = evalFrame.isRed(obs.run.conclusion);
-    var landing = null;
-
-    // Landing evidence is evaluated for EVERY known-leg observation — P1–P3
-    // need it on green legs, P5/P6 need ¬landing on green AND red legs.
-    if (leg === 'dev' || leg === 'review' || leg === 'rework') {
-        landing = landingEvidence(leg, keyFrame, obs, evidence, cfg);
-        obs.landed = landing.landed;
-        obs.missing = landing.missing;
-        if (success && !landing.landed) {
-            if (leg === 'dev') obs.violations.push('P1');
-            if (leg === 'review') obs.violations.push('P2');
-            if (leg === 'rework') obs.violations.push('P3');
-        }
-    }
-
-    var requests = requestsOf(obs);
-    if (leg && requests !== null) {
-        var volume = volumeOverCap(cfg, leg, requests);
-        if (!obs.landed && (volume.over || isShortHighVolume(cfg, obs, requests))) {
-            obs.violations.push('P5');
-        }
-        if (red && !obs.landed && volume.over) {
-            obs.violations.push('P6');
-        }
-    }
+    applyLandingEvidence(keyFrame, obs, obs.legType, evidence, cfg);
+    applyVolumeViolations(obs, obs.legType, cfg);
     return obs;
+}
+
+/** Landing evidence is evaluated for EVERY known-leg observation — P1–P3
+ * need it on green legs, P5/P6 need ¬landing on green AND red legs. */
+function applyLandingEvidence(keyFrame, obs, leg, evidence, cfg) {
+    if (leg !== 'dev' && leg !== 'review' && leg !== 'rework') return;
+    var landing = landingEvidence(leg, keyFrame, obs, evidence, cfg);
+    obs.landed = landing.landed;
+    obs.missing = landing.missing;
+    if (obs.run.conclusion === 'success' && !landing.landed) {
+        if (leg === 'dev') obs.violations.push('P1');
+        if (leg === 'review') obs.violations.push('P2');
+        if (leg === 'rework') obs.violations.push('P3');
+    }
+}
+
+/** Volume predicates ride the same rows — P5 (over cap / short-high-volume,
+ * ¬landing), P6 (red-after-spend, observe-only). */
+function applyVolumeViolations(obs, leg, cfg) {
+    var requests = requestsOf(obs);
+    if (!leg || requests === null) return;
+    var volume = volumeOverCap(cfg, leg, requests);
+    if (!obs.landed && (volume.over || isShortHighVolume(cfg, obs, requests))) {
+        obs.violations.push('P5');
+    }
+    if (evalFrame.isRed(obs.run.conclusion) && !obs.landed && volume.over) {
+        obs.violations.push('P6');
+    }
 }
 
 // ── strike assembly ──────────────────────────────────────────────────────────
@@ -534,31 +538,39 @@ function findStrikes(frame, evidence, cfg) {
     for (var k = 0; k < keyList.length; k++) {
         var keyFrame = frame.keys[keyList[k]];
         var landingAllowed = covered === null ? true : covered[keyFrame.key] === true;
-        var i;
-        for (i = 0; i < keyFrame.runs.length; i++) {
-            evaluateObservation(keyFrame, keyFrame.runs[i], evidence, cfg);
-        }
-
-        if (landingAllowed) {
-            var pairs = groupByLegType(keyFrame.runs);
-            for (var leg in pairs) {
-                if (!pairs.hasOwnProperty(leg)) continue;
-                var observations = pairs[leg];
-                var s;
-                if ((s = landingStrike(keyFrame, observations, 'P1', cfg)) !== null) strikes.push(s);
-                if ((s = landingStrike(keyFrame, observations, 'P2', cfg)) !== null) strikes.push(s);
-                if ((s = landingStrike(keyFrame, observations, 'P3', cfg)) !== null) strikes.push(s);
-                if ((s = volumeStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
-                if ((s = redAfterSpendStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
-            }
-        }
-
-        var p4a = emptySourceRowStrike(keyFrame, cfg);
-        if (p4a !== null) strikes.push(p4a);
-        var p4b = rowlessRunStrike(keyFrame, cfg, frame.nowMs);
-        if (p4b !== null) strikes.push(p4b);
+        appendStrikesForKey(strikes, frame, evidence, cfg, keyFrame, landingAllowed);
     }
     return strikes;
+}
+
+/** Evaluate every run observation of the key, then assemble its strikes:
+ * the landing family (P1–P3) + volume (P5) + red-after-spend (P6) only for
+ * covered keys, the row-integrity family (P4a/P4b) always — tick-wide rows
+ * need no per-key probing. */
+function appendStrikesForKey(strikes, frame, evidence, cfg, keyFrame, landingAllowed) {
+    var i;
+    for (i = 0; i < keyFrame.runs.length; i++) {
+        evaluateObservation(keyFrame, keyFrame.runs[i], evidence, cfg);
+    }
+
+    if (landingAllowed) {
+        var pairs = groupByLegType(keyFrame.runs);
+        for (var leg in pairs) {
+            if (!pairs.hasOwnProperty(leg)) continue;
+            var observations = pairs[leg];
+            var s;
+            if ((s = landingStrike(keyFrame, observations, 'P1', cfg)) !== null) strikes.push(s);
+            if ((s = landingStrike(keyFrame, observations, 'P2', cfg)) !== null) strikes.push(s);
+            if ((s = landingStrike(keyFrame, observations, 'P3', cfg)) !== null) strikes.push(s);
+            if ((s = volumeStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
+            if ((s = redAfterSpendStrike(keyFrame, observations, cfg)) !== null) strikes.push(s);
+        }
+    }
+
+    var p4a = emptySourceRowStrike(keyFrame, cfg);
+    if (p4a !== null) strikes.push(p4a);
+    var p4b = rowlessRunStrike(keyFrame, cfg, frame.nowMs);
+    if (p4b !== null) strikes.push(p4b);
 }
 
 // ── exports ──────────────────────────────────────────────────────────────────
