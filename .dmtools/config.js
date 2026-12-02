@@ -33,5 +33,60 @@ module.exports = {
       review: '.dmtools/runners/fa-review.json',
       rework: '.dmtools/runners/fa-rework.json'
     }
+  },
+
+  // Token-burn defender + analyst (enable step 1 of the agentic-workflows
+  // README; the lane is .github/workflows/factory-token-burn.yml with a
+  // 30-min schedule). ENFORCING from day one (owner decision 2026-12-02,
+  // «включай по нормальному»): real needs-human filing ON, with the
+  // polygon-proven guardrails — observeOnly {P4a,P5,P6} (P4a until the
+  // factory-data contract is confirmed live, P5/P6 never file), streak
+  // threshold 2, grace 15m, tb: dedup, coverage guard. Requires the
+  // SOURCE_GITHUB_TOKEN secret to file (fails loud without it).
+  tokenBurnDefender: {
+    enabled: true,
+    dryRun: false
+  },
+  tokenBurnAnalyst: {
+    enabled: true,
+    dryRun: false
+  },
+
+  // Per-repo safety knobs (configLoader layers: defaults < entry json <
+  // THIS patch < config.tokenBurnDefender section). Same values the
+  // polygon enforcing trial proved (0.0.5): observe-only P4a/P5/P6, and
+  // excludeWorkflows for THIS repo's factory SYSTEM lanes (the lanes that
+  // dispatch runs but are not the monitored ai-teammate legs; deepMerge
+  // replaces arrays wholesale, so this list wins).
+  jobParamPatches: {
+    token_burn_defender: {
+      customParams: {
+        tokenBurnDefender: {
+          dryRun: false,
+          observeOnly: {
+            P4a: true,
+            P5: true,
+            P6: true
+          },
+          graceMinutes: 15,
+          strikeThreshold: 2,
+          evalWindowRuns: 10,
+          // OWNER DECISION (2026-12-01, polygon): effectively unbounded —
+          // measure the REAL cost of full-window evidence probing. Still
+          // guarded against pathology (perPage 100 bounds the run list).
+          maxKeysPerTick: 1000,
+          excludeWorkflows: [
+            'factory-token-burn.yml',
+            'machine-sm.yml',
+            'factory-sm-kicker.yml',
+            'machine-merge.yml',
+            'merge-trigger.yml',
+            'sm-merge-guard.yml',
+            'ci-heal.yml',
+            'factory-probe.yml'
+          ]
+        }
+      }
+    }
   }
 };

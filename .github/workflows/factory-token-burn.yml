@@ -1,0 +1,524 @@
+# Factory · Token-burn defender + analyst lane
+# (reviewed in dmtools-agentic-workflows#100).
+#
+# GREEN BY DEFAULT — a tick on any repo carrying this file is
+# structurally unable to do anything unless that repo opted in, by
+# THREE independent guarantees:
+#
+#  1. JOB-1 CONFIG GATE — the FIRST meaningful step (only checkout
+#     precedes it) re-reads the repo's own .dmtools/config.js: unless
+#     `tokenBurnDefender.enabled` is exactly true, the job prints
+#     "token-burn: disabled for this repo — skipping" and exits 0 —
+#     a clean GREEN NO-OP whether the tick arrived via the schedule or
+#     a manual dispatch. Nothing is installed, nothing runs, nothing
+#     costs.
+#  2. DRY RUN BY DEFAULT — even on a repo that IS enabled, `dryRun`
+#     defaults to true in the workflow; real filing happens ONLY where
+#     the repo sets `dryRun: false` explicitly (fa + dmtools-agents).
+#  3. JOB-2 GATES — the analyst job runs ONLY when job 1's verdict
+#     carries strikes AND `tokenBurnAnalyst.enabled` is exactly true in
+#     the same config. If the analyst is disabled the message is
+#     "analyst disabled — strike evidence stays in the tick verdict".
+#
+# TRIGGERS: workflow_dispatch (manual tick) + schedule — continuous
+# watching at a 30-minute cadence offset from :00/:30 (cron 11,41),
+# de-synced from ci-heal's */30. The schedule fires on every repo that
+# carries the file; guarantee #1 is what keeps it a green no-op on the
+# repos that have not opted in.
+#
+# Enable a repo (config changes only — no workflow edits needed):
+#  1. `.dmtools/config.js`: add/flip the opt-in blocks —
+#       tokenBurnDefender: { enabled: true, dryRun: true },
+#       tokenBurnAnalyst:  { enabled: true, dryRun: true },   // analyst optional
+#     `dryRun` defaults to true in the workflow; real filing happens ONLY
+#     where a repo sets `dryRun: false` explicitly.
+#  2. Secrets: SOURCE_GITHUB_TOKEN (PAT with repo scope — required for
+#     the tick at all: the kit-script release resolution, the setup/
+#     fetch and label ensure all authenticate with it; fa ships from a
+#     private harness repo that github.token cannot even list).
+#
+# Shape proven live on the polygon (ajaxspace/dm_tools_worflow_test_example,
+# token-burn-kicker.yml + ci-heal.yml): the kit-install step is the
+# ci-heal step PLUS the factory freeze resolution (release-tag pins via
+# the resolve_tag pattern, never a moving branch HEAD); the machineAuthor
+# parse is ci-heal parity (made a LOUD failure so an enabled repo never
+# silently mis-attributes once enforcement flips); the verdict surfacing
+# is polygon parity. Pack resolution mirrors the factory-merge.yml /
+# factory-sm.yml registry precedent: a versioned agent pack from the
+# dmtools-agents release selected by vars.AGENTS_VERSION — registry
+# refs only, no local zip paths, no versions hardcoded in this file.
+
+name: 'Factory · Token Burn Defender'
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    # Continuous watching: 30-minute cadence offset from :00/:30 to dodge
+    # the cron thundering herd and to de-sync from ci-heal (which ticks
+    # */30). The tick is read-only gh queries + one factory-data fetch;
+    # healthy costs nothing (config gate keeps it green where off).
+    - cron: '11,41 * * * *'
+
+permissions:
+  actions: read
+  contents: read
+  # NOTE: issues: write is deliberately NOT workflow-level. It is scoped
+  # to the analyst job only (see its permissions block) — the defender
+  # tick stays read-only even on a repo opted into real filing.
+
+# Per-ref group (polygon precedent): overlapping manual dispatches on the
+# same ref queue instead of double-ticking the evidence window.
+concurrency:
+  group: token-burn-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Freeze contract: agent pack + dmtools CLI + kit scripts resolve from
+  # CALLER repo variables (vars.AGENTS_VERSION / vars.DMTOOLS_VERSION /
+  # vars.KIT_VERSION, 'latest' defaults). 'latest' resolves the newest
+  # RELEASE at tick time via the factory-sm resolve_tag pattern — a
+  # moving branch head is never fetched or executed, and a typo'd pin
+  # fails the tick loudly instead of silently falling back.
+  # FA_VERSION has NO knob: the fa CLI always installs at latest
+  # (FA_VERSION: latest in the install steps) by design.
+  AGENTS_VERSION: ${{ vars.AGENTS_VERSION || 'latest' }}
+  DMTOOLS_VERSION: ${{ vars.DMTOOLS_VERSION || 'latest' }}
+  KIT_VERSION: ${{ vars.KIT_VERSION || 'latest' }}
+
+jobs:
+  defender:
+    name: 'Token-burn defender tick'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      enabled: ${{ steps.gate.outputs.enabled }}
+      strikes: ${{ steps.verdict.outputs.strikes }}
+    steps:
+      - name: Checkout (for .dmtools/config.js + verdict outputs dir)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # STRUCTURAL GUARANTEE #1 — gate FIRST, before anything (labels
+      # included) is created or installed.
+      # "Exactly true" is the only on: absent block, absent config file,
+      # false, quoted, or commented out are all OFF (fail closed).
+      - name: 'Config gate: tokenBurnDefender.enabled (default off)'
+        id: gate
+        run: |
+          set -euo pipefail
+          extract_block() {
+            # Brace-counting awk over the config with full-line comments
+            # stripped first (a commented-out block must stay OFF): prints
+            # the `name: { ... },` block from .dmtools/config.js, nested
+            # objects included; empty when the block or the file is absent
+            # (which means OFF — fail closed).
+            grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+              | awk -v name="$1" '
+                  !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                  on {
+                    print
+                    d += gsub(/\{/, "{") - gsub(/\}/, "}")
+                    if (d == 0) exit
+                  }
+                ' || true
+          }
+          BLOCK="$(extract_block tokenBurnDefender)"
+          # "Exactly true" on BOTH documented config shapes: the single-line
+          # `tokenBurnDefender: { enabled: true, ... },` and the multi-line
+          # block form both match; false, quoted, enabledX and commented-out
+          # lines do not (fail closed).
+          ENABLED="$(grep -E '(^|[[:space:],{])enabled[[:space:]]*:[[:space:]]*true([[:space:],}]|$)' <<<"$BLOCK" | head -1 || true)"
+          if [ -z "$ENABLED" ]; then
+            echo "::notice::token-burn: disabled for this repo — skipping"
+            echo "token-burn: disabled for this repo — skipping"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      # ci-heal parity, made loud: an ENABLED repo missing machineAuthor
+      # fails NOW instead of silently skipping issue attribution when
+      # enforcement (dryRun: false) flips later.
+      - name: machineAuthor parse (ci-heal parity — loud failure if absent)
+        id: context
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          MA="$(sed -nE "s/.*machineAuthor:[[:space:]]*'([^']+)'.*/\1/p" .dmtools/config.js | head -1)"
+          if [ -z "$MA" ]; then
+            echo "::error::machineAuthor not found in .dmtools/config.js — refusing to run an enabled tick without a machine identity (issue attribution)"
+            exit 1
+          fi
+          echo "machineAuthor=$MA" >> "$GITHUB_OUTPUT"
+
+      # Label ensure rides AFTER the gate (a non-opted repo must not spend
+      # a single API call) and after the machineAuthor parse (the first
+      # meaningful steps stay first). Pre-existing labels are tolerated;
+      # a genuine failure (bad token, network) surfaces as a ::warning
+      # annotation instead of full silence.
+      - name: Ensure defender labels exist
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          # The workflow token stays read-only (P1) — label creation rides
+          # the same PAT the packs' write bridges use (SOURCE_GITHUB_TOKEN;
+          # required for the tick at all, see the header).
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          ensure_label() {
+            local name="$1" color="$2" desc="$3" err
+            if ! err="$(gh label create "$name" -R "$GITHUB_REPOSITORY" \
+                          --color "$color" --description "$desc" 2>&1 >/dev/null)"; then
+              if [ -z "$err" ] || ! grep -qi 'already exists' <<<"$err"; then
+                echo "::warning::label ensure failed: ${err:-gh label create $name failed with no output}"
+              fi
+            fi
+          }
+          ensure_label token-burn D93F0B "Token-burn defender issue"
+          ensure_label needs-human F9D0C4 "Cause outside the repo — human attention"
+          ensure_label agent:skip D4C5F9 "Machine loop must not pick this up"
+
+      - name: Install factory kit + CLIs (dmtools, fa)  # ci-heal step + factory freeze resolution (resolve_tag release pins)
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          # PAT, not github.token: fa ships from the PRIVATE harness repo —
+          # github.token cannot even list its releases (silent asset-less).
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          # DMTOOLS_VERSION comes from the workflow env (vars.DMTOOLS_VERSION
+          # knob, 'latest' default; resolved to a real tag below). FA_VERSION
+          # stays latest — no knob by design (see env contract).
+          FA_VERSION: latest
+          DMTOOLS_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # factory-sm resolve_tag pattern (loud failure on a missing tag —
+          # no silent fallback): KIT_TAG pins the kit scripts' release,
+          # AGENTS_TAG the agents release whose setup/ tree this tick runs.
+          resolve_tag() {
+            if [ "$2" = "latest" ]; then
+              gh api "repos/$1/releases/latest" --jq .tag_name
+            else
+              gh api "repos/$1/releases/tags/$2" --jq .tag_name
+            fi
+          }
+          KIT_TAG="$(resolve_tag IstiN/dmtools-agentic-workflows "$KIT_VERSION")"
+          AGENTS_TAG="$(resolve_tag IstiN/dmtools-agents "$AGENTS_VERSION")"
+          echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
+          echo "agents release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
+          KIT="$RUNNER_TEMP/factory-kit"
+          git init -q "$KIT"
+          git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
+          git -C "$KIT" fetch -q --depth 1 origin "refs/tags/${KIT_TAG}"  # release-pin, factory-sm pattern
+          git -C "$KIT" checkout -q FETCH_HEAD
+          if [ "${DMTOOLS_VERSION}" = "latest" ]; then
+            # GITHUB_ENV writes only reach LATER steps — resolve inline instead
+            DMTOOLS_VERSION="$(gh release view --repo epam/dmtools-dart --json tagName --jq .tagName)"
+            export DMTOOLS_VERSION
+            echo "dmtools CLI: latest resolved to ${DMTOOLS_VERSION}"
+          fi
+          # FACTORY_ROOT: the agents repo's setup/ tree — install-fa-cli.sh
+          # dispatches setup/install.sh "fa:<ver>" through it at the end.
+          AG="$RUNNER_TEMP/dmtools-agents"
+          git init -q "$AG"
+          git -C "$AG" remote add origin https://github.com/IstiN/dmtools-agents
+          git -C "$AG" fetch -q --depth 1 origin "refs/tags/${AGENTS_TAG}"  # release-pin, factory-sm pattern
+          git -C "$AG" sparse-checkout set setup
+          git -C "$AG" checkout -q FETCH_HEAD
+          export FACTORY_ROOT="$AG"  # setup/ fetched AT the packs' release tag — always matches the packs
+          bash "$KIT/scripts/install-dmtools-cli.sh"
+          bash "$KIT/scripts/install-fa-cli.sh"
+          echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve agents pack release (factory-merge precedent)
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$AGENTS_VERSION" = "latest" ]; then
+            AGENTS_TAG="$(gh api repos/IstiN/dmtools-agents/releases/latest --jq .tag_name)"
+          else
+            AGENTS_TAG="$(gh api "repos/IstiN/dmtools-agents/releases/tags/${AGENTS_VERSION}" --jq .tag_name)"
+          fi
+          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
+          echo "agents pack release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
+
+      - name: Run token_burn_defender@latest (dryRun from config, default true)
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          DEFAULT_TRACKER: github
+        run: |
+          set -euo pipefail
+          # dryRun: the repo config block is authoritative; the DEFAULT is
+          # true (the structurally safe direction). Real filing happens
+          # only where the repo sets dryRun: false explicitly. Belt and
+          # suspenders: the pack entry defaults dryRun true too, and the
+          # gate above had to say enabled: true for this step to run.
+          BLOCK="$(grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+            | awk -v name="tokenBurnDefender" '
+                !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                on { print; d += gsub(/\{/, "{") - gsub(/\}/, "}"); if (d == 0) exit }
+              ' || true)"
+          DRY="true"
+          # Same dual-shape, fail-toward-dry match as the gate: single-line
+          # and multi-line `dryRun: false` both detected; commented-out
+          # lines never reach the extractor.
+          if grep -qE '(^|[[:space:],{])dryRun[[:space:]]*:[[:space:]]*false([[:space:],}]|$)' <<<"$BLOCK"; then
+            DRY="false"
+          fi
+          echo "defender dryRun: ${DRY} (config knob, default true)"
+          export DMTOOLS_PACK_REGISTRY="https://github.com/IstiN/dmtools-agents/releases/download/${AGENTS_TAG}"
+          CONTEXT_ID="token-burn-${GITHUB_RUN_ID}"
+          # jq -n --arg build (ci-heal precedent). The old printf payload
+          # shipped with unbalanced braces (missing its root close); jq
+          # emits the same fields, valid.
+          PAYLOAD="$(jq -nc --arg contextId "$CONTEXT_ID" --arg repo "$GITHUB_REPOSITORY" \
+            --argjson dry "$DRY" \
+            '{params:{metadata:{contextId:$contextId},
+                      jobParams:{repo:$repo},
+                      customParams:{tokenBurnDefender:{dryRun:$dry}}}}')"
+          jq -e '.params.metadata.contextId != null and .params.jobParams.repo != null
+            and (.params.customParams.tokenBurnDefender.dryRun | type == "boolean")' \
+            >/dev/null <<<"$PAYLOAD"   # shape check, ci-heal precedent
+          echo "$PAYLOAD"
+          dmtools run token_burn_defender@latest "$PAYLOAD"
+
+      - name: Parse verdict — any strikes? (analyst fuse signal)
+        id: verdict
+        if: always() && steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          F="outputs/token_burn_defender_result.json"
+          if [ -f "$F" ] && jq -e '(.strikes // []) | length > 0' "$F" >/dev/null 2>&1; then
+            echo "strikes=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "strikes=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Surface the verdict in the run summary (polygon parity)
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            if [ -f outputs/token_burn_defender_result.json ]; then
+              echo '### token_burn_defender result (dryRun per config)'
+              echo '```json'
+              cat outputs/token_burn_defender_result.json
+              echo '```'
+            elif [ "${{ steps.gate.outputs.enabled }}" = "true" ]; then
+              echo "_defender tick failed or produced no verdict file (see step log)_"
+            else
+              echo "_token-burn: disabled for this repo — skipping (config gate; no tick ran)_"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload verdict artifact (the analyst's fuse input)
+        if: always() && steps.gate.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: token-burn-defender-verdict
+          path: outputs/token_burn_defender_result.json
+          if-no-files-found: ignore
+
+  analyst:
+    name: 'Token-burn analyst (fuse-launched)'
+    needs: defender
+    # STRUCTURAL GUARANTEE #3, layer 1 (job level): the analyst exists only
+    # when job 1 ran enabled AND its verdict carries strikes. Layer 2 is
+    # the tokenBurnAnalyst.enabled config gate inside the job.
+    if: needs.defender.outputs.enabled == 'true' && needs.defender.outputs.strikes == 'true'
+    # issues: write lives HERE and only here: the analyst is the only job
+    # that may file, and only once a repo opts into real filing (dryRun:
+    # false in its config). Job-level permissions REPLACE the workflow
+    # set, so the reads (actions/contents) are repeated explicitly.
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout (for .dmtools/config.js)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 'Config gate: tokenBurnAnalyst.enabled (default off)'
+        id: agate
+        run: |
+          set -euo pipefail
+          BLOCK="$(grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+            | awk -v name="tokenBurnAnalyst" '
+                !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                on { print; d += gsub(/\{/, "{") - gsub(/\}/, "}"); if (d == 0) exit }
+              ' || true)"
+          # Same dual-shape, fail-closed "exactly true" match as the
+          # defender gate (single-line + multi-line block forms).
+          ENABLED="$(grep -E '(^|[[:space:],{])enabled[[:space:]]*:[[:space:]]*true([[:space:],}]|$)' <<<"$BLOCK" | head -1 || true)"
+          if [ -z "$ENABLED" ]; then
+            echo "::notice::analyst disabled — strike evidence stays in the tick verdict"
+            echo "analyst disabled — strike evidence stays in the tick verdict"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: machineAuthor parse (loud failure if absent)
+        id: context
+        if: steps.agate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          MA="$(sed -nE "s/.*machineAuthor:[[:space:]]*'([^']+)'.*/\1/p" .dmtools/config.js | head -1)"
+          if [ -z "$MA" ]; then
+            echo "::error::machineAuthor not found in .dmtools/config.js — the analyst cannot arm agent:skip without a machine identity"
+            exit 1
+          fi
+          echo "machineAuthor=$MA" >> "$GITHUB_OUTPUT"
+
+      - name: Download defender verdict (the analyst's fuse input)
+        if: steps.agate.outputs.enabled == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: token-burn-defender-verdict
+          path: outputs
+
+      - name: Install factory kit + CLIs (dmtools, fa)  # ci-heal step + factory freeze resolution (resolve_tag release pins)
+        if: steps.agate.outputs.enabled == 'true'
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          # PAT, not github.token: fa ships from the PRIVATE harness repo —
+          # github.token cannot even list its releases (silent asset-less).
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          # DMTOOLS_VERSION comes from the workflow env (vars.DMTOOLS_VERSION
+          # knob, 'latest' default; resolved to a real tag below). FA_VERSION
+          # stays latest — no knob by design (see env contract).
+          FA_VERSION: latest
+          DMTOOLS_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          # factory-sm resolve_tag pattern (loud failure on a missing tag —
+          # no silent fallback): KIT_TAG pins the kit scripts' release,
+          # AGENTS_TAG the agents release whose setup/ tree this tick runs.
+          resolve_tag() {
+            if [ "$2" = "latest" ]; then
+              gh api "repos/$1/releases/latest" --jq .tag_name
+            else
+              gh api "repos/$1/releases/tags/$2" --jq .tag_name
+            fi
+          }
+          KIT_TAG="$(resolve_tag IstiN/dmtools-agentic-workflows "$KIT_VERSION")"
+          AGENTS_TAG="$(resolve_tag IstiN/dmtools-agents "$AGENTS_VERSION")"
+          echo "kit release: ${KIT_TAG} (knob: ${KIT_VERSION})"
+          echo "agents release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
+          KIT="$RUNNER_TEMP/factory-kit"
+          git init -q "$KIT"
+          git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
+          git -C "$KIT" fetch -q --depth 1 origin "refs/tags/${KIT_TAG}"  # release-pin, factory-sm pattern
+          git -C "$KIT" checkout -q FETCH_HEAD
+          if [ "${DMTOOLS_VERSION}" = "latest" ]; then
+            # GITHUB_ENV writes only reach LATER steps — resolve inline instead
+            DMTOOLS_VERSION="$(gh release view --repo epam/dmtools-dart --json tagName --jq .tagName)"
+            export DMTOOLS_VERSION
+            echo "dmtools CLI: latest resolved to ${DMTOOLS_VERSION}"
+          fi
+          # FACTORY_ROOT: the agents repo's setup/ tree — install-fa-cli.sh
+          # dispatches setup/install.sh "fa:<ver>" through it at the end.
+          AG="$RUNNER_TEMP/dmtools-agents"
+          git init -q "$AG"
+          git -C "$AG" remote add origin https://github.com/IstiN/dmtools-agents
+          git -C "$AG" fetch -q --depth 1 origin "refs/tags/${AGENTS_TAG}"  # release-pin, factory-sm pattern
+          git -C "$AG" sparse-checkout set setup
+          git -C "$AG" checkout -q FETCH_HEAD
+          export FACTORY_ROOT="$AG"  # setup/ fetched AT the packs' release tag — always matches the packs
+          bash "$KIT/scripts/install-dmtools-cli.sh"
+          bash "$KIT/scripts/install-fa-cli.sh"
+          echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve agents pack release (factory-merge precedent)
+        if: steps.agate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$AGENTS_VERSION" = "latest" ]; then
+            AGENTS_TAG="$(gh api repos/IstiN/dmtools-agents/releases/latest --jq .tag_name)"
+          else
+            AGENTS_TAG="$(gh api "repos/IstiN/dmtools-agents/releases/tags/${AGENTS_VERSION}" --jq .tag_name)"
+          fi
+          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
+          echo "agents pack release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
+
+      - name: Run token_burn_analyst@latest (dryRun from config, default true)
+        if: steps.agate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          MA: ${{ steps.context.outputs.machineAuthor }}
+        run: |
+          set -euo pipefail
+          BLOCK="$(grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+            | awk -v name="tokenBurnAnalyst" '
+                !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                on { print; d += gsub(/\{/, "{") - gsub(/\}/, "}"); if (d == 0) exit }
+              ' || true)"
+          DRY="true"
+          # Same dual-shape, fail-toward-dry match as the gate: single-line
+          # and multi-line `dryRun: false` both detected; commented-out
+          # lines never reach the extractor.
+          if grep -qE '(^|[[:space:],{])dryRun[[:space:]]*:[[:space:]]*false([[:space:],}]|$)' <<<"$BLOCK"; then
+            DRY="false"
+          fi
+          echo "analyst dryRun: ${DRY} (config knob, default true)"
+          VERDICT="outputs/token_burn_defender_result.json"
+          [ -f "$VERDICT" ] || { echo "::error::defender verdict artifact missing — analyst has no fuse input"; exit 1; }
+          export DMTOOLS_PACK_REGISTRY="https://github.com/IstiN/dmtools-agents/releases/download/${AGENTS_TAG}"
+          CONTEXT_ID="token-burn-analyst-${GITHUB_RUN_ID}"
+          # jq -n --arg build (ci-heal precedent), same fields as before.
+          PAYLOAD="$(jq -nc --arg contextId "$CONTEXT_ID" --arg repo "$GITHUB_REPOSITORY" \
+            --arg ma "$MA" --arg verdictPath "$VERDICT" --argjson dry "$DRY" \
+            '{params:{metadata:{contextId:$contextId},
+                      jobParams:{repo:$repo, machineAuthor:$ma},
+                      customParams:{tokenBurnAnalyst:{dryRun:$dry, defenderVerdictPath:$verdictPath}}}}')"
+          jq -e '.params.metadata.contextId != null and .params.jobParams.repo != null
+            and .params.jobParams.machineAuthor != null
+            and (.params.customParams.tokenBurnAnalyst.dryRun | type == "boolean")
+            and .params.customParams.tokenBurnAnalyst.defenderVerdictPath != null' \
+            >/dev/null <<<"$PAYLOAD"   # shape check, ci-heal precedent
+          echo "$PAYLOAD"
+          dmtools run token_burn_analyst@latest "$PAYLOAD"
+
+      - name: Surface the analyst report in the run summary
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            if [ -f outputs/response.md ]; then
+              echo '### token_burn_analyst report'
+              cat outputs/response.md
+            elif [ -f outputs/token_burn_analyst_result.json ]; then
+              echo '### token_burn_analyst result'
+              echo '```json'
+              cat outputs/token_burn_analyst_result.json
+              echo '```'
+            elif [ "${{ steps.agate.outputs.enabled }}" != "true" ]; then
+              echo "_analyst disabled — strike evidence stays in the tick verdict_"
+            else
+              echo "_analyst produced no report file (see step log)_"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload analyst report artifact
+        if: always() && steps.agate.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: token-burn-analyst-report
+          path: |
+            outputs/response.md
+            outputs/token_burn_analyst_result.json
+          if-no-files-found: ignore
