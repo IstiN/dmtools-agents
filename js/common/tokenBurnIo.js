@@ -121,18 +121,23 @@ function indexPrs(index, list) {
     }
 }
 
-/** The gh CLI command for one state's PR listing (rework r4 transport):
- *  `gh pr list` has NO --paginate flag (verified: CI run 47034433657 died
- *  with 'unknown flag: --paginate', and r3's --limit bound re-created the
- *  blind bug before that). The index rides `gh api --paginate` — the same
- *  cli_execute_command route the token rows and branch commits use; gh api
- *  DOES support --paginate (verified live: it concatenated the 100+8 pages
- *  of the polygon's closed PRs) and fetches EVERY page, all-or-throw — a
- *  successful call is a COMPLETE listing by construction. Output is NDJSON
- *  via --jq (one line per PR; --slurp is rejected with --jq, do not add it). */
+/** The gh CLI command for one state's PR listing (rework r5 quoting):
+ *  `gh pr list` has NO --paginate flag (CI run 47034433657, 'unknown
+ *  flag'), and the r4 composed string was not shell-safe: dmtools
+ *  cli_execute_command runs through /bin/sh, and the UNQUOTED `&` inside
+ *  `pulls?state=open&per_page=100` backgrounded the gh command — sh then
+ *  tried to execute `--jq` as a command (exit 127, run 47035616957). BOTH
+ *  the URL and the jq program are single-quoted; owner/repo/state/perPage
+ *  are config strings without quotes (safe to interpolate), and the jq
+ *  program contains no single quotes. gh api DOES support --paginate
+ *  (verified live: it concatenated the polygon's 100+8 closed pages) and
+ *  fetches EVERY page, all-or-throw — a successful call is a COMPLETE
+ *  listing by construction. Output is NDJSON via --jq (one line per PR;
+ *  --slurp is rejected with --jq, do not add it). */
 function prListCommand(cfg, state) {
-    return 'gh api --paginate repos/' + repoOwner(cfg) + '/' + repoName(cfg) +
-        '/pulls?state=' + state + '&per_page=' + prListPerPage(cfg) +
+    return 'gh api --paginate ' +
+        "'repos/" + repoOwner(cfg) + '/' + repoName(cfg) +
+        '/pulls?state=' + state + '&per_page=' + prListPerPage(cfg) + "'" +
         " --jq '.[] | [.number, .state, .head.ref] | @json'";
 }
 

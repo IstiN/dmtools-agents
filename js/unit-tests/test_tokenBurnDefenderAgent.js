@@ -755,10 +755,18 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         var index = io.fetchPrIndex(cfg());
         assert.equal(commands.length, 2, 'one gh api call per state');
         assert.equal(commands[0],
-            "gh api --paginate repos/acme/acme-org/pulls?state=open&per_page=100 --jq '.[] | [.number, .state, .head.ref] | @json'",
-            'the verified transport: gh api --paginate (gh pr list has NO --paginate flag)');
+            "gh api --paginate 'repos/acme/acme-org/pulls?state=open&per_page=100' --jq '.[] | [.number, .state, .head.ref] | @json'",
+            'the verified transport, shell-quoted (r5: the unquoted & backgrounded gh under /bin/sh)');
         assert.equal(commands[1],
-            "gh api --paginate repos/acme/acme-org/pulls?state=closed&per_page=100 --jq '.[] | [.number, .state, .head.ref] | @json'");
+            "gh api --paginate 'repos/acme/acme-org/pulls?state=closed&per_page=100' --jq '.[] | [.number, .state, .head.ref] | @json'");
+        // The exact r5 bug class: EVERY & must live inside single quotes —
+        // sh backgrounds an unquoted & and the next token dies as a command.
+        for (var c = 0; c < commands.length; c++) {
+            var outsideQuotes = commands[c].replace(/'[^']*'/g, '');
+            assert.ok(outsideQuotes.indexOf('&') === -1,
+                'no unquoted & may reach /bin/sh: ' + commands[c]);
+            assert.ok(commands[c].indexOf("'repos/") !== -1, 'the URL is quote-wrapped');
+        }
         assert.equal(index.byNumber['7'].number, 7);
         assert.equal(index.byHead['ai/gh-123'].length, 1);
         assert.equal(index.byNumber['8'].number, 8, 'a closed-without-merge PR is indexed too');
