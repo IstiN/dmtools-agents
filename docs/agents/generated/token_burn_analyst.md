@@ -156,6 +156,10 @@ _Human doc: [`agents/docs/agents/token_burn_analyst.md`](agents/docs/agents/toke
 | outputType | `none` |
 | skipAIProcessing | `false` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/token_burn_analyst.md`](agents/snapshots/token_burn_analyst.md)
+
 ## Actions
 
 
@@ -182,6 +186,7 @@ _Token-Burn Analyst — postJSAction: parse the strict verdict line, route the r
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/token_burn_analyst.md`
 
 ## Custom params
 

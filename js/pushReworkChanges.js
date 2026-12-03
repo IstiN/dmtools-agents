@@ -46,6 +46,8 @@ var toolchainSummary = require('./common/toolchainSummary.js');
 // re-stamps agent:rework on shipped code.
 var prTerminalStateModule = require('./common/prTerminalState.js');
 var wipSquash = require('./common/wipSquash.js');
+var interLegGitDelta = null;
+try { interLegGitDelta = require('./common/interLegGitDelta.js'); } catch (e) { interLegGitDelta = null; }
 
 // ── gh-957: lap audit (loop guard) + audit-resolve support ──────────────────
 //
@@ -2550,8 +2552,9 @@ function runAutoStartReview(scm, config, ticketKey, params, actualParams, custom
     return reviewStarted;
 }
 
-function cacheCompletionArtifacts(params) {
+function cacheCompletionArtifacts(params, ticketKey, repoInfo, workingDir) {
     try { cacheToReleases.action(params); } catch (e) { console.warn('⚠️ cacheToReleases failed (non-fatal):', e); }
+    try { if (interLegGitDelta) interLegGitDelta.recordFinalizedHead({ ticketKey: ticketKey, repo: repoInfo ? (repoInfo.owner + '/' + repoInfo.repo) : '', workingDir: workingDir }); } catch (e2) { console.warn('⚠️ recordFinalizedHead failed (non-fatal):', e2); }
 }
 
 // gh-957: stamp the lap marker (head the leg started from, whether a
@@ -3045,7 +3048,7 @@ function completeReworkLeg(params, setup, tracker, branchName, codeChangesCommit
     runAutoStartReview(scm, config, ticketKey, params, actualParams, setup.customParams, freshReviewWanted, stickyApproved);
 
     // Cache configured artefacts (e.g. cosmo test reports) to GitHub Release — non-fatal
-    cacheCompletionArtifacts(params);
+    cacheCompletionArtifacts(params, ticketKey, repoInfo, config && config.workingDir);
 
     console.log('✅ Rework workflow completed successfully');
 

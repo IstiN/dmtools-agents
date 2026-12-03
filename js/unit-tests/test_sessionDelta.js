@@ -771,6 +771,12 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
             './common/trackers.js': { createTracker: function() { return {}; } },
             './common/setupCommands.js': loadModule('js/common/setupCommands.js'),
             './common/baseBranchMarker.js': { writeBaseBranchMarker: function() {} },
+            './common/interLegGitDelta.js': loadModule('js/common/interLegGitDelta.js', makeRequire({
+                './sessionDelta.js': loadModule('js/common/sessionDelta.js'),
+                './wipSquash.js': loadModule('js/common/wipSquash.js')
+            }), {
+                cli_execute_command: function() { return ''; }
+            }),
             './common/sessionDelta.js': {
                 prepareLegSessionDelta: function(ctx) {
                     deltaCalledWith = ctx;

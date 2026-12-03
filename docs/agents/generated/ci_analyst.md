@@ -115,6 +115,10 @@ _Human doc: [`agents/docs/agents/ci_analyst.md`](agents/docs/agents/ci_analyst.m
 | outputType | `none` |
 | skipAIProcessing | `true` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/ci_analyst.md`](agents/snapshots/ci_analyst.md)
+
 ## Actions
 
 
@@ -141,6 +145,7 @@ _CI Analyst — postJSAction: parse the verdict, create ONE GitHub issue._
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/ci_analyst.md`
 
 ## Custom params
 

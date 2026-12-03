@@ -1,11 +1,7 @@
 /**
  * Session Delta for Teammate Legs (gh-1064).
  *
- * Computes a deterministic change snapshot and delta across resumed teammate
- * legs so a resumed session receives an inline "what changed since your last
- * leg" composite in its resume prompt instead of re-reading everything from
- * scratch or trusting stale memory.
- *
+ * Computes deterministic change snapshots and deltas across resumed teammate legs.
  * Pure + GraalJS/Node dual-runtime compatible (`var`, plain functions).
  * Every helper is decomposed to keep cyclomatic complexity <= 6 (CRAP <= 8).
  */
@@ -17,6 +13,7 @@ var SESSION_DELTA_FILENAME = 'session_delta.md';
 var EXCLUDED_SNAPSHOT_FILES = {
     '.pending-input-manifest.json': true,
     '.session-input-manifest.json': true,
+    '.last-finalized-head.txt': true,
     'session_delta.md': true
 };
 var SESSION_GROUP_MAP = {
@@ -745,6 +742,8 @@ if (typeof module !== 'undefined' && module.exports) {
         readEnv: readEnv,
         readRuntimeEnv: readRuntimeEnv,
         hasActiveSessionOnDisk: hasActiveSessionOnDisk,
+        readFileSafe: readFileSafe,
+        writeFileSafe: writeFileSafe,
         defaultDeltaStorage: defaultDeltaStorage,
         parsePrInfoMd: parsePrInfoMd,
         parseReviewStateMd: parseReviewStateMd,
