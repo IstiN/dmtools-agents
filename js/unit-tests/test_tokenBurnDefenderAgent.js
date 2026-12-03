@@ -1132,7 +1132,8 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             'the member PR conversation is probed for the marker-comment union (FINDING 2)');
     });
 
-    test('gatherEvidence caps per-key work at maxKeysPerTick', function() {        var labelCalls = 0;
+    test('gatherEvidence caps per-key work at maxKeysPerTick', function() {
+        var labelCalls = 0;
         var keyFrames = [];
         for (var i = 0; i < 12; i++) {
             keyFrames.push({ key: 'gh-' + (200 + i), kind: 'issue', number: 200 + i, rows: [], runs: [] });
