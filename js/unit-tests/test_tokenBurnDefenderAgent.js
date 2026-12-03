@@ -537,6 +537,44 @@ suite('tokenBurnDefender — family entities + lifecycle (D2/D4/D5)', function()
         assert.equal(result.filed.length, 1);
     });
 
+    test('(M1b) a FAILED PR listing keeps the closed-issue family alive + surfaced, still files', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            // the open-PR slice is UNKNOWN — 'no open family PR' is unprovable
+            prIndex: { byNumber: {}, byHead: {}, listingFailed: true, listingTruncated: false },
+            issueStates: { '123': 'closed' }
+        }, {
+            fetchPrIndex: function () {
+                return { byNumber: {}, byHead: {}, listingFailed: true, listingTruncated: false };
+            }
+        });
+        assert.deepEqual(result.window.closedEntities, [],
+            'the entity must NOT be silently closed on an unknown PR slice');
+        assert.deepEqual(result.window.keysWithoutLifecycle, ['gh-123'],
+            'the blind spot is surfaced in the verdict');
+        assert.equal(result.filed.length, 1, 'flagging stays possible — the entity is alive');
+        assert.deepEqual(recorded.evidenceKeys, ['gh-123'], 'the alive entity is fully probed');
+    });
+
+    test('(M1b) a BOUND-TRUNCATED listing treats the closed-issue family as unknown (alive + surfaced)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            prIndex: { byNumber: {}, byHead: {}, listingFailed: false, listingTruncated: true },
+            issueStates: { '123': 'closed' }
+        }, {
+            fetchPrIndex: function () {
+                return { byNumber: {}, byHead: {}, listingFailed: false, listingTruncated: true };
+            }
+        });
+        assert.deepEqual(result.window.closedEntities, [], 'truncation is UNKNOWN, not closed');
+        assert.deepEqual(result.window.keysWithoutLifecycle, ['gh-123']);
+        assert.equal(result.filed.length, 1);
+    });
+
     test('(c) an alive entity flags regardless of leg age (no calendar anywhere)', function() {
         var recorded = { searches: [], titleSearches: [], creates: [] };
         var result = tickWith(recorded, {
@@ -716,6 +754,63 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(index.byNumber['7'].number, 7);
         assert.equal(index.byHead['ai/gh-123'].length, 1);
         assert.equal(index.byHead['acme/fix'][0].number, 8, 'a closed-without-merge PR is indexed too');
+    });
+
+    test('fetchPrIndex paginates (page/perPage) and joins a >perPage state listing (M1a)', function() {
+        var openCalls = [];
+        var io = ioWith({
+            github_list_prs: function (args) {
+                if (args.state !== 'open') return [];
+                openCalls.push({ page: args.page, perPage: args.perPage });
+                if (args.page === 1) {
+                    return { items: [
+                        { number: 7, headRefName: 'ai/gh-123', state: 'OPEN' },
+                        { number: 9, headRefName: 'ai/gh-999', state: 'OPEN' }
+                    ] };
+                }
+                return { items: [{ number: 11, headRefName: 'ai/gh-777', state: 'OPEN' }] };
+            }
+        });
+        var index = io.fetchPrIndex(Object.assign(cfg(), { perPage: 2 }));
+        assert.deepEqual(openCalls, [{ page: 1, perPage: 2 }, { page: 2, perPage: 2 }],
+            'walks pages until the short page');
+        assert.equal(index.byNumber['7'].number, 7);
+        assert.equal(index.byNumber['11'].number, 11, 'the page-2 PR joined the index');
+        assert.equal(index.byHead['ai/gh-777'].length, 1);
+        assert.equal(index.listingFailed, false);
+        assert.equal(index.listingTruncated, false, 'a short page is a complete listing');
+    });
+
+    test('fetchPrIndex flags listingTruncated at the page BOUND (M1a: bound is distinguishable)', function() {
+        var io = ioWith({
+            github_list_prs: function (args) {
+                // every page returns a FULL page — the bound, not the data,
+                // ends the walk
+                return { items: [
+                    { number: 100 + args.page, headRefName: 'ai/gh-' + (100 + args.page), state: 'OPEN' },
+                    { number: 200 + args.page, headRefName: 'ai/gh-' + (200 + args.page), state: 'OPEN' }
+                ] };
+            }
+        });
+        var index = io.fetchPrIndex(Object.assign(cfg(), { perPage: 2 }));
+        assert.equal(index.listingTruncated, true, 'full pages up to the bound → truncated, unknown beyond');
+        assert.equal(index.listingFailed, false);
+        assert.equal(index.byNumber['110'].number, 110, 'page 10 (the bound) still indexed');
+        assert.equal(index.byNumber['111'], undefined, 'nothing beyond the bound');
+    });
+
+    test('fetchPrIndex flags listingFailed on a throwing state listing; the other state still indexes (M1b)', function() {
+        var io = ioWith({
+            github_list_prs: function (args) {
+                if (args.state === 'open') throw new Error('acme bridge down');
+                return { items: [{ number: 8, head: { ref: 'acme/fix' }, state: 'CLOSED' }] };
+            }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.listingFailed, true, 'the failed slice is flagged, not swallowed');
+        assert.equal(index.listingTruncated, false);
+        assert.equal(index.byNumber['8'].number, 8, 'the healthy slice still lands');
+        assert.equal(index.byNumber['7'], undefined);
     });
 
     test('fetchIssueState returns the lowercase state and null on any probe failure (D4)', function() {

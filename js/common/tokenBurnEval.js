@@ -430,14 +430,24 @@ function hasOpenFamilyPr(number, prIndex, cfg) {
     return false;
 }
 
+/** The PR index's open/closed listings are UNKNOWN (failed or bound-
+ *  truncated) — 'no open family PR' cannot be proven from them (M1b).
+ *  Absent flags = a hand-built, trusted index (back-compat). */
+function prListingUnprovable(prIndex) {
+    return !!(prIndex && (prIndex.listingFailed === true || prIndex.listingTruncated === true));
+}
+
 /**
  * The lifecycle verdict for ONE entity (pure; the issue-state probe result
  * arrives as an argument — io stays out of the frame module).
  *   family gh-N : closed = anchor issue closed AND no open family PR;
  *   standalone pr-M: closed = that PR not open.
- * A probe failure (issue state unknown, PR not in the index) NEVER closes
- * the entity — it is treated ALIVE (flagging stays possible) and the caller
- * must surface it in the tick's lifecycle-blind list.
+ * NEVER-closed contracts (caller must surface probeFailed entities in the
+ * tick's lifecycle-blind list — never silently blind, never silently closed):
+ *   - a failed issue-state probe (null/undefined) → alive;
+ *   - a failed or bound-truncated PR index listing makes 'no open family PR'
+ *     unprovable → the closed-issue family stays ALIVE (M1b);
+ *   - a standalone PR missing from the index → alive.
  * @returns {key, closed, probeFailed, reason}
  */
 function entityLifecycle(keyFrame, prIndex, issueState, cfg) {
@@ -460,6 +470,11 @@ function entityLifecycle(keyFrame, prIndex, issueState, cfg) {
     }
     var issueClosed = String(issueState).toLowerCase() === 'closed';
     var openPr = hasOpenFamilyPr(keyFrame.number, prIndex, cfg);
+    if (issueClosed && !openPr && prListingUnprovable(prIndex)) {
+        var why = (prIndex.listingFailed === true ? 'PR listing failed' : 'PR listing bound-truncated') +
+            ' — open-PR absence unprovable, treated alive';
+        return { key: keyFrame.key, closed: false, probeFailed: true, reason: why };
+    }
     var closed = issueClosed && !openPr;
     var why = 'issue ' + String(issueState).toLowerCase() +
         (openPr ? ' + open family PR (returned to work)' : ' + no open family PR');

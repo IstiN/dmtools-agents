@@ -118,25 +118,53 @@ function indexPrs(index, list) {
     }
 }
 
-/** Open + closed PRs indexed by number and head ref (two listings, once).
- *  D2: state `closed` includes merged AND closed-without-merge — the family
- *  resolution needs every PR's head ref, and the lifecycle guard reads the
- *  open/closed state; `open` stays its own listing for the open set. */
+/** Open + closed PRs indexed by number and head ref — PAGINATED (M1a):
+ *  each state listing walks `page`/`perPage` until a short page, bounded at
+ *  MAX_PR_INDEX_PAGES pages/state. The result carries two JSON-safe flags
+ *  the lifecycle guard consumes as ground truth:
+ *    listingFailed    — a state listing threw / was unreadable: the slice is
+ *                       UNKNOWN, open-PR absence proves nothing;
+ *    listingTruncated — a listing stopped at the page BOUND: PRs may exist
+ *                       beyond the bound.
+ *  Either flag makes 'no open family PR' unprovable — entityLifecycle then
+ *  treats the entity as ALIVE and the entry surfaces it in
+ *  window.keysWithoutLifecycle (never silently closed, M1b). Absent flags
+ *  (hand-built test indexes) mean a complete, trusted index. */
+var MAX_PR_INDEX_PAGES = 10;
+
 function fetchPrIndex(cfg) {
     var index = { byNumber: {}, byHead: {} };
     var states = ['open', 'closed'];
+    var failed = false;
+    var truncated = false;
+    var perPage = (cfg && cfg.perPage) || 100;
     for (var i = 0; i < states.length; i++) {
+        var page = 1;
         try {
-            var parsed = mcpParse.parseMcp(github_list_prs({
-                workspace: repoOwner(cfg),
-                repository: repoName(cfg),
-                state: states[i]
-            }));
-            indexPrs(index, asList(parsed));
+            while (true) {
+                var parsed = mcpParse.parseMcp(github_list_prs({
+                    workspace: repoOwner(cfg),
+                    repository: repoName(cfg),
+                    state: states[i],
+                    page: page,
+                    perPage: perPage
+                }));
+                var list = asList(parsed);
+                indexPrs(index, list);
+                if (list.length < perPage) break; // short page = listing end
+                if (page >= MAX_PR_INDEX_PAGES) {
+                    truncated = true; // bound reached — beyond is unknown
+                    break;
+                }
+                page++;
+            }
         } catch (e) {
-            console.error('token-burn: PR listing (' + states[i] + ') failed (' + e + ')');
+            failed = true; // this state's slice is unknown — never fail-closed
+            console.error('token-burn: PR listing (' + states[i] + ' page ' + page + ') failed (' + e + ')');
         }
     }
+    index.listingFailed = failed;
+    index.listingTruncated = truncated;
     return index;
 }
 

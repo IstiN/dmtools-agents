@@ -633,10 +633,58 @@ suite('tokenBurnEval — entityLifecycle (D4)', function() {
         assert.equal(tokenBurnEval.entityLifecycle(familyFrame(), index, 'CLOSED', cfgOf({})).closed, false);
     });
 
+    test('uppercase CLOSED + no open family PR closes (discriminating: needs toLowerCase)', function() {
+        // A case-sensitive impl reads issueClosed=false here and never
+        // closes — this direction pins the normalization itself.
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, 'CLOSED', cfgOf({}));
+        assert.equal(lc.closed, true, 'the uppercase bridge spelling must close the entity');
+        assert.equal(lc.probeFailed, false);
+    });
+
     test('probe failure (null issue state) → alive + probeFailed (never silently blind)', function() {
         var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, null, cfgOf({}));
         assert.equal(lc.closed, false, 'a failed probe NEVER closes the entity');
         assert.equal(lc.probeFailed, true);
+    });
+
+    test('FAILED PR listing: closed issue + no visible open PR → alive + probeFailed (M1b)', function() {
+        var failedIndex = { byNumber: {}, byHead: {}, listingFailed: true, listingTruncated: false };
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), failedIndex, 'closed', cfgOf({}));
+        assert.equal(lc.closed, false, 'an unknown open-PR slice can never prove closure');
+        assert.equal(lc.probeFailed, true, 'the entity is surfaced, not silently closed');
+        assert.ok(lc.reason.indexOf('PR listing failed') !== -1);
+    });
+
+    test('BOUND-TRUNCATED PR listing: closed issue → unknown, NOT closed (M1a/M1b)', function() {
+        var truncatedIndex = { byNumber: {}, byHead: {}, listingFailed: false, listingTruncated: true };
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), truncatedIndex, 'closed', cfgOf({}));
+        assert.equal(lc.closed, false);
+        assert.equal(lc.probeFailed, true);
+        assert.ok(lc.reason.indexOf('bound-truncated') !== -1);
+    });
+
+    test('truncated listing BUT the family PR is visibly open → alive, NOT surfaced', function() {
+        var truncatedIndex = {
+            byNumber: { '500': { number: 500, headRefName: 'ai/gh-123', state: 'OPEN' } },
+            byHead: { 'ai/gh-123': [{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }] },
+            listingTruncated: true
+        };
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), truncatedIndex, 'closed', cfgOf({}));
+        assert.equal(lc.closed, false, 'a visible open PR refutes closure outright');
+        assert.equal(lc.probeFailed, false, 'no blind spot — closure was decided by evidence');
+    });
+
+    test('failed listing + an OPEN issue → alive, no blind spot (closure never arose)', function() {
+        var failedIndex = { byNumber: {}, byHead: {}, listingFailed: true };
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), failedIndex, 'open', cfgOf({}));
+        assert.equal(lc.closed, false);
+        assert.equal(lc.probeFailed, false);
+    });
+
+    test('old-shape index (no listing flags) keeps closing a closed family (back-compat)', function() {
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, 'closed', cfgOf({}));
+        assert.equal(lc.closed, true, 'hand-built indexes without flags stay trusted');
+        assert.equal(lc.probeFailed, false);
     });
 
     test('standalone pr entity: PR not open (closed/merged) → closed', function() {

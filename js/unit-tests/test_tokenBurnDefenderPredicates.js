@@ -818,11 +818,17 @@ suite('FP guards §4 — each row pinned by a probe-level test', function() {
 
 suite('per-type windows (D3) — a type\'s streak survives another type\'s flood', function() {
 
-    /** The live dilution case: one entity with 14 dev legs and 14 review
-     *  legs (the grids sit far apart so each run joins only its own type's
-     *  rows). evalWindowRuns 10; the OLD mixed trim kept the newest 10 runs
-     *  OVERALL, shrinking the dev slice below the threshold and silently
-     *  dropping the P1 evidence. The per-type slice keeps 10 dev legs. */
+    /** The live dilution case: one entity with 14 dev legs (NEWEST grid,
+     *  -300 min onward) and 14 review legs (OLD grid, -3000 min onward) —
+     *  the grids sit far apart so each run joins only its own type's rows.
+     *  evalWindowRuns 10. Discriminator layout, deliberately: the OLD mixed
+     *  trim kept the newest 10 runs OVERALL — which are all DEV legs here —
+     *  so P1 would still fire on old code; what the old trim SILENTLY
+     *  EMPTIED is the review slice (no P2 at all). The discriminating
+     *  assertions are therefore the P2-independence check below and the
+     *  eval-level 20 = 10 dev + 10 review assertions
+     *  (test_tokenBurnDefenderEval.js, 'a dev streak survives a review
+     *  flood'), not the P1 assertion. */
     function dilutionTick() {
         var runs = [];
         var rows = [];
@@ -844,7 +850,7 @@ suite('per-type windows (D3) — a type\'s streak survives another type\'s flood
         assert.equal(p1[0].legType, 'dev');
     });
 
-    test('the review surface strikes independently of the dev surface', function() {
+    test('P2 fires on its own (older) review slice — the old mixed trim emptied it', function() {
         var fixture = dilutionTick();
         var strikes = strikesOf(fixture.runs, fixture.rowsMap, {}, { evalWindowRuns: 10 });
         var p2 = strikes.filter(function (s) { return s.predicate === 'P2'; });
