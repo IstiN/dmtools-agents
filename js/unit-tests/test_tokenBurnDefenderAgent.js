@@ -1100,8 +1100,39 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             'two gh api state calls + one branch-commits probe (pr-N keys add no branch probe)');
     });
 
-    test('gatherEvidence caps per-key work at maxKeysPerTick', function() {
-        var labelCalls = 0;
+    test('gatherEvidence honors cfg.devBranchPrefix across EVERY probe (r2 FINDING 1)', function() {
+        var reviewCalls = [];
+        var cliCalls = [];
+        var io = ioWith({
+            github_list_pr_reviews: function (cfgArgs) {
+                reviewCalls.push(cfgArgs.pullRequestId);
+                return [];
+            },
+            github_get_issue: function () { return []; },
+            github_get_pr_comments: function () { return []; },
+            cli_execute_command: function (args) {
+                cliCalls.push(args.command);
+                if (args.command.indexOf('gh api --paginate') !== -1 && args.command.indexOf('state=open') !== -1) {
+                    return { output: '[77,"open","team/gh-123"]\n' };
+                }
+                return { output: '' };
+            }
+        });
+        var prefixed = Object.assign(cfg(), { maxKeysPerTick: 25, devBranchPrefix: 'team/gh-' });
+        var evidence = io.gatherEvidence(prefixed, [
+            { key: 'gh-123', kind: 'issue', number: 123, sourceKeys: ['gh-123', 'pr-500'], rows: [], runs: [] }
+        ]);
+        assert.deepEqual(reviewCalls, ['77'],
+            'review objects probed on the team/gh-123 dev PR (the old code looked at ai/gh-123)');
+        assert.ok(cliCalls.join(' ').indexOf('commits?sha=team%2Fgh-123') !== -1,
+            'branch commits probed on team/gh-123');
+        assert.ok(evidence.reviews['77'] !== undefined);
+        assert.ok(evidence.comments['123'] !== undefined, 'the anchor issue thread is probed');
+        assert.ok(evidence.comments['500'] !== undefined,
+            'the member PR conversation is probed for the marker-comment union (FINDING 2)');
+    });
+
+    test('gatherEvidence caps per-key work at maxKeysPerTick', function() {        var labelCalls = 0;
         var keyFrames = [];
         for (var i = 0; i < 12; i++) {
             keyFrames.push({ key: 'gh-' + (200 + i), kind: 'issue', number: 200 + i, rows: [], runs: [] });

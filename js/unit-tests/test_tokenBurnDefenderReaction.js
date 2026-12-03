@@ -240,6 +240,26 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         assert.equal(h.calls.creates.length, 1, 'green burn files even when ci-heal owns a red issue');
     });
 
+    test('r2 FINDING 3: an open tb:pr-M label from an earlier round suppresses the tb:gh-N filing', function() {
+        var h = ioOf({ 'tb:gh-123': [], 'tb:pr-500': [{ number: 31, title: '[token-burn] pr-500 …' }] });
+        var strikes = [strike('gh-123', 'P1', 'dev', { sourceKeys: ['gh-123', 'pr-500'] })];
+        var result = reaction.fileIssues(strikes, cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0, 'the member label suppresses the entity filing');
+        assert.equal(result.duplicates.length, 1);
+        assert.equal(result.duplicates[0].existingIssue, 31);
+        assert.equal(result.duplicates[0].matchedBy, 'tb:pr-500', 'the via names the member label');
+        assert.deepEqual(h.calls.searches, ['tb:gh-123', 'tb:pr-500'],
+            'the entity label first, then the member labels');
+        assert.equal(h.calls.creates.length, 0);
+        assert.deepEqual(h.calls.anchors, [], 'duplicates never stamp the anchor');
+    });
+
+    test('r2 FINDING 3: strikes without member sourceKeys search only the entity label', function() {
+        var h = ioOf({});
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.searches, ['tb:gh-123'], 'no member labels, no extra searches');
+    });
+
     test('empty tb: search result proceeds to creation', function() {
         var h = ioOf({ 'tb:gh-123': [] });
         var result = reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);

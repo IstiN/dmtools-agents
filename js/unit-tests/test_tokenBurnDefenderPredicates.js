@@ -746,6 +746,111 @@ suite('drill night — pr-156 P5/P6 clearance is deterministic', function() {
     });
 });
 
+// ── PR #1576 r2 — FINDING 1 (one prefix knob) + FINDING 2 (marker union) ────
+
+suite('landing evidence — cfg prefix + marker-comment union (PR #1576 r2)', function() {
+
+    function familyFrame() {
+        return { key: 'gh-123', kind: 'issue', number: 123,
+            sourceKeys: ['gh-123', 'pr-500'], rows: [], runs: [] };
+    }
+
+    function obs(startedMin) {
+        return { startedMs: Date.parse(iso(startedMin)),
+            endedMs: Date.parse(iso(startedMin + 10)),
+            row: { leg: 'review', at: iso(startedMin + 11), requests: 10 } };
+    }
+
+    function cfgOfPrefix(prefix) {
+        return { devBranchPrefix: prefix || 'ai/gh-', graceMinutes: 15,
+            verdictCommentMarkers: ['Automated PR Review Completed'] };
+    }
+
+    test('FINDING 1: review objects on team/gh-N head are landing evidence under a custom prefix', function() {
+        var evidence = { prs: { byNumber: {}, byHead: {
+                'team/gh-123': [pr(77, 'team/gh-123', 'OPEN')] } },
+            reviews: { '77': [review('COMMENTED', -45)] },
+            comments: {}, labels: {}, commits: {} };
+        var ctxEvidence = Object.assign({}, evidence);
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), ctxEvidence,
+            cfgOfPrefix('team/gh-'));
+        assert.equal(result.landed, true, 'the review object on PR 77 (head team/gh-123) lands the leg');
+        assert.equal(result.missing.join(' ').indexOf('no review object') === -1, true,
+            'no false "no review object" postcondition under the custom prefix');
+    });
+
+    test('FINDING 1: a MERGED team/gh-N PR is the landing-history anchor under a custom prefix', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: { 'team/gh-123': [pr(77, 'team/gh-123', 'MERGED', -40)] } },
+            reviews: {}, comments: {}, labels: {}, commits: {}
+        }, cfgOfPrefix('team/gh-'));
+        assert.equal(result.missing.join(' ').indexOf('PR not merged yet') === -1, true,
+            'keyPrs honors cfg.devBranchPrefix (the old code looked at ai/gh-123 and saw nothing)');
+    });
+
+    test('FINDING 2: a verdict marker on the MEMBER PR thread lands the leg (no issue marker)', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '123': [], '500': [comment('## 🔍 Automated PR Review Completed\n✅ APPROVED', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.landed, true, 'union semantics: found on the member PR conversation = landed');
+        assert.equal(result.missing.join(' ').indexOf('no verdict comment') === -1, true);
+    });
+
+    test('FINDING 2: a verdict marker on the ANCHOR ISSUE lands the leg (no PR thread)', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '123': [comment('## Automated PR Review Completed', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.landed, true, 'the anchor-issue surface still works');
+    });
+
+    test('FINDING 2: marker on NEITHER surface keeps the postcondition missing', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} }, reviews: {},
+            comments: { '123': [], '500': [comment('chatter without the marker', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.landed, false);
+        assert.ok(result.missing.join(' ').indexOf('no verdict comment') !== -1,
+            'non-marker chatter is not landing evidence on any surface');
+    });
+
+    test('FINDING 2: the rework leg unions the surfaces too', function() {
+        var result = predicates.landingEvidence('rework', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '500': [comment('## Automated PR Review Completed', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.missing.join(' ').indexOf('no cycle-closing verdict comment') === -1, true,
+            'the cycle-closing marker on the member PR thread lands the rework leg');
+    });
+
+    test('FINDING 2: a standalone pr entity still probes its own PR-as-issue thread', function() {
+        var standalone = { key: 'pr-45', kind: 'pr', number: 45, sourceKeys: ['pr-45'], rows: [], runs: [] };
+        var result = predicates.landingEvidence('review', standalone, obs(-60), {
+            prs: { byNumber: {}, byHead: {} }, reviews: {},
+            comments: { '45': [comment('chatter without the marker', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.ok(result.missing.join(' ').indexOf('no review object') !== -1,
+            'no formal review object → still missing');
+        var landed = predicates.landingEvidence('review', standalone, obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '45': [comment('## Automated PR Review Completed', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.ok(landed.missing.join(' ').indexOf('no verdict comment') === -1,
+            'the marker on the PR thread (ticket 45) lands a standalone pr leg');
+    });
+});
+
 // ── the nine §4 FP guards, end-to-end ───────────────────────────────────────
 
 suite('FP guards §4 — each row pinned by a probe-level test', function() {

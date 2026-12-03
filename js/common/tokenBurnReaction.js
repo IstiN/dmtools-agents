@@ -248,14 +248,35 @@ function openIssuesFrom(io, methodName, cfg, query) {
     return (io[methodName] && io[methodName](cfg, query)) || [];
 }
 
-/** The tb:<key> label search leg (null on miss AND on loud failure). */
-function searchTbLabelDuplicate(io, cfg, key) {
-    try {
-        var open = openIssuesFrom(io, 'searchOpenIssuesByLabel', cfg, 'tb:' + key);
-        if (open.length > 0) return { issue: open[0], via: 'tb:' + key };
-    } catch (eSearch) {
-        console.error('token-burn: dedup search failed for ' + key +
-            ' — proceeding to create (' + eSearch + ')');
+/** The tb: dedup labels for ONE entity (r2 FINDING 3): the entity key's
+ *  label first, then every member source key's label — needs-human issues
+ *  filed by earlier pack rounds carry tb:pr-<m> (pr keys were standalone
+ *  entities then), and an open tb:pr-M must suppress the new tb:gh-N filing
+ *  for the same burn. Order preserved, deduped. */
+function dedupeLabelsFor(keyStrikes, key) {
+    var labels = ['tb:' + key];
+    for (var s = 0; s < keyStrikes.length; s++) {
+        var keys = (keyStrikes[s] && keyStrikes[s].sourceKeys) || [];
+        for (var k = 0; k < keys.length; k++) {
+            var label = 'tb:' + keys[k];
+            if (labels.indexOf(label) === -1) labels.push(label);
+        }
+    }
+    return labels;
+}
+
+/** The tb: label search leg over ALL the entity's dedup labels (null on
+ *  miss AND on loud failure; the first open hit wins). */
+function searchTbLabelDuplicate(io, cfg, key, keyStrikes) {
+    var labels = dedupeLabelsFor(keyStrikes, key);
+    for (var i = 0; i < labels.length; i++) {
+        try {
+            var open = openIssuesFrom(io, 'searchOpenIssuesByLabel', cfg, labels[i]);
+            if (open.length > 0) return { issue: open[0], via: labels[i] };
+        } catch (eSearch) {
+            console.error('token-burn: dedup search failed for ' + labels[i] +
+                ' — proceeding to create (' + eSearch + ')');
+        }
     }
     return null;
 }
@@ -273,13 +294,16 @@ function searchTitleDuplicate(io, cfg, key, title) {
     return null;
 }
 
-/** Dedup probe (MAJOR-2, review): the tb: label probe alone is non-atomic
- *  with labeling — an issue whose github_add_labels failed carries no tb:
- *  label and would be re-created EVERY tick. Fall back to the exact-title
- *  search (ciAnalystPost findOpenDuplicate parity). Returns
- *  {issue, via} or null; probe failures are loud on console, never fatal. */
-function findDuplicate(io, cfg, key, title) {
-    return searchTbLabelDuplicate(io, cfg, key) || searchTitleDuplicate(io, cfg, key, title);
+/** Dedup probe (MAJOR-2, review; r2 FINDING 3): the tb: label probe runs
+ *  over the entity key AND every member source key (earlier rounds labeled
+ *  standalone pr-M issues tb:pr-M); it is non-atomic with labeling — an
+ *  issue whose github_add_labels failed carries no tb: label and would be
+ *  re-created EVERY tick, so a miss falls back to the exact-title search
+ *  (ciAnalystPost findOpenDuplicate parity). Returns {issue, via} or null;
+ *  probe failures are loud on console, never fatal. */
+function findDuplicate(io, cfg, key, title, keyStrikes) {
+    return searchTbLabelDuplicate(io, cfg, key, keyStrikes) ||
+        searchTitleDuplicate(io, cfg, key, title);
 }
 
 /** True when ANY strike of the key is the red-after-spend predicate (P6). */
@@ -426,7 +450,7 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
 
     if (cfg && cfg.dryRun === true) return planDryRun(result, key, primary, title, labels);
 
-    var dup = findDuplicate(io, cfg, key, title);
+    var dup = findDuplicate(io, cfg, key, title, keyStrikes);
     if (dup) return recordDuplicate(result, key, primary, dup);
 
     var wf = suppressedByCiHeal(io, cfg, keyStrikes);

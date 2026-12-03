@@ -41,12 +41,6 @@ function runEvidenceOf(obs) {
     };
 }
 
-/** The strike record in the fixture contract shape (rows/missing merged
- *  across the violating observations, order preserved). `sourceKeys` (D2/D5)
- *  lists the run-name keys the violating observations came from — the issue
- *  body names them per section (a family entity's failing legs may span
- *  gh-N and its member pr-M). Row-built strikes (P4a) pass no observations
- *  and inherit the entity's member keys. */
 /** One observation's run-name key, deduped into sourceKeys (D2/D5). */
 function collectSourceKey(sourceKeys, obs) {
     if (obs.run && obs.run.key && sourceKeys.indexOf(obs.run.key) === -1) {
@@ -63,6 +57,12 @@ function collectMissing(missing, obs) {
     }
 }
 
+/** The strike record in the fixture contract shape (rows/missing merged
+ *  across the violating observations, order preserved). `sourceKeys` (D2/D5)
+ *  lists the run-name keys the violating observations came from — the issue
+ *  body names them per section (a family entity's failing legs may span
+ *  gh-N and its member pr-M). Row-built strikes (P4a) pass no observations
+ *  and inherit the entity's member keys. */
 function makeStrike(keyFrame, predicate, legType, violating, cfg) {
     var rows = [];
     var missing = [];

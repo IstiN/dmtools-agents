@@ -133,17 +133,15 @@ function indexPrs(index, list) {
  *  (verified live: it concatenated the polygon's 100+8 closed pages) and
  *  fetches EVERY page, all-or-throw — a successful call is a COMPLETE
  *  listing by construction. Output is NDJSON via --jq (one line per PR;
- *  --slurp is rejected with --jq, do not add it). */
+ *  --slurp is rejected with --jq, do not add it). per_page reuses
+ *  cfg.perPage (default 100). */
 function prListCommand(cfg, state) {
+    var perPage = cfg && cfg.perPage;
+    if (typeof perPage !== 'number' || perPage <= 0) perPage = 100;
     return 'gh api --paginate ' +
         "'repos/" + repoOwner(cfg) + '/' + repoName(cfg) +
-        '/pulls?state=' + state + '&per_page=' + prListPerPage(cfg) + "'" +
+        '/pulls?state=' + state + '&per_page=' + perPage + "'" +
         " --jq '.[] | [.number, .state, .head.ref] | @json'";
-}
-
-function prListPerPage(cfg) {
-    var n = cfg && cfg.perPage;
-    return (typeof n === 'number' && n > 0) ? n : 100;
 }
 
 /** One NDJSON line `[162,"closed","feat/token-burn-005"]` → the index row
@@ -516,12 +514,44 @@ function memoFetch(map, key, fetch) {
     if (map[key] === undefined) map[key] = fetch();
 }
 
+/** The family dev branch for one config (r2 FINDING 1): devBranchPrefix is
+ *  the ONE prefix knob — the family join, the review targets, the merged
+ *  anchor and the branch-commit probes all derive from it. */
+function familyBranch(cfg, n) {
+    return String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + n;
+}
+
 /** The PR numbers whose review objects are landing evidence for one key:
  *  pr-N keys review their own PR; gh-N keys review the dev PR the factory
- *  opened (head ai/gh-N). */
-function reviewNumbersFor(keyFrame, evidence, n) {
+ *  opened (head devBranchPrefix + N). */
+function reviewNumbersFor(keyFrame, evidence, n, cfg) {
     if (keyFrame.kind === 'pr') return [n];
-    return (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
+    return (evidence.prs.byHead[familyBranch(cfg, n)] || []).map(function (p) { return p.number; });
+}
+
+/** The family's MEMBER PR conversation numbers (r2 FINDING 2): the pr-M
+ *  source keys other than the entity's own number — PR-titled runs may
+ *  post their verdict comments on the PR conversation, so those threads
+ *  are landing-evidence surfaces too. */
+function memberPrNumbers(keyFrame, n) {
+    var keys = keyFrame.sourceKeys || [];
+    var numbers = [];
+    for (var i = 0; i < keys.length; i++) {
+        var m = /^pr-(\d+)$/.exec(String(keys[i]));
+        if (m && parseInt(m[1], 10) !== n) numbers.push(parseInt(m[1], 10));
+    }
+    return numbers;
+}
+
+/** Probe the member PR conversations' comments (r2 FINDING 2): the marker-
+ *  comment landing probe unions the anchor issue AND the member threads. */
+function probeMemberComments(evidence, cfg, keyFrame, n) {
+    var members = memberPrNumbers(keyFrame, n);
+    for (var i = 0; i < members.length; i++) {
+        memoFetch(evidence.comments, String(members[i]), function () {
+            return fetchComments(cfg, members[i]);
+        });
+    }
 }
 
 /** Per-key landing probes: labels, comments, review objects and branch
@@ -531,13 +561,14 @@ function probeKeyEvidence(evidence, cfg, keyFrame) {
     var n = keyFrame.number;
     memoFetch(evidence.labels, String(n), function () { return fetchIssueLabels(cfg, n); });
     memoFetch(evidence.comments, String(n), function () { return fetchComments(cfg, n); });
-    var reviewNumbers = reviewNumbersFor(keyFrame, evidence, n);
+    probeMemberComments(evidence, cfg, keyFrame, n);
+    var reviewNumbers = reviewNumbersFor(keyFrame, evidence, n, cfg);
     for (var r = 0; r < reviewNumbers.length; r++) {
         memoFetch(evidence.reviews, String(reviewNumbers[r]), function () {
             return fetchReviews(cfg, reviewNumbers[r]);
         });
     }
-    var branch = keyFrame.kind === 'pr' ? null : 'ai/gh-' + n;
+    var branch = keyFrame.kind === 'pr' ? null : familyBranch(cfg, n);
     if (branch) memoFetch(evidence.commits, branch, function () { return fetchBranchCommits(cfg, branch); });
 }
 

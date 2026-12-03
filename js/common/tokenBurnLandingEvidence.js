@@ -153,12 +153,18 @@ function hasCommitInWindow(evidence, branch, startedMs, endedMs, cfg) {
 
 // ── per-leg landing evidence (P1/P2/P3 postconditions) ───────────────────────
 
-function reviewTargets(keyFrame, evidence) {
+/** The family dev branch for an ISSUE-keyed frame (r2 FINDING 1): the ONE
+ *  prefix knob (cfg.devBranchPrefix) drives the join AND every probe. */
+function familyBranch(keyFrame, cfg) {
+    return String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + keyFrame.number;
+}
+
+function reviewTargets(keyFrame, evidence, cfg) {
     // pr-N keys review PR N directly; gh-N keys review the dev PR when the
-    // factory opened one (head ai/gh-N) — the verdict comment still lands on
-    // the issue, so the comment probe stays on the key's own number.
+    // factory opened one (head devBranchPrefix + N) — the verdict comment
+    // may land on the issue or the member PR thread (see markerTicketNumbers).
     if (keyFrame.kind === 'pr') return [keyFrame.number];
-    var prs = prsByHead(evidence, 'ai/gh-' + keyFrame.number);
+    var prs = prsByHead(evidence, familyBranch(keyFrame, cfg));
     var numbers = [];
     for (var i = 0; i < prs.length; i++) {
         if (prs[i] && prs[i].number !== undefined && prs[i].number !== null) {
@@ -173,17 +179,18 @@ function headBranchFor(keyFrame, evidence, cfg) {
         var pr = prByNumber(evidence, keyFrame.number);
         return prHeadRef(pr);
     }
-    return String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + keyFrame.number;
+    return familyBranch(keyFrame, cfg);
 }
 
 /** The key's PR objects (pr-N: its own PR; gh-N: the linked dev PR(s) on
- * head ai/gh-N) — the landing-history anchor reads merged state from these. */
-function keyPrs(keyFrame, evidence) {
+ * head devBranchPrefix + N) — the landing-history anchor reads merged state
+ * from these. */
+function keyPrs(keyFrame, evidence, cfg) {
     if (keyFrame.kind === 'pr') {
         var own = prByNumber(evidence, keyFrame.number);
         return own ? [own] : [];
     }
-    return prsByHead(evidence, 'ai/gh-' + keyFrame.number);
+    return prsByHead(evidence, familyBranch(keyFrame, cfg));
 }
 
 /** Landing-history anchor: is any of the key's PRs MERGED? Any-time merged
@@ -191,8 +198,7 @@ function keyPrs(keyFrame, evidence) {
  * is as terminal as one that predates it, so post-merge keys never
  * re-flag. */
 function keyPrMerged(keyFrame, evidence, cfg) {
-    void cfg;
-    var prs = keyPrs(keyFrame, evidence);
+    var prs = keyPrs(keyFrame, evidence, cfg);
     for (var i = 0; i < prs.length; i++) {
         if (prIsMerged(prs[i])) return true;
     }
@@ -201,6 +207,36 @@ function keyPrMerged(keyFrame, evidence, cfg) {
 
 function issueNumberFor(keyFrame) {
     return keyFrame.number; // gh-N IS the issue; pr-N's ticket number is the PR
+}
+
+/** The ticket numbers whose comment threads may carry the factory's verdict
+ *  marker for this entity (r2 FINDING 2): the ANCHOR always, plus every
+ *  MEMBER PR conversation resolvable from the family's source keys.
+ *
+ *  CONTRACT-AMBIGUITY NOTE: the old pr-N contract posts PR-titled runs'
+ *  verdict comments on the PR conversation, while joined runs are evaluated
+ *  against the family frame (anchor N). The factory's actual posting target
+ *  for PR-titled runs is contract-ambiguous, so BOTH surfaces are probed
+ *  with union semantics — found anywhere = landed; a posting-target drift
+ *  can never fabricate a P2/P3 violation. */
+function markerTicketNumbers(keyFrame) {
+    var numbers = [keyFrame.number];
+    var keys = keyFrame.sourceKeys || [];
+    for (var i = 0; i < keys.length; i++) {
+        var m = /^pr-(\d+)$/.exec(String(keys[i]));
+        if (m && parseInt(m[1], 10) !== keyFrame.number) numbers.push(parseInt(m[1], 10));
+    }
+    return numbers;
+}
+
+/** The marker-comment landing probe over every candidate thread (union):
+ *  the anchor issue OR any member PR conversation counts as landed. */
+function landedViaMarkerComment(keyFrame, evidence, ctx) {
+    var tickets = markerTicketNumbers(keyFrame);
+    for (var t = 0; t < tickets.length; t++) {
+        if (hasMarkerCommentSince(evidence, tickets[t], ctx.markers, ctx.startedMs)) return true;
+    }
+    return false;
 }
 
 /** The P4 grace window in ms (cfg.graceMinutes, 15 min default). */
@@ -283,14 +319,14 @@ function devLanding(ctx, keyFrame, evidence, cfg) {
  * re-flagged as violations and would re-file needs-human issues on every
  * enforcing tick; the merge resets the whole key's streak, §5.2). */
 function reviewLanding(ctx, keyFrame, evidence, cfg) {
-    var targets = reviewTargets(keyFrame, evidence);
+    var targets = reviewTargets(keyFrame, evidence, cfg);
     for (var r = 0; r < targets.length; r++) {
         if (hasReviewSince(evidence, targets[r], ctx.startedMs)) ctx.landed = true;
     }
     if (!ctx.landed) {
         ctx.missing.push('no review object posted since run start');
     }
-    if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), ctx.markers, ctx.startedMs)) {
+    if (landedViaMarkerComment(keyFrame, evidence, ctx)) {
         ctx.landed = true;
     } else {
         ctx.missing.push('no verdict comment (' + ctx.markers.join(' / ') + ') since run start');
@@ -319,7 +355,7 @@ function reworkLanding(ctx, keyFrame, evidence, cfg) {
     } else {
         ctx.missing.push('PR not merged yet (no landing history)');
     }
-    if (hasMarkerCommentSince(evidence, issueNumberFor(keyFrame), ctx.markers, ctx.startedMs)) {
+    if (landedViaMarkerComment(keyFrame, evidence, ctx)) {
         ctx.landed = true;
     } else {
         ctx.missing.push('no cycle-closing verdict comment since run start');
