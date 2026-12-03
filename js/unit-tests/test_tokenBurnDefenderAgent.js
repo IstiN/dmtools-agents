@@ -741,7 +741,7 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             .fetchTokenRows(cfg()), null);
     });
 
-    test('fetchPrIndex rides gh CLI: merges open+closed rows by number and head (rework r2)', function() {
+    test('fetchPrIndex rides gh CLI: merges open+closed rows by number and head (rework r3)', function() {
         var commands = [];
         var io = ioWith({
             cli_execute_command: function (args) {
@@ -755,15 +755,16 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         var index = io.fetchPrIndex(cfg());
         assert.equal(commands.length, 2, 'one gh pr list call per state');
         assert.equal(commands[0],
-            'gh pr list -R acme/acme-org --state open --paginate --limit 100 --json number,state,headRefName');
+            'gh pr list -R acme/acme-org --state open --paginate --json number,state,headRefName',
+            'NO --limit bound (r3: gh --paginate is all-or-throw, complete by construction)');
         assert.equal(commands[1],
-            'gh pr list -R acme/acme-org --state closed --paginate --limit 100 --json number,state,headRefName');
+            'gh pr list -R acme/acme-org --state closed --paginate --json number,state,headRefName');
         assert.equal(index.byNumber['7'].number, 7);
         assert.equal(index.byHead['ai/gh-123'].length, 1);
         assert.equal(index.byNumber['8'].number, 8, 'a closed-without-merge PR is indexed too');
         assert.equal(index.byHead['acme/fix'][0].number, 8, 'snake_case head records join byHead too');
         assert.equal(index.listingFailed, false);
-        assert.equal(index.listingTruncated, false, 'short output is a complete listing');
+        assert.equal(index.listingTruncated, false);
     });
 
     test('fetchPrIndex indexes every row of the (chunked) gh output (the >perPage join, rework r2)', function() {
@@ -788,7 +789,7 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(index.listingTruncated, false);
     });
 
-    test('fetchPrIndex flags listingTruncated when output hits the --limit bound (rework r2)', function() {
+    test('fetchPrIndex treats a 150-row output as COMPLETE — no row-count heuristic (rework r3)', function() {
         function rowsOf(n) {
             var rows = [];
             for (var i = 0; i < n; i++) {
@@ -796,24 +797,17 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             }
             return rows;
         }
-        var atBound = ioWith({
+        var io = ioWith({
             cli_execute_command: function (args) {
                 return { output: JSON.stringify(args.command.indexOf('--state closed') !== -1
-                    ? rowsOf(100) : rowsOf(2)) };
+                    ? rowsOf(150) : rowsOf(2)) };
             }
         });
-        var index = atBound.fetchPrIndex(cfg());
-        assert.equal(index.listingTruncated, true, 'length ≥ limit → rows may exist beyond the bound');
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.listingTruncated, false,
+            'gh --paginate is all-or-throw: 150 rows (past the old fixed 100) are COMPLETE — the polygon 108-PR blind regression cannot recur');
         assert.equal(index.listingFailed, false);
-        assert.equal(index.byNumber['1099'].number, 1099, 'the bound-row PR still indexed');
-
-        var underBound = ioWith({
-            cli_execute_command: function (args) {
-                return { output: JSON.stringify(args.command.indexOf('--state closed') !== -1
-                    ? rowsOf(99) : rowsOf(2)) };
-            }
-        });
-        assert.equal(underBound.fetchPrIndex(cfg()).listingTruncated, false, '99 < 100 is complete');
+        assert.equal(index.byNumber['1149'].number, 1149, 'every row indexed, however many');
     });
 
     test('fetchPrIndex flags listingFailed on a CLI throw; the other state still indexes (rework r2)', function() {

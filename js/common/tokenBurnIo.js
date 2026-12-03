@@ -121,18 +121,18 @@ function indexPrs(index, list) {
     }
 }
 
-/** The gh CLI command for one state's PR listing (rework r2 transport):
+/** The gh CLI command for one state's PR listing (rework r3 transport):
  *  the github_list_prs MCP tool IGNORES the page param (verified live on a
  *  polygon CI tick — every page returned the identical first 100 rows), so
- *  the index rides `gh pr list --paginate --limit` — the same
- *  cli_execute_command route the token rows and branch commits use. gh
- *  handles pagination internally and emits ONE JSON array. */
-var PR_INDEX_LIMIT = 100;
-
+ *  the index rides `gh pr list --paginate` — the same cli_execute_command
+ *  route the token rows and branch commits use. NO --limit bound (the r2
+ *  fixed 100 re-truncated the polygon at 108 closed PRs and would truncate
+ *  fa at ~2600): gh --paginate fetches EVERY page, all-or-throw — a
+ *  successful call is a COMPLETE listing by construction. Emits ONE JSON
+ *  array. */
 function prListCommand(cfg, state) {
     return 'gh pr list -R ' + repoOwner(cfg) + '/' + repoName(cfg) +
-        ' --state ' + state + ' --paginate --limit ' + PR_INDEX_LIMIT +
-        ' --json number,state,headRefName';
+        ' --state ' + state + ' --paginate --json number,state,headRefName';
 }
 
 /** The parsed gh output (a JSON array) or null on junk — null means the
@@ -149,8 +149,9 @@ function parsedPrRows(raw) {
  *  consumes as ground truth:
  *    listingFailed    — a state listing threw / returned unreadable output:
  *                       the slice is UNKNOWN, open-PR absence proves nothing;
- *    listingTruncated — the output hit the --limit BOUND (length ≥ limit):
- *                       PRs may exist beyond the bound.
+ *    listingTruncated — kept in the flag CONTRACT for future transports,
+ *                       never fired by row counts (r3: an unbounded gh
+ *                       --paginate call is complete by construction).
  *  Either flag makes 'no open family PR' unprovable — entityLifecycle then
  *  treats the entity as ALIVE and the entry surfaces it in
  *  window.keysWithoutLifecycle (never silently closed, M1b). Absent flags
@@ -169,9 +170,6 @@ function fetchPrIndex(cfg) {
                 continue;
             }
             indexPrs(index, rows);
-            if (rows.length >= PR_INDEX_LIMIT) {
-                truncated = true; // bound reached — beyond is unknown
-            }
         } catch (e) {
             failed = true; // this state's slice is unknown — never fail-closed
             console.error('token-burn: PR listing (' + states[i] + ') failed (' + e + ')');
