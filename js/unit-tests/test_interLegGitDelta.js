@@ -268,7 +268,14 @@ suite('interLegGitDelta — prepareInterLegBranchChanges & sessionDelta integrat
             inputFolder: 'input/gh-7',
             ticketKey: 'gh-7',
             repo: 'acme/app',
-            workingDir: '/repo'
+            workingDir: '/repo',
+            env: {
+                FA_SESSION_ROOT: '',
+                COPILOT_HOME: '',
+                KIMI_CODE_HOME: '',
+                CURSOR_SESSION_CACHE_PATH: '',
+                GITHUB_WORKSPACE: ''
+            }
         });
         assert.equal(prepared.changed, true);
         assert.ok(store['input/gh-7/branch_changes_since_last_leg.md']);
