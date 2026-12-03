@@ -4,8 +4,11 @@
  * Every snake_case bridge call the defender makes lives here: workflow-run
  * listing, the factory-data token-row read (one gh Contents probe via
  * cli_execute_command — the data branch never exists in local clones),
- * the PR index (open + closed: family resolution needs every head ref and
- * the lifecycle guard reads the state), the anchor issue-state probe
+ * the PR index (open + closed, via `gh pr list --paginate` on
+ * cli_execute_command — rework r2: the github_list_prs MCP tool ignores
+ * the page param, so the MCP route could not see past the first 100 rows;
+ * family resolution needs every head ref and the lifecycle guard reads the
+ * state), the anchor issue-state probe
  * (D4 — null on failure = ALIVE + surfaced blind-spot), issue labels, PR reviews, issue/PR comments, branch commits,
  * the tb:/wf: dedup search and the needs-human issue creation (create →
  * add labels, ciAnalystPost flow; `github_assign_issue` is NEVER called —
@@ -118,49 +121,60 @@ function indexPrs(index, list) {
     }
 }
 
-/** Open + closed PRs indexed by number and head ref — PAGINATED (M1a):
- *  each state listing walks `page`/`perPage` until a short page, bounded at
- *  MAX_PR_INDEX_PAGES pages/state. The result carries two JSON-safe flags
- *  the lifecycle guard consumes as ground truth:
- *    listingFailed    — a state listing threw / was unreadable: the slice is
- *                       UNKNOWN, open-PR absence proves nothing;
- *    listingTruncated — a listing stopped at the page BOUND: PRs may exist
- *                       beyond the bound.
+/** The gh CLI command for one state's PR listing (rework r2 transport):
+ *  the github_list_prs MCP tool IGNORES the page param (verified live on a
+ *  polygon CI tick — every page returned the identical first 100 rows), so
+ *  the index rides `gh pr list --paginate --limit` — the same
+ *  cli_execute_command route the token rows and branch commits use. gh
+ *  handles pagination internally and emits ONE JSON array. */
+var PR_INDEX_LIMIT = 100;
+
+function prListCommand(cfg, state) {
+    return 'gh pr list -R ' + repoOwner(cfg) + '/' + repoName(cfg) +
+        ' --state ' + state + ' --paginate --limit ' + PR_INDEX_LIMIT +
+        ' --json number,state,headRefName';
+}
+
+/** The parsed gh output (a JSON array) or null on junk — null means the
+ *  slice is UNKNOWN (the caller flags listingFailed, never fail-closed). */
+function parsedPrRows(raw) {
+    var parsed = mcpParse.parseMcp(raw);
+    return Array.isArray(parsed) ? parsed : null;
+}
+
+/** Open + closed PRs indexed by number and head ref (D2: state `closed`
+ *  includes merged AND closed-without-merge — the family resolution needs
+ *  every PR's head ref, and the lifecycle guard reads the open/closed
+ *  state). The result carries two JSON-safe flags the lifecycle guard
+ *  consumes as ground truth:
+ *    listingFailed    — a state listing threw / returned unreadable output:
+ *                       the slice is UNKNOWN, open-PR absence proves nothing;
+ *    listingTruncated — the output hit the --limit BOUND (length ≥ limit):
+ *                       PRs may exist beyond the bound.
  *  Either flag makes 'no open family PR' unprovable — entityLifecycle then
  *  treats the entity as ALIVE and the entry surfaces it in
  *  window.keysWithoutLifecycle (never silently closed, M1b). Absent flags
  *  (hand-built test indexes) mean a complete, trusted index. */
-var MAX_PR_INDEX_PAGES = 10;
-
 function fetchPrIndex(cfg) {
     var index = { byNumber: {}, byHead: {} };
     var states = ['open', 'closed'];
     var failed = false;
     var truncated = false;
-    var perPage = (cfg && cfg.perPage) || 100;
     for (var i = 0; i < states.length; i++) {
-        var page = 1;
         try {
-            while (true) {
-                var parsed = mcpParse.parseMcp(github_list_prs({
-                    workspace: repoOwner(cfg),
-                    repository: repoName(cfg),
-                    state: states[i],
-                    page: page,
-                    perPage: perPage
-                }));
-                var list = asList(parsed);
-                indexPrs(index, list);
-                if (list.length < perPage) break; // short page = listing end
-                if (page >= MAX_PR_INDEX_PAGES) {
-                    truncated = true; // bound reached — beyond is unknown
-                    break;
-                }
-                page++;
+            var rows = parsedPrRows(textOf(cli_execute_command({ command: prListCommand(cfg, states[i]) })));
+            if (rows === null) {
+                failed = true; // unreadable output — the slice is UNKNOWN
+                console.error('token-burn: PR listing (' + states[i] + ') returned unreadable output');
+                continue;
+            }
+            indexPrs(index, rows);
+            if (rows.length >= PR_INDEX_LIMIT) {
+                truncated = true; // bound reached — beyond is unknown
             }
         } catch (e) {
             failed = true; // this state's slice is unknown — never fail-closed
-            console.error('token-burn: PR listing (' + states[i] + ' page ' + page + ') failed (' + e + ')');
+            console.error('token-burn: PR listing (' + states[i] + ') failed (' + e + ')');
         }
     }
     index.listingFailed = failed;
