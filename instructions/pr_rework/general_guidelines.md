@@ -59,10 +59,10 @@ flowchart TD
         R1["If file exists in input/ → read locally, do NOT re-fetch via dmtools"]
     end
 
-
-> **Do NOT run `git log` to inspect branch history or verify completion**: `postJSAction` commits, squashes WIP auto-saves, and pushes your working-tree changes after you exit. If external commits (base-branch sync, golden regeneration, or manual fixes) landed on the PR branch after your last finalized post-action, `input/<TICKET>/branch_changes_since_last_leg.md` lists them; when that file is absent, nothing changed on the branch between legs.
     PR_CONTEXT --> TICKET_CONTEXT --> RULE
 ```
+
+> **Do NOT run `git log` to inspect branch history or verify completion**: `postJSAction` commits, squashes WIP auto-saves, and pushes your working-tree changes after you exit. If external commits (base-branch sync, golden regeneration, or manual fixes) landed on the PR branch after your last finalized post-action, `input/<TICKET>/branch_changes_since_last_leg.md` lists them; when that file is absent, nothing changed on the branch between legs.
 
 Read PR files to understand WHAT changed. Read ticket files to understand WHY it changed and verify the rework addresses all ACs.
 

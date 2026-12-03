@@ -1912,9 +1912,9 @@ function maybeAutoStartReview(ctx, prApprovedCleaned) {
     return triggerAutoStartReview(ctx, reviewConfigFile);
 }
 
-function postDevelopmentTelemetry(params, ctx) {
+function postDevelopmentTelemetry(params, ctx, prUrl) {
     try { cacheToReleases.action(params); } catch (e) { console.warn('⚠️ cacheToReleases failed (non-fatal):', e); }
-    try { if (interLegGitDelta) interLegGitDelta.recordFinalizedHead({ ticketKey: ctx.ticketKey, workingDir: _workingDir }); } catch (e2) { console.warn('⚠️ recordFinalizedHead failed (non-fatal):', e2); }
+    try { if (interLegGitDelta) interLegGitDelta.recordFinalizedHead({ ticketKey: ctx.ticketKey, prUrl: prUrl, customParams: ctx.customParams, workingDir: _workingDir }); } catch (e2) { console.warn('⚠️ recordFinalizedHead failed (non-fatal):', e2); }
 
     // Post token usage summary comments (e.g. [story_acceptance_criteria]: {...}) if any provider
     // wrote outputs/*_usage.json during the agent run.
@@ -2115,7 +2115,7 @@ function finalizeDevelopmentSuccess(params, ctx, branchName, prResult, prApprove
         autoStart.triggerSmIfIdle({ config: ctx.config, customParams: ctx.customParams });
     }
 
-    postDevelopmentTelemetry(params, ctx);
+    postDevelopmentTelemetry(params, ctx, prResult && prResult.prUrl);
 
     return {
         success: true,

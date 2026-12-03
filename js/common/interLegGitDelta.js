@@ -44,12 +44,40 @@ function execGitSafe(command, options) {
 
 function cleanGitOutput(raw) {
     return String(raw || '')
-        .replace(/^(Script started|Script done|COMMAND=|COMMAND_EXIT_CODE=|warning:|note:).*$/gm, '')
+        .replace(/^(Script started|Script done|COMMAND=|COMMAND_EXIT_CODE=).*$/gm, '')
         .trim();
 }
 
+function extractShaToken(raw) {
+    var cleaned = cleanGitOutput(raw)
+        .replace(/^(warning:|note:).*$/gm, '')
+        .trim();
+    return wipSquash.isValidGitSha(cleaned) ? cleaned : null;
+}
+
+function parseRepoFromPrUrl(prUrl) {
+    var m = /github\.com\/([^/]+\/[^/]+)\/pull\//.exec(String(prUrl || ''));
+    return m ? m[1] : '';
+}
+
+function parseTargetRepoFromParams(customParams) {
+    var tr = customParams && customParams.targetRepository;
+    if (!tr || !tr.owner || !tr.repo) return '';
+    return tr.owner + '/' + tr.repo;
+}
+
+function resolveRepoFromCtx(ctx) {
+    if (!ctx) return '';
+    return String(ctx.repo || parseRepoFromPrUrl(ctx.prUrl) || parseTargetRepoFromParams(ctx.customParams));
+}
+
 function resolveMarkerPath(ctx) {
-    var dir = sessionDelta.resolveSessionStateDir(ctx || {});
+    var normalized = Object.assign({}, ctx || {});
+    if (!normalized.repo) {
+        var derived = resolveRepoFromCtx(normalized);
+        if (derived) normalized.repo = derived;
+    }
+    var dir = sessionDelta.resolveSessionStateDir(normalized);
     return trimSlashes(dir) + '/' + LAST_FINALIZED_HEAD_FILENAME;
 }
 
@@ -58,8 +86,7 @@ function resolveMarkerPath(ctx) {
  * null when absent or invalid.
  */
 function readLastFinalizedHead(ctx) {
-    var raw = cleanGitOutput(sessionDelta.readFileSafe(resolveMarkerPath(ctx), ctx));
-    return wipSquash.isValidGitSha(raw) ? raw : null;
+    return extractShaToken(sessionDelta.readFileSafe(resolveMarkerPath(ctx), ctx));
 }
 
 /**
@@ -71,8 +98,7 @@ function probeCurrentHeadSha(ctx) {
         return String(ctx.headSha).trim();
     }
     try {
-        var probed = cleanGitOutput(execGitSafe('git rev-parse HEAD', ctx));
-        return wipSquash.isValidGitSha(probed) ? probed : null;
+        return extractShaToken(execGitSafe('git rev-parse HEAD', ctx));
     } catch (e) {
         return null;
     }
@@ -189,7 +215,9 @@ function prepareInterLegBranchChanges(ctx) {
     if (!report) return { changed: false, reason: 'unchanged', headSha: currentSha };
     var markdown = renderBranchChangesMd(report);
     var outPath = folder + '/' + BRANCH_CHANGES_FILENAME;
-    sessionDelta.writeFileSafe(outPath, markdown, ctx);
+    if (!sessionDelta.writeFileSafe(outPath, markdown, ctx)) {
+        console.warn('interLegGitDelta: failed to write ' + outPath);
+    }
     return {
         changed: true,
         fromSha: lastSha,
@@ -242,6 +270,7 @@ module.exports = {
     LAST_FINALIZED_HEAD_FILENAME: LAST_FINALIZED_HEAD_FILENAME,
     BRANCH_CHANGES_FILENAME: BRANCH_CHANGES_FILENAME,
     cleanGitOutput: cleanGitOutput,
+    resolveRepoFromCtx: resolveRepoFromCtx,
     resolveMarkerPath: resolveMarkerPath,
     readLastFinalizedHead: readLastFinalizedHead,
     probeCurrentHeadSha: probeCurrentHeadSha,

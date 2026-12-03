@@ -160,7 +160,7 @@ suite('interLegGitDelta — prepareInterLegBranchChanges & sessionDelta integrat
         }, function (cmd) {
             if (cmd.indexOf('git merge-base --is-ancestor') === 0) return '';
             if (cmd.indexOf('git log --oneline') === 0) {
-                return 'bbbbbbb2 Merge branch \'main\' into ai/gh-42\n99999999 Regen goldens on macOS\n';
+                return 'bbbbbbb2 Merge branch \'main\' into ai/gh-42\nwarning: legit subject starting with warning:\n';
             }
             if (cmd.indexOf('git diff --stat') === 0) {
                 return ' lib/foo.dart | 4 ++--\n 1 file changed, 2 insertions(+), 2 deletions(-)';
@@ -185,7 +185,7 @@ suite('interLegGitDelta — prepareInterLegBranchChanges & sessionDelta integrat
         assert.equal(res.commits.length, 2);
 
         var writtenMd = mem.files['input/pr-42/branch_changes_since_last_leg.md'];
-        assert.ok(writtenMd.indexOf('bbbbbbb2 Merge branch \'main\' into ai/gh-42') !== -1);
+        assert.ok(writtenMd.indexOf('warning: legit subject starting with warning:') !== -1);
         assert.ok(writtenMd.indexOf('lib/foo.dart | 4 ++--') !== -1);
         assert.ok(writtenMd.indexOf('Do NOT run `git log`') !== -1);
 
@@ -328,5 +328,42 @@ suite('interLegGitDelta — prepareInterLegBranchChanges & sessionDelta integrat
                 readFile: function () { throw new Error('read boom'); }
             }, {});
         });
+    });
+
+    test('resolveRepoFromCtx derives owner/repo from prUrl and targetRepository, and failed write logs warning', function () {
+        assert.equal(interLegGitDelta.resolveRepoFromCtx(null), '');
+        assert.equal(interLegGitDelta.resolveRepoFromCtx({ repo: 'a/b' }), 'a/b');
+        assert.equal(
+            interLegGitDelta.resolveRepoFromCtx({ prUrl: 'https://github.com/IstiN/dmtools-agents/pull/1578' }),
+            'IstiN/dmtools-agents'
+        );
+        assert.equal(
+            interLegGitDelta.resolveRepoFromCtx({ customParams: { targetRepository: { owner: 'org', repo: 'svc' } } }),
+            'org/svc'
+        );
+        assert.equal(interLegGitDelta.resolveRepoFromCtx({ customParams: {} }), '');
+
+        var markerPath = interLegGitDelta.resolveMarkerPath({
+            ticketKey: 'gh-10',
+            prUrl: 'https://github.com/IstiN/dmtools-agents/pull/1578',
+            env: {
+                FA_SESSION_ROOT: '',
+                COPILOT_HOME: '',
+                KIMI_CODE_HOME: '',
+                CURSOR_SESSION_CACHE_PATH: '',
+                GITHUB_WORKSPACE: ''
+            }
+        });
+        assert.equal(markerPath, '.dmtools/fa-sessions/istin-dmtools-agents/gh-10/dev-write/.last-finalized-head.txt');
+
+        var resWarn = interLegGitDelta.prepareInterLegBranchChanges({
+            inputFolder: 'input/pr-42',
+            sessionStateDir: '/sess',
+            headSha: SHA_2,
+            readFile: function () { return SHA_1 + '\n'; },
+            writeFile: function () { return false; },
+            runCommand: function () { return ''; }
+        });
+        assert.equal(resWarn.changed, true);
     });
 });
