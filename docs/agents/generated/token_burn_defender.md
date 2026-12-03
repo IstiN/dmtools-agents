@@ -191,6 +191,10 @@ _Human doc: [`agents/docs/agents/token_burn_defender.md`](agents/docs/agents/tok
 | outputType | `—` |
 | skipAIProcessing | `false` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/token_burn_defender.md`](agents/snapshots/token_burn_defender.md)
+
 ## Actions
 
 
@@ -201,6 +205,7 @@ _Human doc: [`agents/docs/agents/token_burn_defender.md`](agents/docs/agents/tok
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/token_burn_defender.md`
 
 ## Custom params
 

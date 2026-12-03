@@ -68,6 +68,10 @@ _Human doc: [`agents/docs/agents/figma_designer.md`](agents/docs/agents/figma_de
 | outputType | `none` |
 | skipAIProcessing | `true` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/figma_designer.md`](agents/snapshots/figma_designer.md)
+
 ## Actions
 
 ### preJSAction: `requireTicket.js`
@@ -91,6 +95,7 @@ _figma_designer — preCliJSAction: stage the Figma launch knobs into the input 
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/figma_designer.md`
 
 ## Custom params
 

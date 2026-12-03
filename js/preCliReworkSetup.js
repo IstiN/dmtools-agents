@@ -2,13 +2,8 @@
  * Pre-CLI Rework Setup Action (preCliJSAction for pr_rework agent)
  * 1. Finds the existing PR for the ticket
  * 2. Checks out the PR branch
- * 3. Merges origin/{baseBranch} into the PR branch (auto-update, before setup commands run —
- *    see the comment above the detectMergeConflicts() call for why the order matters)
- * 4. Runs project-specific setup commands (build/verify) against the now-updated branch
- * 5. Writes input folder: pr_info.md, pr_diff.txt, pr_discussions.md, pr_discussions_raw.json
- *    plus the pinned gh-799 input contract: pr_discussions_raw.json (even with 0 threads),
- *    ci_failures.md (even with 0 failed checks) and review_state.md (review verdicts +
- *    decision state) — the complete open-item picture regardless of which armer fired.
+ * 3. Merges origin/{baseBranch} into the PR branch and runs setup commands
+ * 4. Writes pr_info.md, pr_diff.txt, pr_discussions*, ci_failures.md, review_state.md
  * 6. Fetches question subtasks with answers (extra context)
  * 7. Posts "Rework Started" comment to the ticket (Jira/ADO/GitHub via common/trackers.js),
  *    rendered in the ticket's markup flavor (Markdown on GitHub, wiki on Jira — gh-770)
@@ -34,6 +29,8 @@ var baseBranchMarker = require('./common/baseBranchMarker.js');
 var wipSquash = require('./common/wipSquash.js');
 var sessionDelta = null;
 try { sessionDelta = require('./common/sessionDelta.js'); } catch (e) { sessionDelta = null; }
+var interLegGitDelta = null;
+try { interLegGitDelta = require('./common/interLegGitDelta.js'); } catch (e) { interLegGitDelta = null; }
 
 /**
  * Optionally syncs the PR's base branch with its own upstream (config.git.baseBranch)
@@ -652,23 +649,9 @@ function postReworkStartedCommentStep(tracker, ticketKey, customParams, ctx) {
  * blocks rework setup.
  */
 function enrichReworkInputStep(params, actualParams, deltaCtx) {
-    try {
-        fetchQuestionsToInput.action(actualParams);
-    } catch (e) {
-        console.warn('Failed to fetch questions (non-fatal):', e);
-    }
-    try {
-        fetchParentContextToInput.action(params);
-    } catch (e2) {
-        console.warn('fetchParentContextToInput failed (non-fatal):', e2);
-    }
-    try {
-        if (sessionDelta && typeof sessionDelta.prepareLegSessionDelta === 'function' && deltaCtx) {
-            sessionDelta.prepareLegSessionDelta(deltaCtx);
-        }
-    } catch (e3) {
-        console.warn('sessionDelta.prepareLegSessionDelta failed (non-fatal):', e3);
-    }
+    try { fetchQuestionsToInput.action(actualParams); } catch (e) { console.warn('Failed to fetch questions (non-fatal):', e); }
+    try { fetchParentContextToInput.action(params); } catch (e2) { console.warn('fetchParentContextToInput failed (non-fatal):', e2); }
+    if (interLegGitDelta) interLegGitDelta.prepareReworkSessionAndGitDelta(deltaCtx, sessionDelta);
 }
 
 /**
@@ -939,11 +922,8 @@ function action(params) {
 
         // Step 7 & parent context + gh-1064 session delta snapshot/manifest
         enrichReworkInputStep(params, actualParams, {
-            inputFolder: inputFolder,
-            ticketKey: ticketKey,
-            repo: repoInfo.owner + '/' + repoInfo.repo,
-            headSha: inputContext.headSha,
-            baseBranch: baseBranch
+            inputFolder: inputFolder, ticketKey: ticketKey, repo: repoInfo.owner + '/' + repoInfo.repo,
+            headSha: inputContext.headSha, baseBranch: baseBranch, workingDir: config.workingDir
         });
 
         // Step 8: tracker comment — skipped for PR-anchored reworks (#544).

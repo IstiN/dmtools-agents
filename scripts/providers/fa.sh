@@ -571,6 +571,7 @@ _fa_session_exists_on_disk() {
   found="$(find "${root}" -type f \
     ! -name '.session-input-manifest.json' \
     ! -name '.pending-input-manifest.json' \
+    ! -name '.last-finalized-head.txt' \
     -print -quit 2>/dev/null || true)"
   [ -n "${found}" ]
 }

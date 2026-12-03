@@ -40,7 +40,7 @@
       "./agents/instructions/pr_rework/general_guidelines.md",
       "./agents/instructions/pr_rework/tdd_approach.md",
       "./agents/instructions/common/tdd_test_directory.md",
-      "./agents/instructions/common/git_completion_guard.md",
+      "./agents/instructions/common/no_closing_keywords.md",
       "./agents/instructions/pr_rework/formatting_rules.md",
       "./agents/instructions/pr_rework/output_rules.md",
       "./agents/instructions/common/dmtools_cli.md",

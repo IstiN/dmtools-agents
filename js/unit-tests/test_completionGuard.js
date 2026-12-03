@@ -91,4 +91,18 @@ suite('completion guard — story_development pack (gh-712, gh-1297)', function 
         assert.ok(text.indexOf('origin/main') === -1 && text.indexOf('origin main') === -1,
             'git_completion_guard.md must not hardcode origin/main or origin main');
     });
+
+    test('pr_rework uses no_closing_keywords.md instead of git_completion_guard.md so rework does not waste tokens running git log', function () {
+        var reworkCfg = JSON.parse(readPackFile('pr_rework.json'));
+        var prompts = reworkCfg.params.cliPrompts || [];
+        assert.equal(prompts.indexOf('./agents/instructions/common/git_completion_guard.md'), -1,
+            'pr_rework.json must NOT include git_completion_guard.md');
+        assert.ok(prompts.indexOf('./agents/instructions/common/no_closing_keywords.md') !== -1,
+            'pr_rework.json must include no_closing_keywords.md');
+        var noClosing = readPackFile('instructions/common/no_closing_keywords.md');
+        assert.ok(noClosing.indexOf('No closing keywords') !== -1,
+            'no_closing_keywords.md must preserve the closing-keyword prohibition');
+        assert.equal(noClosing.indexOf('git log'), -1,
+            'no_closing_keywords.md must not instruct running git log');
+    });
 });

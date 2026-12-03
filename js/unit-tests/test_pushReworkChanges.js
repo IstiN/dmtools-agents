@@ -5470,3 +5470,28 @@ suite('pushReworkChanges — no-op rework lap skips empty base merge push & move
         );
     });
 });
+
+suite('pushReworkChanges — cacheCompletionArtifacts interLegGitDelta hook', function () {
+    test('records finalized HEAD via interLegGitDelta and swallows failures non-fatally', function () {
+        var recorded = [];
+        var modOk = loadCommitAndPush1082({}, {
+            './common/interLegGitDelta.js': {
+                recordFinalizedHead: function (ctx) { recorded.push(ctx); }
+            }
+        });
+        modOk.cacheCompletionArtifacts({}, 'pr-42', { owner: 'acme', repo: 'app' }, '/repo');
+        assert.equal(recorded.length, 1);
+        assert.equal(recorded[0].ticketKey, 'pr-42');
+        assert.equal(recorded[0].repo, 'acme/app');
+        assert.equal(recorded[0].workingDir, '/repo');
+
+        var modThrow = loadCommitAndPush1082({}, {
+            './common/interLegGitDelta.js': {
+                recordFinalizedHead: function () { throw new Error('disk full'); }
+            }
+        });
+        assert.doesNotThrow(function () {
+            modThrow.cacheCompletionArtifacts({}, 'pr-42', null, null);
+        });
+    });
+});

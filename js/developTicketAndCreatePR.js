@@ -21,20 +21,14 @@ const gitStaging = require('./common/gitStaging.js');
 // burning a per-tick retry against the quota wall.
 var quotaBreaker = require('./common/quotaCircuitBreaker.js');
 var toolchainSummary = require('./common/toolchainSummary.js');
-// gh-1301: shared ask-mode cluster — all three dev legs (story, bug, batch)
-// share the needs-input probe, the ai_questions_asked label lifecycle and
-// the green needsInput outcome body (review round 1, bug-legs thread).
+// gh-1301/gh-1435/gh-1511: shared ask-mode, developmentMode & plan hygiene.
 var needsInputCommon = require('./common/needsInput.js');
-// gh-1435: developmentMode config knob — resolve + validate + log only (I2:
-// inert); resolution lives in this one shared module, next to the layer that
-// reads customParams.feedbackLoop, so other legs adopt it without duplication.
 var developmentMode = require('./common/developmentMode.js');
 var developmentModeAdaptive = require('./common/developmentModeAdaptive.js');
 var wipSquash = require('./common/wipSquash.js');
-// gh-1511: publish-time plan hygiene — the committed plan snapshot
-// (.dmtools/plan-snapshot.md) is stripped from the branch before the PR is
-// cut (see stripPlanSnapshotBeforePr below).
 var developmentModePlan = require('./common/developmentModePlan.js');
+var interLegGitDelta = null;
+try { interLegGitDelta = require('./common/interLegGitDelta.js'); } catch (e) { interLegGitDelta = null; }
 
 // Tracker-agnostic ticket operations (jira / ado / github) — created lazily per action() run.
 // gh-1250: the lazy-tracker boilerplate lives in the shared trackerSlot module.
@@ -1919,8 +1913,8 @@ function maybeAutoStartReview(ctx, prApprovedCleaned) {
 }
 
 function postDevelopmentTelemetry(params, ctx) {
-    // Cache configured artefacts (e.g. cosmo test reports) to GitHub Release — non-fatal
     try { cacheToReleases.action(params); } catch (e) { console.warn('⚠️ cacheToReleases failed (non-fatal):', e); }
+    try { if (interLegGitDelta) interLegGitDelta.recordFinalizedHead({ ticketKey: ctx.ticketKey, workingDir: _workingDir }); } catch (e2) { console.warn('⚠️ recordFinalizedHead failed (non-fatal):', e2); }
 
     // Post token usage summary comments (e.g. [story_acceptance_criteria]: {...}) if any provider
     // wrote outputs/*_usage.json during the agent run.

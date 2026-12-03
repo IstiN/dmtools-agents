@@ -100,6 +100,9 @@ function loadDevelopTicketAndCreatePR(mocks, feedbackLoopOverrides) {
             './common/tokenUsageComment.js': _m.tokenUsageCommentStub || { postTokenUsageComments: function () { }, postTokenUsageSafely: function () { }, customParamsOf: function (p) { return (p && p.customParams) || {}; } }
             ,
             './common/commentMarkup.js': commentMarkupModule,
+            './common/interLegGitDelta.js': _m.interLegGitDeltaStub || {
+                recordFinalizedHead: function () { return { recorded: true }; }
+            },
         }, { './common/trackers.js': trackersWith(_m), './common/trackerSlot.js': trackerSlotWith(_m) })), _m); })(Object.assign({
             cli_execute_command: function () { return ''; },
             jira_post_comment: function () { },
@@ -4207,5 +4210,25 @@ suite('developTicketAndCreatePR — gh-1521 usage comment on failure outcomes', 
         });
         mod.concludeActionFailure({}, new Error('boom'));
         assert.deepEqual(posted, []);
+    });
+});
+
+suite('developTicketAndCreatePR — interLegGitDelta finalized HEAD stamp', function () {
+    test('finalizeDevelopmentSuccess swallows interLegGitDelta.recordFinalizedHead errors', function () {
+        var called = 0;
+        var mod = loadDevelopTicketAndCreatePR({
+            interLegGitDeltaStub: {
+                recordFinalizedHead: function () { called++; throw new Error('record boom'); }
+            }
+        });
+        var res = mod.finalizeDevelopmentSuccess(
+            {},
+            { ticketKey: 'GH-99', config: { git: {} }, customParams: {}, initiator: null },
+            'ai/gh-99',
+            { prUrl: 'https://github.com/o/r/pull/99' },
+            false
+        );
+        assert.equal(res.success, true);
+        assert.equal(called, 1);
     });
 });
