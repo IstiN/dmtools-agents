@@ -1,11 +1,23 @@
 /**
  * tokenBurnEval — pure evaluation frame for the token-burn defender.
  *
- * Implements predicates.md §0: group factory legs by the run-name key,
- * join each concluded run to its factory-data token row, and expose the
- * per-(key, legType) observation lists the predicates walk for strikes.
- * NO durable state: consecutive-ness is derived from run history on every
- * tick (the ci-heal trick), so this module is a pure function of its input.
+ * Runs are grouped into ISSUE+PR FAMILY entities (D2): the entity key is the
+ * anchor issue `gh-N` when known, else the standalone `pr-M`. A `pr-M` run
+ * joins family `gh-N` when its PR's headBranch matches `devBranchPrefix + N`
+ * (default `ai/gh-`); a manual PR with no resolvable family stays its own
+ * entity — never dropped. Every observation keeps its SOURCE key (gh-N /
+ * pr-M, D2) and joins token rows via its own rowKeyFor spelling.
+ *
+ * The window is per (entity, legType) (D3): evalWindowRuns trims EACH leg
+ * type's slice independently to its newest N observations — one type's legs
+ * can no longer dilute or bump out another type's streak evidence. Rowless
+ * runs form their own `__untyped__` slice, windowed independently.
+ *
+ * NO calendar bound exists (D1 — the time lookback was removed): the noise
+ * lever is the LIFECYCLE guard (D4) — a closed entity (anchor issue closed
+ * AND no open family PR; standalone PR not open) never flags, an alive
+ * entity counts leg history of any age. entityLifecycle() is the pure
+ * helper; the issue-state probe result arrives as an argument.
  *
  * Frame rules (predicates.md §0 + observables.md):
  *   key       = displayTitle first token ('gh-<n>' / 'pr-<n>'; U2)
@@ -185,26 +197,15 @@ function runInScope(run, cfg) {
     return matchesMonitoredWorkflow(name, cfg);
 }
 
-/** Runs without a computable lookback bound stay in the frame (the guard is
- *  a noise bound, not a contract: no cfg limit / no tick time). */
-function lookbackUnbounded(cfg, nowMs) {
-    return !(cfg && cfg.maxRunAgeDays) || nowMs === null || nowMs === undefined;
-}
-
-/** Drop runs older than the lookback window (noise bound). */
-function runWithinLookback(run, cfg, nowMs) {
-    if (lookbackUnbounded(cfg, nowMs)) return true;
-    var ended = runEndedMs(run);
-    if (ended === null) return true;
-    return (nowMs - ended) <= (cfg.maxRunAgeDays) * 24 * 60 * MS_PER_MINUTE;
-}
-
-/** The run passes the frame guards (gh-/pr- key, concluded, scoped, recent). */
-function frameRunAccepted(run, cfg, nowMs) {
+/** The run passes the frame guards (gh-/pr- key, concluded, scoped).
+ *  NO calendar bound: the lifecycle guard (entityLifecycle) is the noise
+ *  lever — an alive entity counts leg history of ANY age (a returned-to-work
+ *  draft legitimately burns for a week+; the removed day-based knob was the
+ *  wrong lever and is gone). */
+function frameRunAccepted(run, cfg) {
     if (!evalFrameKeyValid(run.key)) return false;  // MINOR-3: gh-/pr- keys only
     if (!isConcluded(run.conclusion)) return false; // FP guard: active legs
     if (!runInScope(run, cfg)) return false;        // FP guard: @fa / chaos
-    if (!runWithinLookback(run, cfg, nowMs)) return false;
     return true;
 }
 
@@ -213,18 +214,20 @@ function runDedupeId(run, index) {
     return String(run.id === null || run.id === undefined ? 'idx-' + index : run.id);
 }
 
-/** Concluded + scoped + lookback-bounded runs, normalized, id-deduped.
+/** Concluded + scoped runs, normalized, id-deduped.
  * Only gh-N / pr-N run-name keys enter the frame (MINOR-3): any other
  * first-token shape can never join rows or postconditions and would
- * fabricate junk P4b strikes. */
+ * fabricate junk P4b strikes. `nowMs` stays an accepted (unused) argument —
+ * the frame still stamps it for P4b's grace walk downstream. */
 function scopedRuns(rawRuns, cfg, nowMs) {
+    void nowMs;
     var seen = {};
     var out = [];
     var list = Array.isArray(rawRuns) ? rawRuns : [];
     for (var i = 0; i < list.length; i++) {
         var run = normalizeRun(list[i]);
         if (!run) continue;
-        if (!frameRunAccepted(run, cfg, nowMs)) continue;
+        if (!frameRunAccepted(run, cfg)) continue;
         var dedupeId = runDedupeId(run, i);
         if (seen[dedupeId]) continue;
         seen[dedupeId] = true;
@@ -282,15 +285,19 @@ function matchRow(rows, endedMs, cfg) {
     return best;
 }
 
-// ── frame assembly ───────────────────────────────────────────────────────────
+// ── frame assembly (issue+PR family entities) ───────────────────────────────
 
-/** One evaluated run: its normalized record + the joined row + derived times. */
+/** One evaluated run: its normalized record + the joined row + derived times.
+ *  `sourceKey` is the run-name key the observation came from (gh-N / pr-M) —
+ *  a family entity's observations keep their own source keys (D2) while the
+ *  frame groups them under the family anchor. */
 function buildObservation(run, rows, cfg) {
     var startedMs = runStartedMs(run);
     var endedMs = runEndedMs(run);
     var row = matchRow(rows, endedMs, cfg);
     return {
         run: run,
+        sourceKey: run.key,
         row: row,                       // null → P4b candidate (row missing)
         legType: row ? String(row.leg || '') : null, // U3: leg from row ONLY
         startedMs: startedMs,
@@ -300,21 +307,55 @@ function buildObservation(run, rows, cfg) {
     };
 }
 
-/** Observations oldest → newest by run end (stable for streak walks). */
-function buildKeyFrame(run, key, rowsMap, cfg) {
-    var rows = rowsFor(rowsMap, key);
+/** A PR record's head ref (headRefName / head.ref / head_ref spellings). */
+function headRefOf(pr) {
+    if (!pr) return null;
+    var ref = pr.headRefName || (pr.head && pr.head.ref) || pr.head_ref;
+    return ref ? String(ref) : null;
+}
+
+function regexEscape(text) {
+    return String(text).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/** The family entity key for a run-name key (D2): gh-N IS its own family
+ *  (the anchor issue); pr-M joins family gh-N when its PR's headBranch
+ *  matches devBranchPrefix + N (default 'ai/gh-'); a pr-M with no
+ *  resolvable family stays a standalone entity — never dropped. */
+function familyKeyOf(key, prIndex, cfg) {
+    var kind = keyKind(key);
+    if (kind === 'issue') return key;
+    if (kind !== 'pr') return null;
+    var number = numberFromKey(key);
+    var pr = prIndex && prIndex.byNumber
+        ? (prIndex.byNumber[String(number)] || prIndex.byNumber[number]) : null;
+    var head = headRefOf(pr);
+    if (head) {
+        var prefix = String((cfg && cfg.devBranchPrefix) || 'ai/gh-');
+        var m = new RegExp('^' + regexEscape(prefix) + '(\\d+)$').exec(head);
+        if (m) return 'gh-' + m[1];
+    }
+    return key; // standalone pr entity (manual PR / no branch match)
+}
+
+/** A fresh entity frame for the family anchor: members keep their own
+ *  source keys (sourceKeys) and join rows via THEIR rowKeyFor spelling —
+ *  gh-N legs read issue-N rows, member pr-M legs read pr-M rows. */
+function buildEntityFrame(entityKey, run, rowsMap, cfg) {
     return {
-        key: key,
-        kind: keyKind(key),
-        number: numberFromKey(key),
-        rows: rows,
-        runs: [buildObservation(run, rows, cfg)]
+        key: entityKey,
+        kind: keyKind(entityKey),
+        number: numberFromKey(entityKey),
+        sourceKeys: [run.key],
+        rows: [],
+        runs: [buildObservation(run, rowsFor(rowsMap, run.key), cfg)]
     };
 }
 
-/** Merge one run into an existing key frame (keeps oldest→newest order). */
-function appendRun(frame, run, cfg) {
-    frame.runs.push(buildObservation(run, frame.rows, cfg));
+/** Merge one run into its entity frame (keeps oldest→newest order). */
+function appendRun(frame, run, rowsMap, cfg) {
+    if (frame.sourceKeys.indexOf(run.key) === -1) frame.sourceKeys.push(run.key);
+    frame.runs.push(buildObservation(run, rowsFor(rowsMap, run.key), cfg));
     frame.runs.sort(function (a, b) {
         var ae = a.endedMs === null ? 0 : a.endedMs;
         var be = b.endedMs === null ? 0 : b.endedMs;
@@ -323,35 +364,134 @@ function appendRun(frame, run, cfg) {
     return frame;
 }
 
-/** History depth per key (ci-heal's -L FAIL_STREAK parity): keep only the
- * newest evalWindowRuns runs; rows stay full (P4a walks the row list). */
-function trimToEvalWindow(frame, cfg) {
-    var window = cfg && cfg.evalWindowRuns;
-    if (typeof window === 'number' && window > 0 && frame.runs.length > window) {
-        frame.runs = frame.runs.slice(frame.runs.length - window);
+/** The entity's row list: the union of every member source key's rows,
+ *  oldest → newest by `at` (P4a walks this per-leg list across the family). */
+function rowsUnionFor(sourceKeys, rowsMap) {
+    var rows = [];
+    for (var i = 0; i < sourceKeys.length; i++) {
+        rows = rows.concat(rowsFor(rowsMap, sourceKeys[i]) || []);
     }
+    rows.sort(function (a, b) {
+        var aa = rowAtMs(a) === null ? 0 : rowAtMs(a);
+        var bb = rowAtMs(b) === null ? 0 : rowAtMs(b);
+        return aa - bb;
+    });
+    return rows;
+}
+
+/** History depth per (entity, legType) (D3): evalWindowRuns applies AFTER
+ *  the legType split — each type slice keeps its own newest N observations
+ *  (a dev streak can no longer be diluted/bumped out by a review flood);
+ *  rowless runs form their own '__untyped__' slice, windowed independently. */
+function trimPerLegType(frame, cfg) {
+    var window = cfg && cfg.evalWindowRuns;
+    if (typeof window !== 'number' || window <= 0) return frame;
+    var slices = {};
+    var order = [];
+    for (var i = 0; i < frame.runs.length; i++) {
+        var leg = frame.runs[i].legType === null ? '__untyped__' : String(frame.runs[i].legType);
+        if (!slices[leg]) {
+            slices[leg] = [];
+            order.push(leg);
+        }
+        slices[leg].push(frame.runs[i]);
+    }
+    var kept = [];
+    for (var s = 0; s < order.length; s++) {
+        var slice = slices[order[s]];
+        kept = kept.concat(slice.length > window ? slice.slice(slice.length - window) : slice);
+    }
+    kept.sort(function (a, b) {
+        var ae = a.endedMs === null ? 0 : a.endedMs;
+        var be = b.endedMs === null ? 0 : b.endedMs;
+        return ae - be;
+    });
+    frame.runs = kept;
     return frame;
+}
+
+/** Post-assembly finalization: union the family's rows, then window each
+ *  legType slice independently. */
+function finalizeEntityFrame(frame, rowsMap, cfg) {
+    frame.rows = rowsUnionFor(frame.sourceKeys, rowsMap);
+    return trimPerLegType(frame, cfg);
+}
+
+// ── lifecycle guard (D4 — replaces the removed calendar lookback) ────────────
+
+/** True when any family PR (head = devBranchPrefix + N) is OPEN. */
+function hasOpenFamilyPr(number, prIndex, cfg) {
+    var head = String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + number;
+    var list = prIndex && prIndex.byHead && prIndex.byHead[head]
+        ? prIndex.byHead[head] : [];
+    for (var i = 0; i < list.length; i++) {
+        if (String((list[i] && list[i].state) || '').toLowerCase() === 'open') return true;
+    }
+    return false;
+}
+
+/**
+ * The lifecycle verdict for ONE entity (pure; the issue-state probe result
+ * arrives as an argument — io stays out of the frame module).
+ *   family gh-N : closed = anchor issue closed AND no open family PR;
+ *   standalone pr-M: closed = that PR not open.
+ * A probe failure (issue state unknown, PR not in the index) NEVER closes
+ * the entity — it is treated ALIVE (flagging stays possible) and the caller
+ * must surface it in the tick's lifecycle-blind list.
+ * @returns {key, closed, probeFailed, reason}
+ */
+function entityLifecycle(keyFrame, prIndex, issueState, cfg) {
+    if (keyFrame.kind === 'pr') {
+        var pr = prIndex && prIndex.byNumber
+            ? (prIndex.byNumber[String(keyFrame.number)] || prIndex.byNumber[keyFrame.number])
+            : null;
+        if (!pr) {
+            return { key: keyFrame.key, closed: false, probeFailed: true,
+                reason: 'PR missing from the index — treated alive' };
+        }
+        var state = String(pr.state || '').toLowerCase();
+        var open = state === 'open';
+        return { key: keyFrame.key, closed: !open, probeFailed: false,
+            reason: open ? 'PR open' : 'PR not open (' + (state || 'unknown state') + ')' };
+    }
+    if (issueState === null || issueState === undefined) {
+        return { key: keyFrame.key, closed: false, probeFailed: true,
+            reason: 'issue-state probe failed — treated alive' };
+    }
+    var issueClosed = String(issueState).toLowerCase() === 'closed';
+    var openPr = hasOpenFamilyPr(keyFrame.number, prIndex, cfg);
+    var closed = issueClosed && !openPr;
+    var why = 'issue ' + String(issueState).toLowerCase() +
+        (openPr ? ' + open family PR (returned to work)' : ' + no open family PR');
+    return { key: keyFrame.key, closed: closed, probeFailed: false, reason: why };
 }
 
 /**
  * Build the full evaluation frame.
  * @param {Object} input  { runs: raw bridge list, rowsMap: factory-data map,
- *                          cfg: defender config, nowMs: epoch ms }
- * @returns {Object} { nowMs, cfg, keys: {key → keyFrame}, keyList: [key] }
+ *                          cfg: defender config, nowMs: epoch ms,
+ *                          prIndex: {byNumber, byHead} PR head-ref index
+ *                          (family resolution; omit → every pr-M standalone) }
+ * @returns {Object} { nowMs, cfg, keys: {entityKey → entityFrame},
+ *                     keyList: [entityKey] }
  */
 function buildFrame(input) {
     var runs = scopedRuns(input.runs, input.cfg, input.nowMs);
+    var prIndex = input.prIndex || { byNumber: {}, byHead: {} };
     var frames = {};
     var keyList = [];
     for (var i = 0; i < runs.length; i++) {
-        var key = runs[i].key;
-        if (!frames[key]) {
-            frames[key] = buildKeyFrame(runs[i], key, input.rowsMap, input.cfg);
-            keyList.push(key);
+        var run = runs[i];
+        var entityKey = familyKeyOf(run.key, prIndex, input.cfg);
+        if (!frames[entityKey]) {
+            frames[entityKey] = buildEntityFrame(entityKey, run, input.rowsMap, input.cfg);
+            keyList.push(entityKey);
         } else {
-            appendRun(frames[key], runs[i], input.cfg);
+            appendRun(frames[entityKey], run, input.rowsMap, input.cfg);
         }
-        trimToEvalWindow(frames[key], input.cfg);
+    }
+    for (var k = 0; k < keyList.length; k++) {
+        finalizeEntityFrame(frames[keyList[k]], input.rowsMap, input.cfg);
     }
     return { nowMs: input.nowMs, cfg: input.cfg, keys: frames, keyList: keyList };
 }
@@ -410,6 +550,11 @@ if (typeof module !== 'undefined' && module.exports) {
         matchRow: matchRow,
         buildObservation: buildObservation,
         buildFrame: buildFrame,
+        familyKeyOf: familyKeyOf,
+        entityLifecycle: entityLifecycle,
+        trimPerLegType: trimPerLegType,
+        rowsUnionFor: rowsUnionFor,
+        headRefOf: headRefOf,
         streakOf: streakOf,
         latestObservation: latestObservation,
         latestObservations: latestObservations,

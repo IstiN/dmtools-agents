@@ -42,12 +42,21 @@ function runEvidenceOf(obs) {
 }
 
 /** The strike record in the fixture contract shape (rows/missing merged
- *  across the violating observations, order preserved). */
+ *  across the violating observations, order preserved). `sourceKeys` (D2/D5)
+ *  lists the run-name keys the violating observations came from — the issue
+ *  body names them per section (a family entity's failing legs may span
+ *  gh-N and its member pr-M). Row-built strikes (P4a) pass no observations
+ *  and inherit the entity's member keys. */
 function makeStrike(keyFrame, predicate, legType, violating, cfg) {
     var rows = [];
     var missing = [];
     var runs = [];
+    var sourceKeys = [];
     for (var i = 0; i < violating.length; i++) {
+        if (violating[i].run && violating[i].run.key &&
+            sourceKeys.indexOf(violating[i].run.key) === -1) {
+            sourceKeys.push(violating[i].run.key);
+        }
         if (violating[i].row) rows.push(violating[i].row);
         if (violating[i].missing && violating[i].missing.length > 0) {
             for (var m = 0; m < violating[i].missing.length; m++) {
@@ -58,6 +67,7 @@ function makeStrike(keyFrame, predicate, legType, violating, cfg) {
     }
     return {
         key: keyFrame.key,
+        sourceKeys: sourceKeys.length > 0 ? sourceKeys : (keyFrame.sourceKeys || []).slice(),
         legType: legType,
         predicate: predicate,
         streak: violating.length,

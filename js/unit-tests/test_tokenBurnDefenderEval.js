@@ -28,7 +28,6 @@ function cfgOf(overrides) {
         workflowFile: 'ai-teammate.yml',
         maxKeysPerTick: 25,
         perPage: 100,
-        maxRunAgeDays: 7,
         rowWindowBeforeMinutes: 2,
         verdictCommentMarkers: ['Automated PR Review Completed'],
         devBranchPrefix: 'ai/gh-',
@@ -214,14 +213,13 @@ suite('tokenBurnEval — scopedRuns (FP guards 2, 6, 8)', function() {
         assert.deepEqual(tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW), []);
     });
 
-    test('runs older than the lookback window are dropped', function() {
+    test('runs of ANY age stay in the frame (D1: no calendar bound)', function() {
         var runs = [
-            run(1, 'gh-123', 'success', '2026-11-01T10:00:00Z', '2026-11-01T10:10:00Z'),
+            run(1, 'gh-123', 'success', '2026-06-01T10:00:00Z', '2026-06-01T10:10:00Z'),
             run(2, 'gh-123', 'success', iso(-60), iso(-50))
         ];
-        var out = tokenBurnEval.scopedRuns(runs, cfgOf({ maxRunAgeDays: 7 }), NOW);
-        assert.equal(out.length, 1);
-        assert.equal(out[0].id, 2);
+        var out = tokenBurnEval.scopedRuns(runs, cfgOf({}), NOW);
+        assert.equal(out.length, 2, 'an alive entity counts history of any age — the lifecycle guard, not a clock, bounds noise');
     });
 
     test('duplicate run ids are deduped', function() {
@@ -310,7 +308,7 @@ suite('tokenBurnEval — buildFrame', function() {
         assert.equal(obs.legType, null);
     });
 
-    test('evalWindowRuns caps per-key history depth (ci-heal -L parity)', function() {
+    test('evalWindowRuns caps per-(entity, legType) history depth (D3)', function() {
         var runs = [];
         for (var i = 0; i < 14; i++) {
             runs.push(run(i + 1, 'gh-123', 'success', iso(-400 + i * 10), iso(-395 + i * 10)));
@@ -435,5 +433,227 @@ suite('tokenBurnEval — streak machinery (§0 + ordering §5)', function() {
         assert.ok(tokenBurnEval.isRed('timed_out'));
         assert.notOk(tokenBurnEval.isRed('success'));
         assert.notOk(tokenBurnEval.isRed('cancelled'));
+    });
+});
+
+// ── D2 — family entities ────────────────────────────────────────────────────
+
+suite('tokenBurnEval — family assembly (D2)', function() {
+
+    function prIndexOf(list) {
+        var index = { byNumber: {}, byHead: {} };
+        for (var i = 0; i < list.length; i++) {
+            var pr = list[i];
+            index.byNumber[String(pr.number)] = pr;
+            var ref = pr.headRefName || (pr.head && pr.head.ref);
+            if (ref) (index.byHead[ref] = index.byHead[ref] || []).push(pr);
+        }
+        return index;
+    }
+
+    function legRun(id, key, leg, startMin, endMin, headBranch) {
+        var r = run(id, key, 'success', iso(startMin), iso(endMin));
+        if (headBranch) r.headBranch = headBranch;
+        return r;
+    }
+
+    test('a pr-M run joins family gh-N via headBranch = devBranchPrefix + N', function() {
+        var runs = [
+            legRun(1, 'gh-123', 'dev', -120, -110),
+            legRun(2, 'pr-500', 'rework', -60, -50, 'ai/gh-123')
+        ];
+        var frame = tokenBurnEval.buildFrame({
+            runs: runs, rowsMap: {}, cfg: cfgOf({}), nowMs: NOW,
+            prIndex: prIndexOf([{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }]) });
+        assert.deepEqual(frame.keyList, ['gh-123'], 'pr-500 folded into the gh-123 family');
+        var fam = frame.keys['gh-123'];
+        assert.deepEqual(fam.sourceKeys, ['gh-123', 'pr-500'], 'members keep their source keys');
+        assert.equal(fam.kind, 'issue');
+        assert.equal(fam.number, 123);
+        assert.deepEqual(fam.runs.map(function (o) { return o.sourceKey; }), ['gh-123', 'pr-500']);
+    });
+
+    test('a pr-M run with no resolvable family stays a standalone entity', function() {
+        var runs = [
+            legRun(1, 'pr-600', 'review', -120, -110, 'acme/manual-branch'),
+            legRun(2, 'pr-601', 'review', -60, -50) // PR absent from the index
+        ];
+        var frame = tokenBurnEval.buildFrame({
+            runs: runs, rowsMap: {}, cfg: cfgOf({}), nowMs: NOW,
+            prIndex: prIndexOf([{ number: 600, headRefName: 'acme/manual-branch', state: 'OPEN' }]) });
+        assert.deepEqual(frame.keyList, ['pr-600', 'pr-601'],
+            'manual PRs are never dropped — each is its own entity');
+        assert.equal(frame.keys['pr-600'].kind, 'pr');
+    });
+
+    test('gh-N keys never need the index (the anchor IS the family)', function() {
+        var frame = tokenBurnEval.buildFrame({
+            runs: [legRun(1, 'gh-123', 'dev', -60, -50)], rowsMap: {}, cfg: cfgOf({}), nowMs: NOW });
+        assert.deepEqual(frame.keyList, ['gh-123']);
+    });
+
+    test('the family row list is the union of every member key\'s rows', function() {
+        var runs = [
+            legRun(1, 'gh-123', 'dev', -120, -110),
+            legRun(2, 'pr-500', 'review', -60, -50, 'ai/gh-123')
+        ];
+        var rowsMap = {
+            'issue-123': [tokenBurnEval.normalizeRow({ leg: 'dev', at: iso(-109), requests: 10 })],
+            'pr-500': [tokenBurnEval.normalizeRow({ leg: 'review', at: iso(-49), requests: 5 })]
+        };
+        var frame = tokenBurnEval.buildFrame({
+            runs: runs, rowsMap: rowsMap, cfg: cfgOf({}), nowMs: NOW,
+            prIndex: prIndexOf([{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }]) });
+        var fam = frame.keys['gh-123'];
+        assert.equal(fam.rows.length, 2, 'union of issue-123 + pr-500 rows');
+        assert.deepEqual(fam.rows.map(function (r) { return r.leg; }), ['dev', 'review'], 'sorted by at');
+        assert.equal(fam.runs[1].legType, 'review', 'the pr-500 leg joined ITS OWN pr-500 row');
+    });
+
+    test('an omitted prIndex makes every pr-M standalone (hand-built frames keep working)', function() {
+        var frame = tokenBurnEval.buildFrame({
+            runs: [legRun(1, 'pr-45', 'review', -60, -50)], rowsMap: {}, cfg: cfgOf({}), nowMs: NOW });
+        assert.deepEqual(frame.keyList, ['pr-45']);
+    });
+
+    test('familyKeyOf classifies directly (prefix honored from cfg)', function() {
+        var index = prIndexOf([{ number: 500, headRefName: 'team/gh-77', state: 'OPEN' }]);
+        assert.equal(tokenBurnEval.familyKeyOf('gh-9', index, cfgOf({})), 'gh-9');
+        assert.equal(tokenBurnEval.familyKeyOf('pr-500', index,
+            cfgOf({ devBranchPrefix: 'team/gh-' })), 'gh-77',
+            'a custom devBranchPrefix joins on its own shape');
+        assert.equal(tokenBurnEval.familyKeyOf('pr-500', index, cfgOf({})), 'pr-500',
+            'the default prefix does not match this head — standalone');
+        assert.equal(tokenBurnEval.familyKeyOf('junk-1', index, cfgOf({})), null);
+    });
+});
+
+// ── D3 — per-type eval windows ──────────────────────────────────────────────
+
+suite('tokenBurnEval — per-legType windows (D3)', function() {
+
+    /** 14 dev legs + 14 review legs on ONE entity — the grids sit ~45 min
+     *  apart so no join window ever sees the other type's rows (each run
+     *  joins its own end+1min row, uniquely). */
+    function floodRunsAndRows() {
+        var runs = [];
+        var rows = [];
+        for (var i = 0; i < 14; i++) {
+            runs.push(run(100 + i, 'gh-123', 'success', iso(-300 + i * 4), iso(-298 + i * 4)));
+            runs.push(run(200 + i, 'gh-123', 'success', iso(-3000 + i * 4), iso(-2998 + i * 4)));
+            rows.push({ leg: 'dev', at: iso(-297 + i * 4), requests: 10, source: 'reported',
+                total: 1000, prompt: 800, completion: 200, cacheRead: 0, model: 'm' });
+            rows.push({ leg: 'review', at: iso(-2997 + i * 4), requests: 10, source: 'reported',
+                total: 1000, prompt: 800, completion: 200, cacheRead: 0, model: 'm' });
+        }
+        return { runs: runs, rowsMap: { 'issue-123': rows } };
+    }
+
+    test('a dev streak survives a review flood (the mixed-window dilution case)', function() {
+        // evalWindowRuns 10: the OLD mixed trim kept the newest 10 runs
+        // OVERALL — with 14 review runs interleaved, the dev slice shrank
+        // below any threshold and the dev streak silently vanished. The
+        // per-type window keeps each type's own newest 10.
+        var fixture = floodRunsAndRows();
+        var frame = tokenBurnEval.buildFrame({
+            runs: fixture.runs, rowsMap: fixture.rowsMap,
+            cfg: cfgOf({ evalWindowRuns: 10 }), nowMs: NOW });
+        var runs = frame.keys['gh-123'].runs;
+        assert.equal(runs.length, 20, '10 dev + 10 review — not 10 overall');
+        var byType = { dev: 0, review: 0 };
+        for (var i = 0; i < runs.length; i++) byType[runs[i].legType]++;
+        assert.equal(byType.dev, 10, 'the dev slice keeps its own newest 10');
+        assert.equal(byType.review, 10, 'the review slice keeps its own newest 10');
+    });
+
+    test('trimPerLegType windows each type slice independently', function() {
+        var rows = [];
+        var runs = [];
+        for (var i = 0; i < 14; i++) {
+            runs.push(run(100 + i, 'gh-123', 'success', iso(-300 + i * 4), iso(-298 + i * 4)));
+            rows.push({ leg: 'dev', at: iso(-297 + i * 4), requests: 10,
+                source: 'reported', total: 1000, prompt: 800, completion: 200,
+                cacheRead: 0, model: 'm' });
+        }
+        for (var j = 0; j < 4; j++) {
+            runs.push(run(300 + j, 'gh-123', 'success', iso(-40 + j * 4), iso(-38 + j * 4)));
+            rows.push({ leg: 'review', at: iso(-37 + j * 4), requests: 10,
+                source: 'reported', total: 1000, prompt: 800, completion: 200,
+                cacheRead: 0, model: 'm' });
+        }
+        var frame = tokenBurnEval.buildFrame({
+            runs: runs, rowsMap: { 'issue-123': rows },
+            cfg: cfgOf({ evalWindowRuns: 10 }), nowMs: NOW });
+        var byType = {};
+        for (var k = 0; k < frame.keys['gh-123'].runs.length; k++) {
+            var leg = frame.keys['gh-123'].runs[k].legType;
+            byType[leg] = (byType[leg] || 0) + 1;
+        }
+        assert.equal(byType.dev, 10, 'dev slice trimmed to its own newest 10');
+        assert.equal(byType.review, 4, 'review slice (4 < 10) untouched — types never mix');
+        assert.equal(frame.keys['gh-123'].runs.length, 14);
+    });
+});
+
+// ── D4 — entity lifecycle ───────────────────────────────────────────────────
+
+suite('tokenBurnEval — entityLifecycle (D4)', function() {
+
+    var EMPTY_INDEX = { byNumber: {}, byHead: {} };
+
+    function familyFrame() {
+        return { key: 'gh-123', kind: 'issue', number: 123, sourceKeys: ['gh-123'], rows: [], runs: [] };
+    }
+
+    function standaloneFrame() {
+        return { key: 'pr-157', kind: 'pr', number: 157, sourceKeys: ['pr-157'], rows: [], runs: [] };
+    }
+
+    test('closed anchor issue AND no open family PR → closed (never flags)', function() {
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, 'closed', cfgOf({}));
+        assert.equal(lc.closed, true);
+        assert.equal(lc.probeFailed, false);
+        assert.ok(lc.reason.indexOf('no open family PR') !== -1);
+    });
+
+    test('open anchor issue → alive', function() {
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, 'open', cfgOf({}));
+        assert.equal(lc.closed, false);
+    });
+
+    test('closed anchor issue BUT an open family PR → alive (returned to work)', function() {
+        var index = { byNumber: {}, byHead: { 'ai/gh-123': [{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }] } };
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), index, 'closed', cfgOf({}));
+        assert.equal(lc.closed, false, 'an open PR in the family keeps the entity alive');
+        assert.ok(lc.reason.indexOf('open family PR') !== -1);
+    });
+
+    test('case-insensitive state spelling (bridge OPEN/CLOSED vs REST open/closed)', function() {
+        var index = { byNumber: {}, byHead: { 'ai/gh-123': [{ number: 500, state: 'OPEN' }] } };
+        assert.equal(tokenBurnEval.entityLifecycle(familyFrame(), index, 'CLOSED', cfgOf({})).closed, false);
+    });
+
+    test('probe failure (null issue state) → alive + probeFailed (never silently blind)', function() {
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, null, cfgOf({}));
+        assert.equal(lc.closed, false, 'a failed probe NEVER closes the entity');
+        assert.equal(lc.probeFailed, true);
+    });
+
+    test('standalone pr entity: PR not open (closed/merged) → closed', function() {
+        var index = { byNumber: { '157': { number: 157, headRefName: 'acme/x', state: 'MERGED' } }, byHead: {} };
+        var lc = tokenBurnEval.entityLifecycle(standaloneFrame(), index, null, cfgOf({}));
+        assert.equal(lc.closed, true);
+        assert.equal(lc.probeFailed, false);
+    });
+
+    test('standalone pr entity: PR open → alive', function() {
+        var index = { byNumber: { '157': { number: 157, headRefName: 'acme/x', state: 'open' } }, byHead: {} };
+        assert.equal(tokenBurnEval.entityLifecycle(standaloneFrame(), index, null, cfgOf({})).closed, false);
+    });
+
+    test('standalone pr entity: PR missing from the index → alive + probeFailed', function() {
+        var lc = tokenBurnEval.entityLifecycle(standaloneFrame(), EMPTY_INDEX, null, cfgOf({}));
+        assert.equal(lc.closed, false);
+        assert.equal(lc.probeFailed, true);
     });
 });

@@ -2,11 +2,12 @@
 
 Token-burn defender — the deterministic watchdog for the "agent works, tokens
 burn, result never lands" defect class in the dark-factory loop. Every tick it
-re-derives per-(key, legType) strike streaks from run history (no durable
-state), evaluates the P1–P6 landing predicates over workflow runs ×
-factory-data token rows × landing evidence, and files ONE deliberately
-unassigned needs-human issue per burned key — `agent:skip` sits in the
-factory's notLabels, so nothing arms on it; only a human triages.
+re-derives per-(entity, legType) strike streaks from run history (no durable
+state, no calendar lookback), groups runs into ISSUE+PR FAMILY entities,
+evaluates the P1–P6 landing predicates over workflow runs × factory-data
+token rows × landing evidence, and files ONE deliberately unassigned
+needs-human issue per burned entity — `agent:skip` sits in the factory's
+notLabels, so nothing arms on it; only a human triages.
 
 JSRunner-type agent (pure GraalJS via `action(params)`, machine-SM precedent):
 **no AI CLI, no input folder, no tracker context anywhere** — the defender is
@@ -14,8 +15,15 @@ GitHub-only and runs from a cron kicker workflow.
 
 ## Detection contract (predicates.md §0–§5)
 
-- key = run displayTitle first token (`gh-<n>` / `pr-<n>`); token-row map key
+- run key = run displayTitle first token (`gh-<n>` / `pr-<n>`); token-row map key
   `issue-<n>` / `pr-<n>` on the `factory-data` data branch.
+- **Family entities (D2):** the entity is the ANCHOR ISSUE `gh-<n>` when
+  known, else the standalone `pr-<n>`. A `pr-<m>` run joins family `gh-<n>`
+  when its PR's head branch matches `devBranchPrefix + n` (`ai/gh-n`) via
+  the PR index (open + closed listings); a manual PR with no resolvable
+  family stays its own entity — never dropped. Observations keep their
+  source key (`gh-<n>` / `pr-<m>`) and join rows via their own spelling;
+  the entity's row list is the union of every member's rows.
 - Workflow scope = the run's workflow FILENAME, derived from the raw REST
   record's `path` basename (`.github/workflows/ai-teammate.yml` →
   `ai-teammate.yml`) — the record's `name` is the run TITLE (raw template
@@ -27,8 +35,23 @@ GitHub-only and runs from a cron kicker workflow.
   template junk and is never parsed.
 - Concluded runs only (success | failure | timed_out); cancelled/queued never
   count NOR reset. Strike = the latest `strikeThreshold` concluded runs of the
-  same (key, legType) ALL violating; a landing between violations resets the
+  same (entity, legType) ALL violating; a landing between violations resets the
   streak; the whole thing is derived from run history every tick.
+- **Per-type window (D3):** `evalWindowRuns` applies AFTER the legType
+  split — each type slice keeps its own newest N observations (a review
+  flood can no longer dilute or bump out a dev streak), and rowless runs
+  form their own `__untyped__` slice, windowed independently.
+- **No time lookback (D1):** the removed day-based lookback knob is gone —
+  the noise lever is the lifecycle guard below. An alive entity counts leg
+  history of ANY age (a draft PR legitimately burns for a week+ when
+  returned to work).
+- **Lifecycle guard (D4):** an entity CLOSED (anchor issue closed AND no
+  open PR in the family; a standalone PR not open) never flags and burns no
+  evidence probes — it is skipped and named in `window.closedEntities`. An
+  ALIVE entity flags on any leg age. The issue-state probe
+  (`fetchIssueState`) failing NEVER closes the entity: it stays alive
+  (flagging possible) and is surfaced in `window.keysWithoutLifecycle` —
+  never silently blind.
 - `graceMinutes` absorbs token-row landing lag (`at` ∈ [runEnd −
   `rowWindowBeforeMinutes`, runEnd + grace], closest row wins).
 
@@ -68,24 +91,29 @@ the verdict but not filed during the first week (cap tuning).
 
 ## Reaction
 
-- ONE unassigned issue per key per tick: `[token-burn] <key> <leg>: <reason>
-  (needs-human)`; several strikes of a key are grouped, title from the
-  highest-priority strike, body lists every strike (run urls, token-row JSON,
+- ONE unassigned issue per ENTITY per tick (D5 — never one per failing type):
+  `[token-burn] <entityKey> <leg>: <reason> (needs-human)`; several strikes
+  of an entity are grouped (mixed-type dev+rework file exactly ONE issue
+  listing both), title from the highest-priority strike, body lists every
+  strike (per-section source keys, run urls, token-row JSON,
   missing-postcondition list). No `Closes`, no assignee — ever.
-- Labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`.
+- Labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<entityKey>`.
 - **Anchor labeling** (`labelAnchor`, default `true`): a successful filing
-  ALSO stamps `agent:skip` on the ANCHOR ticket (gh-N issue / pr-N
-  PR-as-issue) — the factory's leg gate reads the anchor's labels, so the
-  filed issue alone does not stop legs from arming (live enforcing proof
-  needed a manual stamp on the anchor). observeOnly-only keys file nothing
-  and thus label nothing; dryRun touches neither surface; a failed anchor
-  stamp is recorded (`anchorLabelError`) and is non-fatal.
-- Dedup: an open issue labeled `tb:<key>` suppresses the filing; when that
-  label probe misses, an open issue with the exact title suppresses it too
-  (a created-but-unlabeled issue from a failed `github_add_labels` must not
-  be re-created every tick — `findOpenDuplicate` parity with ciAnalystPost).
-  When the key's strikes include red-after-spend (P6), an open issue labeled
-  `wf:<workflowFile>` suppresses the whole key (that surface is ci-heal's).
+  ALSO stamps `agent:skip` on the family's ANCHOR ISSUE (gh-N) — the
+  factory's leg gate reads the anchor's labels, so the filed issue alone
+  does not stop legs from arming (live enforcing proof needed a manual stamp
+  on the anchor). A STANDALONE pr-M entity has no anchor issue: the stamp is
+  skipped and the skip is recorded in the verdict (`anchorNote`) — the
+  PR-as-issue stamping of earlier rounds is gone. observeOnly-only entities
+  file nothing and thus label nothing; dryRun touches neither surface; a
+  failed anchor stamp is recorded (`anchorLabelError`) and is non-fatal.
+- Dedup: an open issue labeled `tb:<entityKey>` suppresses the filing; when
+  that label probe misses, an open issue with the exact title suppresses it
+  too (a created-but-unlabeled issue from a failed `github_add_labels` must
+  not be re-created every tick — `findOpenDuplicate` parity with
+  ciAnalystPost). When the entity's strikes include red-after-spend (P6), an
+  open issue labeled `wf:<workflowFile>` suppresses the whole entity (that
+  surface is ci-heal's).
 - `dryRun` (default `true`) emits the verdict only — no search, no create,
   no labels.
 - A factory-data fetch miss skips the whole tick (tokens are decorative —
@@ -105,7 +133,7 @@ wholesale; plain objects deep-merge knob by knob.
 | `dryRun` | `true` | Verdict only; never file. |
 | `graceMinutes` | `15` | Token-row landing lag + landing-evidence window extension. |
 | `strikeThreshold` | `2` | Consecutive violating runs/rows per (key, legType). |
-| `evalWindowRuns` | `10` | Per-key history depth (ci-heal `-L` parity). |
+| `evalWindowRuns` | `10` | Per-(entity, legType) history depth — applied AFTER the legType split: each type slice keeps its own newest N (rowless runs form their own slice). |
 | `caps` | `{dev:60, review:40, rework:50}` | Requests per leg for P5/P6. |
 | `stormMultiplier` | `2` | P5 single-row fire at caps × this. |
 | `volumeShortRunMinutes` | `20` | Short-run proxy bound for P5. |
@@ -114,12 +142,11 @@ wholesale; plain objects deep-merge knob by knob.
 | `workflowFile` | `ai-teammate.yml` | Scope filter: only factory legs are monitored (@fa sessions and other workflows never enter the frame). |
 | `maxKeysPerTick` | `25` | Evidence-gathering cap; keys beyond it are evidence-blind — their P1/P2/P3/P5/P6 checks are skipped (P4a/P4b still run) and the verdict names them in `window.keysWithoutEvidence`. |
 | `perPage` | `100` | Run-listing page size. |
-| `maxRunAgeDays` | `7` | Lookback bound for runs. |
 | `rowWindowBeforeMinutes` | `2` | P4b row-join window before run end. |
 | `dataBranch` | `factory-data` | Branch carrying the token-row asset. |
 | `tokensAsset` | `agents-tokens.json` | Row map asset (never the legacy fa-tokens asset). |
 | `verdictCommentMarkers` | `['Automated PR Review Completed', 'Automated Code Review']` | Comment bodies that count as landing evidence (both verified live machine-verdict comments). |
-| `devBranchPrefix` | `ai/gh-` | Dev-branch shape for P1 branch probes. |
+| `devBranchPrefix` | `ai/gh-` | Dev-branch shape: the P1 branch probe head AND the D2 family-join rule (`pr-<m>` with head `ai/gh-<n>` joins family `gh-<n>`). |
 | `devLandedLabel` | `ai_developed` | Dev-landing label evidence. |
 | `titlePrefix` | `[token-burn]` | Issue title prefix. |
 | `commitsPerPage` | `10` | Branch-commit probe size. |
@@ -140,7 +167,9 @@ return value:
   "success": true,
   "dryRun": false,
   "repository": "owner/name",
-  "window": {"runsScanned": 40, "keysScanned": 12, "evalWindowRuns": 10,
+  "window": {"runsScanned": 40, "entitiesScanned": 12, "keysScanned": 12,
+             "keysWithoutEvidence": [], "keysWithoutLifecycle": [],
+             "closedEntities": ["gh-155"], "evalWindowRuns": 10,
              "graceMinutes": 15, "strikeThreshold": 2},
   "strikes": [{"key": "gh-123", "legType": "dev", "predicate": "P1",
                "streak": 2, "threshold": 2, "runs": [], "rows": [],
@@ -207,7 +236,6 @@ _Human doc: [`agents/docs/agents/token_burn_defender.md`](agents/docs/agents/tok
     "workflowFile": "ai-teammate.yml",
     "maxKeysPerTick": 25,
     "perPage": 100,
-    "maxRunAgeDays": 7,
     "rowWindowBeforeMinutes": 2,
     "dataBranch": "factory-data",
     "tokensAsset": "agents-tokens.json",

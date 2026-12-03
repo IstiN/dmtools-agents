@@ -4,7 +4,9 @@
  * Every snake_case bridge call the defender makes lives here: workflow-run
  * listing, the factory-data token-row read (one gh Contents probe via
  * cli_execute_command — the data branch never exists in local clones),
- * PR index, issue labels, PR reviews, issue/PR comments, branch commits,
+ * the PR index (open + closed: family resolution needs every head ref and
+ * the lifecycle guard reads the state), the anchor issue-state probe
+ * (D4 — null on failure = ALIVE + surfaced blind-spot), issue labels, PR reviews, issue/PR comments, branch commits,
  * the tb:/wf: dedup search and the needs-human issue creation (create →
  * add labels, ciAnalystPost flow; `github_assign_issue` is NEVER called —
  * the reaction files deliberately unassigned issues).
@@ -116,10 +118,13 @@ function indexPrs(index, list) {
     }
 }
 
-/** Open + merged PRs indexed by number and head ref (two listings, once). */
+/** Open + closed PRs indexed by number and head ref (two listings, once).
+ *  D2: state `closed` includes merged AND closed-without-merge — the family
+ *  resolution needs every PR's head ref, and the lifecycle guard reads the
+ *  open/closed state; `open` stays its own listing for the open set. */
 function fetchPrIndex(cfg) {
     var index = { byNumber: {}, byHead: {} };
-    var states = ['open', 'merged'];
+    var states = ['open', 'closed'];
     for (var i = 0; i < states.length; i++) {
         try {
             var parsed = mcpParse.parseMcp(github_list_prs({
@@ -166,6 +171,26 @@ function fetchReviews(cfg, prNumber) {
     } catch (e) {
         console.error('token-burn: review read failed for PR #' + prNumber + ' (' + e + ')');
         return [];
+    }
+}
+
+/** The anchor issue's lifecycle state ('open' | 'closed'), or null on ANY
+ *  probe failure (transport error, error body, absent state — D4). The
+ *  defender treats null as ALIVE (flagging stays possible) and surfaces the
+ *  entity in the tick's lifecycle-blind list — never silently blind. */
+function fetchIssueState(cfg, number) {
+    try {
+        var res = github_get_issue({
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg),
+            issueNumber: number
+        });
+        var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
+        if (!obj || typeof obj !== 'object' || obj.message) return null;
+        return obj.state ? String(obj.state).toLowerCase() : null;
+    } catch (e) {
+        console.error('token-burn: issue-state probe failed for #' + number + ' (' + e + ')');
+        return null;
     }
 }
 
@@ -339,15 +364,18 @@ function labelAnchor(cfg, anchorNumber, labels) {
 // ── evidence orchestration ───────────────────────────────────────────────────
 
 /**
- * Gather the landing-evidence map for the frame's keys (bounded by
- * maxKeysPerTick). Shape (consumed by tokenBurnPredicates):
+ * Gather the landing-evidence map for the frame's entities (bounded by
+ * maxKeysPerTick). `prIndex` is the ALREADY-FETCHED PR index (the entry
+ * fetched it for family resolution — reusing it avoids a third listing);
+ * omit it and the index is fetched here (call-site parity).
+ * Shape (consumed by tokenBurnPredicates):
  *   { prs: {byNumber, byHead}, labels: {<n>: [...]},
  *     reviews: {<n>: [...]}, comments: {<n>: [...]},
  *     commits: {<branch>: [{sha, date, message}]} }
  */
-function gatherEvidence(cfg, keyList) {
+function gatherEvidence(cfg, keyList, prIndex) {
     var evidence = {
-        prs: fetchPrIndex(cfg),
+        prs: prIndex || fetchPrIndex(cfg),
         labels: {},
         reviews: {},
         comments: {},
@@ -414,6 +442,7 @@ function defaultIo() {
         listRuns: function (cfg) { return listRuns(cfg); },
         fetchTokenRows: function (cfg) { return fetchTokenRows(cfg); },
         fetchPrIndex: function (cfg) { return fetchPrIndex(cfg); },
+        fetchIssueState: function (cfg, n) { return fetchIssueState(cfg, n); },
         fetchIssueLabels: function (cfg, n) { return fetchIssueLabels(cfg, n); },
         fetchReviews: function (cfg, n) { return fetchReviews(cfg, n); },
         fetchComments: function (cfg, n) { return fetchComments(cfg, n); },
@@ -422,7 +451,7 @@ function defaultIo() {
         searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
         labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
-        gatherEvidence: function (cfg, keyList) { return gatherEvidence(cfg, keyList); }
+        gatherEvidence: function (cfg, keyList, prIndex) { return gatherEvidence(cfg, keyList, prIndex); }
     };
 }
 
@@ -434,6 +463,7 @@ if (typeof module !== 'undefined' && module.exports) {
         listRuns: listRuns,
         fetchTokenRows: fetchTokenRows,
         fetchPrIndex: fetchPrIndex,
+        fetchIssueState: fetchIssueState,
         fetchIssueLabels: fetchIssueLabels,
         fetchReviews: fetchReviews,
         fetchComments: fetchComments,

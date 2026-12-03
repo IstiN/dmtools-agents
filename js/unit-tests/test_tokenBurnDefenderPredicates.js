@@ -33,7 +33,6 @@ function cfgOf(overrides) {
         workflowFile: 'ai-teammate.yml',
         maxKeysPerTick: 25,
         perPage: 100,
-        maxRunAgeDays: 7,
         rowWindowBeforeMinutes: 2,
         verdictCommentMarkers: ['Automated PR Review Completed'],
         devBranchPrefix: 'ai/gh-',
@@ -812,5 +811,45 @@ suite('FP guards §4 — each row pinned by a probe-level test', function() {
 
     test('guard 3 (ci-heal-owned reds) is enforced at reaction level (see reaction suite)', function() {
         assert.ok(true, 'covered by test_tokenBurnDefenderReaction: P6 + open wf:<file> issue → suppressed');
+    });
+});
+
+// ── acceptance (b) — per-type windows at the strike level ───────────────────
+
+suite('per-type windows (D3) — a type\'s streak survives another type\'s flood', function() {
+
+    /** The live dilution case: one entity with 14 dev legs and 14 review
+     *  legs (the grids sit far apart so each run joins only its own type's
+     *  rows). evalWindowRuns 10; the OLD mixed trim kept the newest 10 runs
+     *  OVERALL, shrinking the dev slice below the threshold and silently
+     *  dropping the P1 evidence. The per-type slice keeps 10 dev legs. */
+    function dilutionTick() {
+        var runs = [];
+        var rows = [];
+        for (var i = 0; i < 14; i++) {
+            runs.push(run(100 + i, 'gh-123', 'dev', 'success', -300 + i * 4, -298 + i * 4));
+            runs.push(run(200 + i, 'gh-123', 'review', 'success', -3000 + i * 4, -2998 + i * 4));
+            rows.push(row('dev', -297 + i * 4));
+            rows.push(row('review', -2997 + i * 4));
+        }
+        return { runs: runs, rowsMap: { 'issue-123': rows } };
+    }
+
+    test('P1 fires on the newest dev streak even under a review flood', function() {
+        var fixture = dilutionTick();
+        var strikes = strikesOf(fixture.runs, fixture.rowsMap, {}, { evalWindowRuns: 10 });
+        var p1 = strikes.filter(function (s) { return s.predicate === 'P1'; });
+        assert.equal(p1.length, 1, 'the dev streak evidence survived the review flood');
+        assert.equal(p1[0].streak, 10, 'the full per-type window of dev violations');
+        assert.equal(p1[0].legType, 'dev');
+    });
+
+    test('the review surface strikes independently of the dev surface', function() {
+        var fixture = dilutionTick();
+        var strikes = strikesOf(fixture.runs, fixture.rowsMap, {}, { evalWindowRuns: 10 });
+        var p2 = strikes.filter(function (s) { return s.predicate === 'P2'; });
+        assert.equal(p2.length, 1, 'P2 on its own review slice');
+        assert.equal(p2[0].legType, 'review');
+        assert.equal(p2[0].streak, 10);
     });
 });

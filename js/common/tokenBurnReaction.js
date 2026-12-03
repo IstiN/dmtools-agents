@@ -2,13 +2,14 @@
  * tokenBurnReaction — needs-human issue filing for the token-burn defender.
  *
  * Reuses the ciAnalystPost needs-human contract verbatim (feasibility §4):
- *   - ONE unassigned issue per key per tick: `[token-burn] <key> <leg>:
- *     <reason> (needs-human)` — several strikes of the same key are grouped,
+ *   - ONE unassigned issue per ENTITY per tick (D5): `[token-burn] <entityKey>
+ *     <leg>: <reason> (needs-human)` — several strikes of the same entity are
+ *     grouped (mixed-type dev+rework file exactly ONE issue listing both),
  *     the title comes from the highest-priority FILED strike (P1 → P6;
  *     observe-only strikes never steer the title), the body
- *     lists every strike of that key with run urls, token-row JSON and the
- *     missing-postcondition list;
- *   - labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<key>`
+ *     lists every strike of that entity with per-section source keys, run
+ *     urls, token-row JSON and the missing-postcondition list;
+ *   - labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<entityKey>`
  *     (the tb: label mirrors ci-heal's wf:<name> dedup label);
  *   - NO assignee: dev-on-assignment arms on nothing, `agent:skip` guards a
  *     manual assignment (ciAnalystPost's deliberately-unassigned shape) —
@@ -22,14 +23,15 @@
  *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
  *     is ci-heal's (FP guard 'ci-heal-owned reds');
  *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
- *   - anchor labeling (live enforcing proof, fix round 5): stamping
+ *   - anchor labeling (fix round 5, D5-adjusted): stamping
  *     `agent:skip` on the FILED issue alone does not stop the factory's
- *     leg gate, which reads the ANCHOR ticket's labels — so a successful
- *     filing also stamps `agent:skip` on the anchor ticket (gh-N issue /
- *     pr-N PR-as-issue, ci-heal's incident-labeling mirror). Gated by
- *     `labelAnchor` (default true); observeOnly-only keys file nothing and
- *     thus label nothing; dryRun touches neither surface; a failed anchor
- *     label is recorded, non-fatal (the reaction issue already exists).
+ *     leg gate, which reads the ANCHOR ISSUE's labels — so a successful
+ *     filing also stamps `agent:skip` on the family's anchor issue (gh-N).
+ *     A standalone pr-M entity has NO issue to stamp → the stamp is skipped
+ *     and the skip is recorded in the verdict (`anchorNote`). Gated by
+ *     `labelAnchor` (default true); observeOnly-only entities file nothing
+ *     and thus label nothing; dryRun touches neither surface; a failed
+ *     anchor label is recorded, non-fatal (the reaction issue already exists).
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
  *
@@ -153,8 +155,17 @@ function strikeMissingLines(strike) {
     return lines;
 }
 
+/** The entity's source keys bullet (D5: the body names every run-name key
+ *  the strike's evidence came from — family legs may span gh-N + member
+ *  pr-M). Absent/empty list → no bullet. */
+function strikeSourceKeysLine(strike) {
+    if (!strike.sourceKeys || strike.sourceKeys.length === 0) return [];
+    return ['- source keys: ' + strike.sourceKeys.join(', ')];
+}
+
 function strikeSection(strike) {
     var lines = [strikeHeaderLine(strike), '', strikeStreakLine(strike)];
+    lines = lines.concat(strikeSourceKeysLine(strike));
     lines = lines.concat(strikeRunLines(strike));
     lines = lines.concat(strikeRowLines(strike));
     lines = lines.concat(strikeMissingLines(strike));
@@ -184,10 +195,13 @@ function buildBody(strikes, cfg) {
     return lines.join('\n');
 }
 
-/** Anchor ticket number for a run-name key: 'gh-154' → 154 (the issue),
- * 'pr-45' → 45 (the PR — labels ride the issues API); null otherwise. */
+/** Anchor ticket number for a run-name key (D5): ONLY the family anchor
+ *  issue 'gh-N' has a ticket to stamp (→ N). A standalone 'pr-M' entity has
+ *  no issue of its own — stamping the PR-as-issue would label a pull
+ *  request the factory's leg gate does not read — so pr-N → null and the
+ *  caller records the skip in the verdict. */
 function anchorNumberFromKey(key) {
-    var m = /^(?:gh|pr)-(\d+)$/.exec(String(key || ''));
+    var m = /^gh-(\d+)$/.exec(String(key || ''));
     return m ? parseInt(m[1], 10) : null;
 }
 
@@ -297,15 +311,20 @@ function suppressedByCiHeal(io, cfg, keyStrikes) {
     return wfCoveredLabel(io, cfg);
 }
 
-/** Anchor labeling (fix round 5): the factory's leg gate reads the ANCHOR
- * ticket's labels — without agent:skip there, legs keep arming on the
- * burning ticket until a human intervenes (the live proof needed a manual
- * stamp on #154). Non-fatal: the reaction issue already exists. */
+/** Anchor labeling (fix round 5, D5-adjusted): the factory's leg gate reads
+ *  the ANCHOR ISSUE's labels — gh-N stamps `agent:skip` on issue N. A
+ *  standalone pr-M entity has no anchor issue (see anchorNumberFromKey):
+ *  the stamp is skipped and the skip is noted in the filed record — never
+ *  silently. Non-fatal: the reaction issue already exists. */
 function stampAnchor(cfg, io, key) {
     var anchorNumber = anchorNumberFromKey(key);
     var anchorLabeled = false;
     var anchorLabelError = null;
-    if (cfg.labelAnchor !== false && anchorNumber !== null) {
+    if (anchorNumber === null) {
+        return { anchorNumber: null, anchorLabeled: false, anchorLabelError: null,
+            anchorNote: 'standalone pr entity: no anchor issue to stamp' };
+    }
+    if (cfg.labelAnchor !== false) {
         try {
             if (io.labelAnchor) {
                 io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
@@ -317,7 +336,8 @@ function stampAnchor(cfg, io, key) {
                 ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
         }
     }
-    return { anchorNumber: anchorNumber, anchorLabeled: anchorLabeled, anchorLabelError: anchorLabelError };
+    return { anchorNumber: anchorNumber, anchorLabeled: anchorLabeled,
+        anchorLabelError: anchorLabelError, anchorNote: null };
 }
 
 /** Strikes split by the observe-only knob: fileable list into `filing`,
@@ -381,7 +401,8 @@ function recordFiled(result, key, primary, title, created, anchor) {
         url: created.url || null,
         anchorNumber: anchor.anchorNumber,
         anchorLabeled: anchor.anchorLabeled,
-        anchorLabelError: anchor.anchorLabelError
+        anchorLabelError: anchor.anchorLabelError,
+        anchorNote: anchor.anchorNote || null
     }));
     return true;
 }
