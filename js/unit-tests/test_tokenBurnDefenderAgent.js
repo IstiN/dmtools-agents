@@ -741,80 +741,81 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             .fetchTokenRows(cfg()), null);
     });
 
-    test('fetchPrIndex rides gh CLI: merges open+closed rows by number and head (rework r3)', function() {
+    test('fetchPrIndex rides gh api --paginate NDJSON: merges open+closed rows (rework r4)', function() {
         var commands = [];
         var io = ioWith({
             cli_execute_command: function (args) {
                 commands.push(args.command);
-                if (args.command.indexOf('--state open') !== -1) {
-                    return { output: JSON.stringify([{ number: 7, state: 'OPEN', headRefName: 'ai/gh-123' }]) };
+                if (args.command.indexOf('state=open') !== -1) {
+                    return { output: '[7,"open","ai/gh-123"]\n' };
                 }
-                return { output: JSON.stringify([{ number: 8, state: 'CLOSED', head: { ref: 'acme/fix' } }]) };
+                return { output: '[8,"closed","acme/fix"]\n[9,"closed","ai/gh-999"]\n' };
             }
         });
         var index = io.fetchPrIndex(cfg());
-        assert.equal(commands.length, 2, 'one gh pr list call per state');
+        assert.equal(commands.length, 2, 'one gh api call per state');
         assert.equal(commands[0],
-            'gh pr list -R acme/acme-org --state open --paginate --json number,state,headRefName',
-            'NO --limit bound (r3: gh --paginate is all-or-throw, complete by construction)');
+            "gh api --paginate repos/acme/acme-org/pulls?state=open&per_page=100 --jq '.[] | [.number, .state, .head.ref] | @json'",
+            'the verified transport: gh api --paginate (gh pr list has NO --paginate flag)');
         assert.equal(commands[1],
-            'gh pr list -R acme/acme-org --state closed --paginate --json number,state,headRefName');
+            "gh api --paginate repos/acme/acme-org/pulls?state=closed&per_page=100 --jq '.[] | [.number, .state, .head.ref] | @json'");
         assert.equal(index.byNumber['7'].number, 7);
         assert.equal(index.byHead['ai/gh-123'].length, 1);
         assert.equal(index.byNumber['8'].number, 8, 'a closed-without-merge PR is indexed too');
-        assert.equal(index.byHead['acme/fix'][0].number, 8, 'snake_case head records join byHead too');
+        assert.equal(index.byHead['acme/fix'][0].number, 8);
+        assert.equal(index.byNumber['9'].number, 9, 'every NDJSON line indexed');
         assert.equal(index.listingFailed, false);
         assert.equal(index.listingTruncated, false);
     });
 
-    test('fetchPrIndex indexes every row of the (chunked) gh output (the >perPage join, rework r2)', function() {
-        var rows = [
-            { number: 7, state: 'OPEN', headRefName: 'ai/gh-123' },
-            { number: 9, state: 'OPEN', headRefName: 'ai/gh-999' },
-            { number: 11, state: 'CLOSED', headRefName: 'ai/gh-777' },
-            { number: 13, state: 'CLOSED', headRefName: 'acme/legacy' }
-        ];
-        var io = ioWith({
-            cli_execute_command: function (args) {
-                return { output: JSON.stringify(args.command.indexOf('--state open') !== -1
-                    ? rows.slice(0, 2) : rows.slice(2)) };
-            }
-        });
-        var index = io.fetchPrIndex(cfg());
-        assert.equal(index.byNumber['7'].number, 7);
-        assert.equal(index.byNumber['11'].number, 11, 'the later chunk joined the index');
-        assert.equal(index.byHead['ai/gh-777'].length, 1, 'head refs resolve across the whole output');
-        assert.equal(index.byHead['acme/legacy'].length, 1);
-        assert.equal(index.listingFailed, false);
-        assert.equal(index.listingTruncated, false);
-    });
-
-    test('fetchPrIndex treats a 150-row output as COMPLETE — no row-count heuristic (rework r3)', function() {
-        function rowsOf(n) {
-            var rows = [];
-            for (var i = 0; i < n; i++) {
-                rows.push({ number: 1000 + i, state: 'CLOSED', headRefName: 'acme/branch-' + i });
-            }
-            return rows;
+    test('fetchPrIndex indexes multi-line NDJSON (rows 162..13 style, >perPage output)', function() {
+        var lines = [];
+        for (var i = 162; i >= 13; i--) {
+            lines.push('[' + i + ',"closed","feat/token-burn-' + i + '"]');
         }
         var io = ioWith({
             cli_execute_command: function (args) {
-                return { output: JSON.stringify(args.command.indexOf('--state closed') !== -1
-                    ? rowsOf(150) : rowsOf(2)) };
+                return { output: args.command.indexOf('state=closed') !== -1
+                    ? lines.join('\n') : '[500,"open","ai/gh-123"]\n' };
             }
         });
         var index = io.fetchPrIndex(cfg());
-        assert.equal(index.listingTruncated, false,
-            'gh --paginate is all-or-throw: 150 rows (past the old fixed 100) are COMPLETE — the polygon 108-PR blind regression cannot recur');
+        assert.equal(index.byNumber['162'].number, 162, 'the newest row indexed');
+        assert.equal(index.byNumber['13'].number, 13, 'the OLDEST row indexed too — no bound anywhere');
+        assert.equal(index.byHead['feat/token-burn-13'].length, 1, 'head refs resolve from NDJSON lines');
+        assert.equal(index.byHead['ai/gh-123'].length, 1);
         assert.equal(index.listingFailed, false);
-        assert.equal(index.byNumber['1149'].number, 1149, 'every row indexed, however many');
+        assert.equal(index.listingTruncated, false);
     });
 
-    test('fetchPrIndex flags listingFailed on a CLI throw; the other state still indexes (rework r2)', function() {
+    test('fetchPrIndex: EMPTY stdout is a complete-empty index, NOT a failure (rework r4)', function() {
+        var io = ioWith({
+            cli_execute_command: function () { return { output: '' }; }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.deepEqual([index.byNumber, index.listingFailed, index.listingTruncated],
+            [{}, false, false], 'zero PRs of that state print nothing through --jq — complete-empty');
+    });
+
+    test('fetchPrIndex flags listingFailed on ONE junk line among good lines (unknown slice)', function() {
         var io = ioWith({
             cli_execute_command: function (args) {
-                if (args.command.indexOf('--state open') !== -1) throw new Error('acme bridge down');
-                return { output: JSON.stringify([{ number: 8, state: 'CLOSED', headRefName: 'acme/fix' }]) };
+                if (args.command.indexOf('state=open') !== -1) return { output: '[7,"open","ai/gh-123"]\n' };
+                return { output: '[8,"closed","acme/fix"]\ngh: Not Found\n[9,"closed","ai/gh-999"]\n' };
+            }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.listingFailed, true, 'one unparseable line makes the WHOLE slice unknown');
+        assert.equal(index.byNumber['7'].number, 7, 'the healthy (open) slice still lands');
+        assert.equal(index.byNumber['8'], undefined, 'the unknown (closed) slice contributes nothing');
+        assert.equal(index.byNumber['9'], undefined);
+    });
+
+    test('fetchPrIndex flags listingFailed on a CLI throw; the other state still indexes (rework r4)', function() {
+        var io = ioWith({
+            cli_execute_command: function (args) {
+                if (args.command.indexOf('state=open') !== -1) throw new Error('acme bridge down');
+                return { output: '[8,"closed","acme/fix"]\n' };
             }
         });
         var index = io.fetchPrIndex(cfg());
@@ -824,25 +825,23 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(index.byNumber['7'], undefined);
     });
 
-    test('fetchPrIndex flags listingFailed on UNREADABLE output (junk is unknown, never empty-ok)', function() {
+    test('fetchPrIndex: a 150-line NDJSON output is COMPLETE — no row bound anywhere (rework r4)', function() {
+        function linesOf(n) {
+            var lines = [];
+            for (var i = 0; i < n; i++) {
+                lines.push('[' + (1000 + i) + ',"closed","acme/branch-' + i + '"]');
+            }
+            return lines.join('\n');
+        }
         var io = ioWith({
             cli_execute_command: function (args) {
-                if (args.command.indexOf('--state closed') !== -1) return { output: 'gh: Not Found' };
-                return { output: '[]' };
+                return { output: args.command.indexOf('state=closed') !== -1 ? linesOf(150) : '' };
             }
         });
         var index = io.fetchPrIndex(cfg());
-        assert.equal(index.listingFailed, true, 'non-array output is an UNKNOWN slice');
-        assert.equal(index.byNumber['7'], undefined, 'the unreadable slice contributes nothing');
-    });
-
-    test('fetchPrIndex treats a zero-result repo as complete (gh prints [])', function() {
-        var io = ioWith({
-            cli_execute_command: function () { return { output: '[]' }; }
-        });
-        var index = io.fetchPrIndex(cfg());
-        assert.deepEqual([index.byNumber, index.listingFailed, index.listingTruncated],
-            [{}, false, false], '[] is a complete empty index, not a failure');
+        assert.equal(index.listingTruncated, false, 'no row bound — complete by construction');
+        assert.equal(index.listingFailed, false);
+        assert.equal(index.byNumber['1149'].number, 1149, 'every line indexed, however many');
     });
 
     test('fetchIssueState returns the lowercase state and null on any probe failure (D4)', function() {
@@ -1040,10 +1039,10 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             github_get_pr_comments: function () { return []; },
             cli_execute_command: function (args) {
                 cliCalls.push(args.command);
-                if (args.command.indexOf('gh pr list') !== -1 && args.command.indexOf('--state open') !== -1) {
-                    return { output: JSON.stringify([{ number: 77, state: 'OPEN', headRefName: 'ai/gh-123' }]) };
+                if (args.command.indexOf('gh api --paginate') !== -1 && args.command.indexOf('state=open') !== -1) {
+                    return { output: '[77,"open","ai/gh-123"]\n' };
                 }
-                return { output: '[]' };
+                return { output: '' };
             }
         });
         var keyFrames = [
@@ -1052,15 +1051,15 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         ];
         var evidence = io.gatherEvidence(Object.assign(cfg(), { maxKeysPerTick: 25 }), keyFrames);
         assert.deepEqual(reviewCalls.sort(), ['45', '77'],
-            'gh-123 reviews the dev PR the gh CLI index reported on head ai/gh-123');
+            'gh-123 reviews the dev PR the gh api index reported on head ai/gh-123');
         assert.ok(evidence.reviews['77'] !== undefined);
         assert.ok(evidence.reviews['45'] !== undefined);
         assert.ok(cliCalls.join(' ').indexOf('commits?sha=ai%2Fgh-123') !== -1,
             'gh-N keys probe their dev branch commits');
-        assert.ok(cliCalls.join(' | ').indexOf('gh pr list') !== -1,
-            'the PR index rides the gh CLI route (rework r2)');
+        assert.ok(cliCalls.join(' | ').indexOf('gh api --paginate') !== -1,
+            'the PR index rides the gh api --paginate NDJSON route (rework r4)');
         assert.equal(cliCalls.length, 3,
-            'two gh pr list state calls + one branch-commits probe (pr-N keys add no branch probe)');
+            'two gh api state calls + one branch-commits probe (pr-N keys add no branch probe)');
     });
 
     test('gatherEvidence caps per-key work at maxKeysPerTick', function() {

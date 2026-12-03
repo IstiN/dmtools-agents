@@ -4,11 +4,11 @@
  * Every snake_case bridge call the defender makes lives here: workflow-run
  * listing, the factory-data token-row read (one gh Contents probe via
  * cli_execute_command — the data branch never exists in local clones),
- * the PR index (open + closed, via `gh pr list --paginate` on
- * cli_execute_command — rework r2: the github_list_prs MCP tool ignores
- * the page param, so the MCP route could not see past the first 100 rows;
- * family resolution needs every head ref and the lifecycle guard reads the
- * state), the anchor issue-state probe
+ * the PR index (open + closed, via `gh api --paginate` NDJSON on
+ * cli_execute_command — r4: `gh pr list` has no --paginate flag and the
+ * github_list_prs MCP tool ignores the page param, so neither transport
+ * could list past the first page/bound; family resolution needs every head
+ * ref and the lifecycle guard reads the state), the anchor issue-state probe
  * (D4 — null on failure = ALIVE + surfaced blind-spot), issue labels, PR reviews, issue/PR comments, branch commits,
  * the tb:/wf: dedup search and the needs-human issue creation (create →
  * add labels, ciAnalystPost flow; `github_assign_issue` is NEVER called —
@@ -121,25 +121,68 @@ function indexPrs(index, list) {
     }
 }
 
-/** The gh CLI command for one state's PR listing (rework r3 transport):
- *  the github_list_prs MCP tool IGNORES the page param (verified live on a
- *  polygon CI tick — every page returned the identical first 100 rows), so
- *  the index rides `gh pr list --paginate` — the same cli_execute_command
- *  route the token rows and branch commits use. NO --limit bound (the r2
- *  fixed 100 re-truncated the polygon at 108 closed PRs and would truncate
- *  fa at ~2600): gh --paginate fetches EVERY page, all-or-throw — a
- *  successful call is a COMPLETE listing by construction. Emits ONE JSON
- *  array. */
+/** The gh CLI command for one state's PR listing (rework r4 transport):
+ *  `gh pr list` has NO --paginate flag (verified: CI run 47034433657 died
+ *  with 'unknown flag: --paginate', and r3's --limit bound re-created the
+ *  blind bug before that). The index rides `gh api --paginate` — the same
+ *  cli_execute_command route the token rows and branch commits use; gh api
+ *  DOES support --paginate (verified live: it concatenated the 100+8 pages
+ *  of the polygon's closed PRs) and fetches EVERY page, all-or-throw — a
+ *  successful call is a COMPLETE listing by construction. Output is NDJSON
+ *  via --jq (one line per PR; --slurp is rejected with --jq, do not add it). */
 function prListCommand(cfg, state) {
-    return 'gh pr list -R ' + repoOwner(cfg) + '/' + repoName(cfg) +
-        ' --state ' + state + ' --paginate --json number,state,headRefName';
+    return 'gh api --paginate repos/' + repoOwner(cfg) + '/' + repoName(cfg) +
+        '/pulls?state=' + state + '&per_page=' + prListPerPage(cfg) +
+        " --jq '.[] | [.number, .state, .head.ref] | @json'";
 }
 
-/** The parsed gh output (a JSON array) or null on junk — null means the
- *  slice is UNKNOWN (the caller flags listingFailed, never fail-closed). */
+function prListPerPage(cfg) {
+    var n = cfg && cfg.perPage;
+    return (typeof n === 'number' && n > 0) ? n : 100;
+}
+
+/** One NDJSON line `[162,"closed","feat/token-burn-005"]` → the index row
+ *  {number, state, headRefName}; null when the line does not parse. */
+function prRowOfLine(line) {
+    var row = null;
+    try {
+        row = JSON.parse(line);
+    } catch (eParse) {
+        return null;
+    }
+    if (!Array.isArray(row) || row.length < 3) return null;
+    return { number: row[0], state: row[1], headRefName: row[2] };
+}
+
+/** The full NDJSON stdout → rows, or null when ANY line fails to parse
+ *  (the slice is UNKNOWN — the caller flags listingFailed, never
+ *  fail-closed). Empty output is a COMPLETE-EMPTY row list, not a failure
+ *  (a repo with zero PRs of that state prints nothing through --jq). */
 function parsedPrRows(raw) {
-    var parsed = mcpParse.parseMcp(raw);
-    return Array.isArray(parsed) ? parsed : null;
+    var text = String(raw === null || raw === undefined ? '' : raw);
+    var lines = text.split('\n');
+    var rows = [];
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].replace(/\r$/, '');
+        if (!line) continue;
+        var row = prRowOfLine(line);
+        if (row === null) return null;
+        rows.push(row);
+    }
+    return rows;
+}
+
+/** The command stdout, honoring an EXPLICIT empty string (r4: gh prints
+ *  NOTHING for zero rows through --jq — '' is a complete-empty listing,
+ *  not junk; textOf would stringify the whole result object instead). */
+function commandStdout(execResult) {
+    if (execResult && execResult.output !== undefined && execResult.output !== null) {
+        return String(execResult.output);
+    }
+    if (execResult && execResult.stdout !== undefined && execResult.stdout !== null) {
+        return String(execResult.stdout);
+    }
+    return execResult ? String(execResult) : '';
 }
 
 /** Open + closed PRs indexed by number and head ref (D2: state `closed`
@@ -147,11 +190,11 @@ function parsedPrRows(raw) {
  *  every PR's head ref, and the lifecycle guard reads the open/closed
  *  state). The result carries two JSON-safe flags the lifecycle guard
  *  consumes as ground truth:
- *    listingFailed    — a state listing threw / returned unreadable output:
+ *    listingFailed    — a state listing threw / returned unparseable output:
  *                       the slice is UNKNOWN, open-PR absence proves nothing;
  *    listingTruncated — kept in the flag CONTRACT for future transports,
- *                       never fired by row counts (r3: an unbounded gh
- *                       --paginate call is complete by construction).
+ *                       never fired (r3/r4: an unbounded gh api --paginate
+ *                       call is complete by construction — no row bound).
  *  Either flag makes 'no open family PR' unprovable — entityLifecycle then
  *  treats the entity as ALIVE and the entry surfaces it in
  *  window.keysWithoutLifecycle (never silently closed, M1b). Absent flags
@@ -163,10 +206,10 @@ function fetchPrIndex(cfg) {
     var truncated = false;
     for (var i = 0; i < states.length; i++) {
         try {
-            var rows = parsedPrRows(textOf(cli_execute_command({ command: prListCommand(cfg, states[i]) })));
+            var rows = parsedPrRows(commandStdout(cli_execute_command({ command: prListCommand(cfg, states[i]) })));
             if (rows === null) {
-                failed = true; // unreadable output — the slice is UNKNOWN
-                console.error('token-burn: PR listing (' + states[i] + ') returned unreadable output');
+                failed = true; // unparseable output — the slice is UNKNOWN
+                console.error('token-burn: PR listing (' + states[i] + ') returned unparseable output');
                 continue;
             }
             indexPrs(index, rows);
