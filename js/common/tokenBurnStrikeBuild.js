@@ -41,23 +41,42 @@ function runEvidenceOf(obs) {
     };
 }
 
+/** One observation's run-name key, deduped into sourceKeys (D2/D5). */
+function collectSourceKey(sourceKeys, obs) {
+    if (obs.run && obs.run.key && sourceKeys.indexOf(obs.run.key) === -1) {
+        sourceKeys.push(obs.run.key);
+    }
+}
+
+/** One observation's missing postcondition names (deduped, order kept). */
+function collectMissing(missing, obs) {
+    if (obs.missing && obs.missing.length > 0) {
+        for (var m = 0; m < obs.missing.length; m++) {
+            if (missing.indexOf(obs.missing[m]) === -1) missing.push(obs.missing[m]);
+        }
+    }
+}
+
 /** The strike record in the fixture contract shape (rows/missing merged
- *  across the violating observations, order preserved). */
+ *  across the violating observations, order preserved). `sourceKeys` (D2/D5)
+ *  lists the run-name keys the violating observations came from — the issue
+ *  body names them per section (a family entity's failing legs may span
+ *  gh-N and its member pr-M). Row-built strikes (P4a) pass no observations
+ *  and inherit the entity's member keys. */
 function makeStrike(keyFrame, predicate, legType, violating, cfg) {
     var rows = [];
     var missing = [];
     var runs = [];
+    var sourceKeys = [];
     for (var i = 0; i < violating.length; i++) {
+        collectSourceKey(sourceKeys, violating[i]);
         if (violating[i].row) rows.push(violating[i].row);
-        if (violating[i].missing && violating[i].missing.length > 0) {
-            for (var m = 0; m < violating[i].missing.length; m++) {
-                if (missing.indexOf(violating[i].missing[m]) === -1) missing.push(violating[i].missing[m]);
-            }
-        }
+        collectMissing(missing, violating[i]);
         runs.push(runEvidenceOf(violating[i]));
     }
     return {
         key: keyFrame.key,
+        sourceKeys: sourceKeys.length > 0 ? sourceKeys : (keyFrame.sourceKeys || []).slice(),
         legType: legType,
         predicate: predicate,
         streak: violating.length,

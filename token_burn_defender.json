@@ -39,7 +39,6 @@
         "workflowFile": "ai-teammate.yml",
         "maxKeysPerTick": 25,
         "perPage": 100,
-        "maxRunAgeDays": 7,
         "rowWindowBeforeMinutes": 2,
         "dataBranch": "factory-data",
         "tokensAsset": "agents-tokens.json",

@@ -6,12 +6,17 @@
  * prompt+completion, and no PR / review artifact / commit / row follows
  * ("agent works, tokens burn, result never lands" — including GREEN jobs
  * with zero result). This agent is the deterministic watchdog for that class:
- * every tick it re-derives the per-(key, legType) strike streaks from run
- * history (NO durable state), evaluates P1–P6 (predicates.md §1) with the
- * nine FP guards (§4), and files ONE deliberately-unassigned needs-human
- * issue per burned key with labels token-burn / needs-human / agent:skip /
- * tb:<key> — agent:skip sits in the factory's notLabels, so nothing arms on
- * the issue; only a human can triage it.
+ * every tick it re-derives the per-(ENTITY, legType) strike streaks from run
+ * history (NO durable state, NO calendar lookback — D1), groups runs into
+ * issue+PR FAMILY entities (D2: anchor gh-N + member PRs joined by head
+ * branch, standalone pr-M fallback), windows each legType slice
+ * independently (D3), drops closed entities via the lifecycle guard (D4:
+ * probe failure = alive + surfaced blind-spot), evaluates P1–P6
+ * (predicates.md §1) with the nine FP guards (§4), and files ONE
+ * deliberately-unassigned needs-human issue per burned entity (D5, dedup
+ * label tb:<entityKey>) with labels token-burn / needs-human / agent:skip —
+ * agent:skip sits in the factory's notLabels, so nothing arms on the issue;
+ * only a human can triage it.
  *
  * Job type: JSRunner (machine_sm precedent) — dmtools calls action(params)
  * with the config's params block; there is NO AI CLI, no input folder, no
@@ -74,7 +79,6 @@ var DEFAULT_CONFIG = {
     workflowFile: 'ai-teammate.yml',
     maxKeysPerTick: 25,
     perPage: 100,
-    maxRunAgeDays: 7,
     rowWindowBeforeMinutes: 2,
     dataBranch: 'factory-data',
     tokensAsset: 'agents-tokens.json',
@@ -188,21 +192,28 @@ function writeVerdict(verdict) {
     }
 }
 
-/** The one-line tick summary (window counters + the blind-spot callout). */
+/** The ', label key1,key2' callout for a non-empty list ('' otherwise). */
+function listCallout(list, label) {
+    return list && list.length > 0
+        ? ', ' + label + ' ' + list.join(',')
+        : '';
+}
+
+/** The one-line tick summary (window counters + the blind-spot callouts). */
 function summarizeLine(verdict) {
     return 'Token-burn defender — ' + verdict.repository +
         (verdict.dryRun ? ' [DRY RUN]' : '') +
         ' — runs ' + verdict.window.runsScanned +
-        ', keys ' + verdict.window.keysScanned +
+        ', entities ' + verdict.window.entitiesScanned +
         ', strikes ' + verdict.strikes.length +
         ', filed ' + verdict.filed.length +
         ', duplicates ' + verdict.duplicates.length +
         ', ci-heal-suppressed ' + verdict.suppressedCiHeal.length +
         ', observe-only ' + verdict.observed.length +
+        listCallout(verdict.window.closedEntities, 'closed-skipped') +
         (verdict.planned.length > 0 ? ', would-file ' + verdict.planned.length : '') +
-        (verdict.window.keysWithoutEvidence && verdict.window.keysWithoutEvidence.length > 0
-            ? ', EVIDENCE-BLIND keys ' + verdict.window.keysWithoutEvidence.join(',')
-            : '');
+        listCallout(verdict.window.keysWithoutEvidence, 'EVIDENCE-BLIND keys') +
+        listCallout(verdict.window.keysWithoutLifecycle, 'LIFECYCLE-BLIND keys');
 }
 
 /** One ⚠️ line per strike (predicate, streak, missing postconditions). */
@@ -248,15 +259,20 @@ function keysWithoutEvidenceOf(evidence, frame) {
     return frame.keyList.filter(function (k) { return coveredKeys[k] !== true; });
 }
 
-/** The verdict.window block (what the tick actually looked at). */
-function verdictWindow(cfg, frame, keysWithoutEvidence) {
+/** The verdict.window block (what the tick actually looked at). D6: the
+ *  frame's keys ARE the family entities — entitiesScanned names that, and
+ *  the lifecycle surfaces ride alongside the evidence blind-spot. */
+function verdictWindow(cfg, frame, keysWithoutEvidence, closedEntities, keysWithoutLifecycle) {
     return {
         workflowFile: cfg.workflowFile,
         runsScanned: frame.keyList.reduce(function (sum, k) {
             return sum + frame.keys[k].runs.length;
         }, 0),
-        keysScanned: frame.keyList.length,
+        entitiesScanned: frame.keyList.length,
+        keysScanned: frame.keyList.length, // legacy alias (keys ARE entities)
         keysWithoutEvidence: keysWithoutEvidence,
+        keysWithoutLifecycle: keysWithoutLifecycle,
+        closedEntities: closedEntities,
         maxKeysPerTick: cfg.maxKeysPerTick,
         evalWindowRuns: cfg.evalWindowRuns,
         graceMinutes: cfg.graceMinutes,
@@ -265,8 +281,36 @@ function verdictWindow(cfg, frame, keysWithoutEvidence) {
 }
 
 /**
+ * The D4 lifecycle gate: probe every entity, DROP the closed ones from the
+ * frame (they never flag), and report the two blind lists — probe failures
+ * stay ALIVE and surface in keysWithoutLifecycle, closed entities surface
+ * in closedEntities (both verbatim in the verdict).
+ */
+function lifecycleGate(frame, prIndex, io, cfg) {
+    var closed = [];
+    var blind = [];
+    var kept = [];
+    for (var i = 0; i < frame.keyList.length; i++) {
+        var key = frame.keyList[i];
+        var keyFrame = frame.keys[key];
+        var issueState = keyFrame.kind === 'issue'
+            ? io.fetchIssueState(cfg, keyFrame.number) : null;
+        var lifecycle = tokenBurnEval.entityLifecycle(keyFrame, prIndex, issueState, cfg);
+        if (lifecycle.probeFailed) blind.push(key);
+        if (lifecycle.closed) {
+            closed.push(key);
+            delete frame.keys[key];
+            continue;
+        }
+        kept.push(key);
+    }
+    frame.keyList = kept;
+    return { closed: closed, blind: blind };
+}
+
+/**
  * One defender tick: probe (runs × token rows × postconditions → strikes)
- * then react (unassigned needs-human issue per burned key). Returns the
+ * then react (unassigned needs-human issue per burned ENTITY). Returns the
  * verdict object (also written to outputs/token_burn_defender_result.json).
  */
 function action(params) {
@@ -295,8 +339,13 @@ function action(params) {
         return rowsUnavailableResult(cfg);
     }
 
-    var frame = tokenBurnEval.buildFrame({ runs: rawRuns, rowsMap: rowsMap, cfg: cfg, nowMs: nowMs });
-    var evidence = io.gatherEvidence(cfg, frame.keyList.map(function (k) { return frame.keys[k]; }));
+    var prIndex = io.fetchPrIndex(cfg);
+    var frame = tokenBurnEval.buildFrame({
+        runs: rawRuns, rowsMap: rowsMap, cfg: cfg, nowMs: nowMs, prIndex: prIndex });
+    // D4 lifecycle guard BEFORE evidence/probes: closed entities never flag
+    // and never burn evidence calls; probe failures stay alive + surfaced.
+    var lifecycle = lifecycleGate(frame, prIndex, io, cfg);
+    var evidence = io.gatherEvidence(cfg, frame.keyList.map(function (k) { return frame.keys[k]; }), prIndex);
     var strikes = tokenBurnPredicates.findStrikes(frame, evidence, cfg);
     var reaction = tokenBurnReaction.fileIssues(strikes, cfg, io, nowMs);
 
@@ -305,7 +354,8 @@ function action(params) {
         dryRun: cfg.dryRun === true,
         repository: cfg.repository,
         generatedAt: new Date(nowMs).toISOString(),
-        window: verdictWindow(cfg, frame, keysWithoutEvidenceOf(evidence, frame)),
+        window: verdictWindow(cfg, frame, keysWithoutEvidenceOf(evidence, frame),
+            lifecycle.closed, lifecycle.blind),
         strikes: strikes,
         filed: reaction.filed,
         duplicates: reaction.duplicates,

@@ -4,7 +4,12 @@
  * Every snake_case bridge call the defender makes lives here: workflow-run
  * listing, the factory-data token-row read (one gh Contents probe via
  * cli_execute_command — the data branch never exists in local clones),
- * PR index, issue labels, PR reviews, issue/PR comments, branch commits,
+ * the PR index (open + closed, via `gh api --paginate` NDJSON on
+ * cli_execute_command — r4: `gh pr list` has no --paginate flag and the
+ * github_list_prs MCP tool ignores the page param, so neither transport
+ * could list past the first page/bound; family resolution needs every head
+ * ref and the lifecycle guard reads the state), the anchor issue-state probe
+ * (D4 — null on failure = ALIVE + surfaced blind-spot), issue labels, PR reviews, issue/PR comments, branch commits,
  * the tb:/wf: dedup search and the needs-human issue creation (create →
  * add labels, ciAnalystPost flow; `github_assign_issue` is NEVER called —
  * the reaction files deliberately unassigned issues).
@@ -116,39 +121,142 @@ function indexPrs(index, list) {
     }
 }
 
-/** Open + merged PRs indexed by number and head ref (two listings, once). */
+/** The gh CLI command for one state's PR listing (rework r5 quoting):
+ *  `gh pr list` has NO --paginate flag (CI run 47034433657, 'unknown
+ *  flag'), and the r4 composed string was not shell-safe: dmtools
+ *  cli_execute_command runs through /bin/sh, and the UNQUOTED `&` inside
+ *  `pulls?state=open&per_page=100` backgrounded the gh command — sh then
+ *  tried to execute `--jq` as a command (exit 127, run 47035616957). BOTH
+ *  the URL and the jq program are single-quoted; owner/repo/state/perPage
+ *  are config strings without quotes (safe to interpolate), and the jq
+ *  program contains no single quotes. gh api DOES support --paginate
+ *  (verified live: it concatenated the polygon's 100+8 closed pages) and
+ *  fetches EVERY page, all-or-throw — a successful call is a COMPLETE
+ *  listing by construction. Output is NDJSON via --jq (one line per PR;
+ *  --slurp is rejected with --jq, do not add it). per_page reuses
+ *  cfg.perPage (default 100). */
+function prListCommand(cfg, state) {
+    var perPage = cfg && cfg.perPage;
+    if (typeof perPage !== 'number' || perPage <= 0) perPage = 100;
+    return 'gh api --paginate ' +
+        "'repos/" + repoOwner(cfg) + '/' + repoName(cfg) +
+        '/pulls?state=' + state + '&per_page=' + perPage + "'" +
+        " --jq '.[] | [.number, .state, .head.ref] | @json'";
+}
+
+/** One NDJSON line `[162,"closed","feat/token-burn-005"]` → the index row
+ *  {number, state, headRefName}; null when the line does not parse. */
+function prRowOfLine(line) {
+    var row = null;
+    try {
+        row = JSON.parse(line);
+    } catch (eParse) {
+        return null;
+    }
+    if (!Array.isArray(row) || row.length < 3) return null;
+    return { number: row[0], state: row[1], headRefName: row[2] };
+}
+
+/** The full NDJSON stdout → rows, or null when ANY line fails to parse
+ *  (the slice is UNKNOWN — the caller flags listingFailed, never
+ *  fail-closed). Empty output is a COMPLETE-EMPTY row list, not a failure
+ *  (a repo with zero PRs of that state prints nothing through --jq). */
+function parsedPrRows(raw) {
+    var text = String(raw === null || raw === undefined ? '' : raw);
+    var lines = text.split('\n');
+    var rows = [];
+    for (var i = 0; i < lines.length; i++) {
+        var line = lines[i].replace(/\r$/, '');
+        if (!line) continue;
+        var row = prRowOfLine(line);
+        if (row === null) return null;
+        rows.push(row);
+    }
+    return rows;
+}
+
+/** The first of `fields` present (not undefined/null) on the exec result,
+ *  stringified — null when none is ('' IS a valid present value: r4, gh
+ *  prints NOTHING for zero rows through --jq). */
+function presentFieldOf(execResult, fields) {
+    if (!execResult) return null;
+    for (var i = 0; i < fields.length; i++) {
+        var v = execResult[fields[i]];
+        if (v !== undefined && v !== null) return String(v);
+    }
+    return null;
+}
+
+/** The command stdout, honoring an EXPLICIT empty string (r4: gh prints
+ *  NOTHING for zero rows through --jq — '' is a complete-empty listing,
+ *  not junk; textOf would stringify the whole result object instead).
+ *  Explicit `output` wins over `stdout`; a bare result stringifies. */
+function commandStdout(execResult) {
+    var out = presentFieldOf(execResult, ['output', 'stdout']);
+    if (out !== null) return out;
+    return execResult ? String(execResult) : '';
+}
+
+/** Open + closed PRs indexed by number and head ref (D2: state `closed`
+ *  includes merged AND closed-without-merge — the family resolution needs
+ *  every PR's head ref, and the lifecycle guard reads the open/closed
+ *  state). The result carries two JSON-safe flags the lifecycle guard
+ *  consumes as ground truth:
+ *    listingFailed    — a state listing threw / returned unparseable output:
+ *                       the slice is UNKNOWN, open-PR absence proves nothing;
+ *    listingTruncated — kept in the flag CONTRACT for future transports,
+ *                       never fired (r3/r4: an unbounded gh api --paginate
+ *                       call is complete by construction — no row bound).
+ *  Either flag makes 'no open family PR' unprovable — entityLifecycle then
+ *  treats the entity as ALIVE and the entry surfaces it in
+ *  window.keysWithoutLifecycle (never silently closed, M1b). Absent flags
+ *  (hand-built test indexes) mean a complete, trusted index. */
 function fetchPrIndex(cfg) {
     var index = { byNumber: {}, byHead: {} };
-    var states = ['open', 'merged'];
+    var states = ['open', 'closed'];
+    var failed = false;
+    var truncated = false;
     for (var i = 0; i < states.length; i++) {
         try {
-            var parsed = mcpParse.parseMcp(github_list_prs({
-                workspace: repoOwner(cfg),
-                repository: repoName(cfg),
-                state: states[i]
-            }));
-            indexPrs(index, asList(parsed));
+            var rows = parsedPrRows(commandStdout(cli_execute_command({ command: prListCommand(cfg, states[i]) })));
+            if (rows === null) {
+                failed = true; // unparseable output — the slice is UNKNOWN
+                console.error('token-burn: PR listing (' + states[i] + ') returned unparseable output');
+                continue;
+            }
+            indexPrs(index, rows);
         } catch (e) {
+            failed = true; // this state's slice is unknown — never fail-closed
             console.error('token-burn: PR listing (' + states[i] + ') failed (' + e + ')');
         }
     }
+    index.listingFailed = failed;
+    index.listingTruncated = truncated;
     return index;
 }
 
 // ── issue labels / reviews / comments / commits ──────────────────────────────
 
-/** Issue labels by name (the bridge returns the error BODY on 404 — guard
- * with the `message` check, same as sm githubSource gh-601). */
+/** The anchor issue's parsed payload, or null on error-body / shape miss
+ *  (the bridge returns the error BODY on 404 — guard with the `message`
+ *  check, same as sm githubSource gh-601). Throws on transport failure —
+ *  the caller owns its catch and its log wording. */
+function parsedIssuePayload(cfg, number) {
+    var res = github_get_issue({
+        workspace: repoOwner(cfg),
+        repository: repoName(cfg),
+        issueNumber: number
+    });
+    var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
+    if (!obj || typeof obj !== 'object' || obj.message) return null;
+    return obj;
+}
+
+/** Issue labels by name ([] when the read fails). */
 function fetchIssueLabels(cfg, number) {
     try {
-        var res = github_get_issue({
-            workspace: repoOwner(cfg),
-            repository: repoName(cfg),
-            issueNumber: number
-        });
-        var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
-        if (!obj || typeof obj !== 'object' || obj.message) return [];
-        return Array.isArray(obj.labels) ? obj.labels : [];
+        var obj = parsedIssuePayload(cfg, number);
+        return obj ? (Array.isArray(obj.labels) ? obj.labels : []) : [];
     } catch (e) {
         console.error('token-burn: label read failed for #' + number + ' (' + e + ')');
         return [];
@@ -166,6 +274,21 @@ function fetchReviews(cfg, prNumber) {
     } catch (e) {
         console.error('token-burn: review read failed for PR #' + prNumber + ' (' + e + ')');
         return [];
+    }
+}
+
+/** The anchor issue's lifecycle state ('open' | 'closed'), or null on ANY
+ *  probe failure (transport error, error body, absent state — D4). The
+ *  defender treats null as ALIVE (flagging stays possible) and surfaces the
+ *  entity in the tick's lifecycle-blind list — never silently blind. */
+function fetchIssueState(cfg, number) {
+    try {
+        var obj = parsedIssuePayload(cfg, number);
+        if (!obj) return null;
+        return obj.state ? String(obj.state).toLowerCase() : null;
+    } catch (e) {
+        console.error('token-burn: issue-state probe failed for #' + number + ' (' + e + ')');
+        return null;
     }
 }
 
@@ -339,15 +462,18 @@ function labelAnchor(cfg, anchorNumber, labels) {
 // ── evidence orchestration ───────────────────────────────────────────────────
 
 /**
- * Gather the landing-evidence map for the frame's keys (bounded by
- * maxKeysPerTick). Shape (consumed by tokenBurnPredicates):
+ * Gather the landing-evidence map for the frame's entities (bounded by
+ * maxKeysPerTick). `prIndex` is the ALREADY-FETCHED PR index (the entry
+ * fetched it for family resolution — reusing it avoids a third listing);
+ * omit it and the index is fetched here (call-site parity).
+ * Shape (consumed by tokenBurnPredicates):
  *   { prs: {byNumber, byHead}, labels: {<n>: [...]},
  *     reviews: {<n>: [...]}, comments: {<n>: [...]},
  *     commits: {<branch>: [{sha, date, message}]} }
  */
-function gatherEvidence(cfg, keyList) {
+function gatherEvidence(cfg, keyList, prIndex) {
     var evidence = {
-        prs: fetchPrIndex(cfg),
+        prs: prIndex || fetchPrIndex(cfg),
         labels: {},
         reviews: {},
         comments: {},
@@ -361,7 +487,14 @@ function gatherEvidence(cfg, keyList) {
         // (hand-built evidence) means "everything covered".
         coveredKeys: {}
     };
-    var cap = (cfg && cfg.maxKeysPerTick) || 25;
+    probeKeysWithinCap(evidence, cfg, keyList, (cfg && cfg.maxKeysPerTick) || 25);
+    return evidence;
+}
+
+/** The covered-key probes: the first `cap` keyFrames with a resolvable
+ *  number get their landing evidence probed (MAJOR-1: keys beyond the cap
+ *  are NOT covered — findStrikes skips their landing predicates). */
+function probeKeysWithinCap(evidence, cfg, keyList, cap) {
     var keys = Array.isArray(keyList) ? keyList : [];
     for (var i = 0; i < keys.length && i < cap; i++) {
         var keyFrame = keys[i];
@@ -369,7 +502,6 @@ function gatherEvidence(cfg, keyList) {
         evidence.coveredKeys[keyFrame.key] = true;
         probeKeyEvidence(evidence, cfg, keyFrame);
     }
-    return evidence;
 }
 
 /** Per-key landing probes: labels, comments, review objects and branch
@@ -382,12 +514,44 @@ function memoFetch(map, key, fetch) {
     if (map[key] === undefined) map[key] = fetch();
 }
 
+/** The family dev branch for one config (r2 FINDING 1): devBranchPrefix is
+ *  the ONE prefix knob — the family join, the review targets, the merged
+ *  anchor and the branch-commit probes all derive from it. */
+function familyBranch(cfg, n) {
+    return String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + n;
+}
+
 /** The PR numbers whose review objects are landing evidence for one key:
  *  pr-N keys review their own PR; gh-N keys review the dev PR the factory
- *  opened (head ai/gh-N). */
-function reviewNumbersFor(keyFrame, evidence, n) {
+ *  opened (head devBranchPrefix + N). */
+function reviewNumbersFor(keyFrame, evidence, n, cfg) {
     if (keyFrame.kind === 'pr') return [n];
-    return (evidence.prs.byHead['ai/gh-' + n] || []).map(function (p) { return p.number; });
+    return (evidence.prs.byHead[familyBranch(cfg, n)] || []).map(function (p) { return p.number; });
+}
+
+/** The family's MEMBER PR conversation numbers (r2 FINDING 2): the pr-M
+ *  source keys other than the entity's own number — PR-titled runs may
+ *  post their verdict comments on the PR conversation, so those threads
+ *  are landing-evidence surfaces too. */
+function memberPrNumbers(keyFrame, n) {
+    var keys = keyFrame.sourceKeys || [];
+    var numbers = [];
+    for (var i = 0; i < keys.length; i++) {
+        var m = /^pr-(\d+)$/.exec(String(keys[i]));
+        if (m && parseInt(m[1], 10) !== n) numbers.push(parseInt(m[1], 10));
+    }
+    return numbers;
+}
+
+/** Probe the member PR conversations' comments (r2 FINDING 2): the marker-
+ *  comment landing probe unions the anchor issue AND the member threads. */
+function probeMemberComments(evidence, cfg, keyFrame, n) {
+    var members = memberPrNumbers(keyFrame, n);
+    for (var i = 0; i < members.length; i++) {
+        memoFetch(evidence.comments, String(members[i]), function () {
+            return fetchComments(cfg, members[i]);
+        });
+    }
 }
 
 /** Per-key landing probes: labels, comments, review objects and branch
@@ -397,13 +561,14 @@ function probeKeyEvidence(evidence, cfg, keyFrame) {
     var n = keyFrame.number;
     memoFetch(evidence.labels, String(n), function () { return fetchIssueLabels(cfg, n); });
     memoFetch(evidence.comments, String(n), function () { return fetchComments(cfg, n); });
-    var reviewNumbers = reviewNumbersFor(keyFrame, evidence, n);
+    probeMemberComments(evidence, cfg, keyFrame, n);
+    var reviewNumbers = reviewNumbersFor(keyFrame, evidence, n, cfg);
     for (var r = 0; r < reviewNumbers.length; r++) {
         memoFetch(evidence.reviews, String(reviewNumbers[r]), function () {
             return fetchReviews(cfg, reviewNumbers[r]);
         });
     }
-    var branch = keyFrame.kind === 'pr' ? null : 'ai/gh-' + n;
+    var branch = keyFrame.kind === 'pr' ? null : familyBranch(cfg, n);
     if (branch) memoFetch(evidence.commits, branch, function () { return fetchBranchCommits(cfg, branch); });
 }
 
@@ -414,6 +579,7 @@ function defaultIo() {
         listRuns: function (cfg) { return listRuns(cfg); },
         fetchTokenRows: function (cfg) { return fetchTokenRows(cfg); },
         fetchPrIndex: function (cfg) { return fetchPrIndex(cfg); },
+        fetchIssueState: function (cfg, n) { return fetchIssueState(cfg, n); },
         fetchIssueLabels: function (cfg, n) { return fetchIssueLabels(cfg, n); },
         fetchReviews: function (cfg, n) { return fetchReviews(cfg, n); },
         fetchComments: function (cfg, n) { return fetchComments(cfg, n); },
@@ -422,7 +588,7 @@ function defaultIo() {
         searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
         labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
-        gatherEvidence: function (cfg, keyList) { return gatherEvidence(cfg, keyList); }
+        gatherEvidence: function (cfg, keyList, prIndex) { return gatherEvidence(cfg, keyList, prIndex); }
     };
 }
 
@@ -434,6 +600,7 @@ if (typeof module !== 'undefined' && module.exports) {
         listRuns: listRuns,
         fetchTokenRows: fetchTokenRows,
         fetchPrIndex: fetchPrIndex,
+        fetchIssueState: fetchIssueState,
         fetchIssueLabels: fetchIssueLabels,
         fetchReviews: fetchReviews,
         fetchComments: fetchComments,

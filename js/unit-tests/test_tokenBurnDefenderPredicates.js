@@ -33,7 +33,6 @@ function cfgOf(overrides) {
         workflowFile: 'ai-teammate.yml',
         maxKeysPerTick: 25,
         perPage: 100,
-        maxRunAgeDays: 7,
         rowWindowBeforeMinutes: 2,
         verdictCommentMarkers: ['Automated PR Review Completed'],
         devBranchPrefix: 'ai/gh-',
@@ -747,6 +746,111 @@ suite('drill night — pr-156 P5/P6 clearance is deterministic', function() {
     });
 });
 
+// ── PR #1576 r2 — FINDING 1 (one prefix knob) + FINDING 2 (marker union) ────
+
+suite('landing evidence — cfg prefix + marker-comment union (PR #1576 r2)', function() {
+
+    function familyFrame() {
+        return { key: 'gh-123', kind: 'issue', number: 123,
+            sourceKeys: ['gh-123', 'pr-500'], rows: [], runs: [] };
+    }
+
+    function obs(startedMin) {
+        return { startedMs: Date.parse(iso(startedMin)),
+            endedMs: Date.parse(iso(startedMin + 10)),
+            row: { leg: 'review', at: iso(startedMin + 11), requests: 10 } };
+    }
+
+    function cfgOfPrefix(prefix) {
+        return { devBranchPrefix: prefix || 'ai/gh-', graceMinutes: 15,
+            verdictCommentMarkers: ['Automated PR Review Completed'] };
+    }
+
+    test('FINDING 1: review objects on team/gh-N head are landing evidence under a custom prefix', function() {
+        var evidence = { prs: { byNumber: {}, byHead: {
+                'team/gh-123': [pr(77, 'team/gh-123', 'OPEN')] } },
+            reviews: { '77': [review('COMMENTED', -45)] },
+            comments: {}, labels: {}, commits: {} };
+        var ctxEvidence = Object.assign({}, evidence);
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), ctxEvidence,
+            cfgOfPrefix('team/gh-'));
+        assert.equal(result.landed, true, 'the review object on PR 77 (head team/gh-123) lands the leg');
+        assert.equal(result.missing.join(' ').indexOf('no review object') === -1, true,
+            'no false "no review object" postcondition under the custom prefix');
+    });
+
+    test('FINDING 1: a MERGED team/gh-N PR is the landing-history anchor under a custom prefix', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: { 'team/gh-123': [pr(77, 'team/gh-123', 'MERGED', -40)] } },
+            reviews: {}, comments: {}, labels: {}, commits: {}
+        }, cfgOfPrefix('team/gh-'));
+        assert.equal(result.missing.join(' ').indexOf('PR not merged yet') === -1, true,
+            'keyPrs honors cfg.devBranchPrefix (the old code looked at ai/gh-123 and saw nothing)');
+    });
+
+    test('FINDING 2: a verdict marker on the MEMBER PR thread lands the leg (no issue marker)', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '123': [], '500': [comment('## 🔍 Automated PR Review Completed\n✅ APPROVED', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.landed, true, 'union semantics: found on the member PR conversation = landed');
+        assert.equal(result.missing.join(' ').indexOf('no verdict comment') === -1, true);
+    });
+
+    test('FINDING 2: a verdict marker on the ANCHOR ISSUE lands the leg (no PR thread)', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '123': [comment('## Automated PR Review Completed', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.landed, true, 'the anchor-issue surface still works');
+    });
+
+    test('FINDING 2: marker on NEITHER surface keeps the postcondition missing', function() {
+        var result = predicates.landingEvidence('review', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} }, reviews: {},
+            comments: { '123': [], '500': [comment('chatter without the marker', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.landed, false);
+        assert.ok(result.missing.join(' ').indexOf('no verdict comment') !== -1,
+            'non-marker chatter is not landing evidence on any surface');
+    });
+
+    test('FINDING 2: the rework leg unions the surfaces too', function() {
+        var result = predicates.landingEvidence('rework', familyFrame(), obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '500': [comment('## Automated PR Review Completed', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.equal(result.missing.join(' ').indexOf('no cycle-closing verdict comment') === -1, true,
+            'the cycle-closing marker on the member PR thread lands the rework leg');
+    });
+
+    test('FINDING 2: a standalone pr entity still probes its own PR-as-issue thread', function() {
+        var standalone = { key: 'pr-45', kind: 'pr', number: 45, sourceKeys: ['pr-45'], rows: [], runs: [] };
+        var result = predicates.landingEvidence('review', standalone, obs(-60), {
+            prs: { byNumber: {}, byHead: {} }, reviews: {},
+            comments: { '45': [comment('chatter without the marker', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.ok(result.missing.join(' ').indexOf('no review object') !== -1,
+            'no formal review object → still missing');
+        var landed = predicates.landingEvidence('review', standalone, obs(-60), {
+            prs: { byNumber: {}, byHead: {} },
+            reviews: {},
+            comments: { '45': [comment('## Automated PR Review Completed', -45)] },
+            labels: {}, commits: {}
+        }, cfgOfPrefix());
+        assert.ok(landed.missing.join(' ').indexOf('no verdict comment') === -1,
+            'the marker on the PR thread (ticket 45) lands a standalone pr leg');
+    });
+});
+
 // ── the nine §4 FP guards, end-to-end ───────────────────────────────────────
 
 suite('FP guards §4 — each row pinned by a probe-level test', function() {
@@ -812,5 +916,51 @@ suite('FP guards §4 — each row pinned by a probe-level test', function() {
 
     test('guard 3 (ci-heal-owned reds) is enforced at reaction level (see reaction suite)', function() {
         assert.ok(true, 'covered by test_tokenBurnDefenderReaction: P6 + open wf:<file> issue → suppressed');
+    });
+});
+
+// ── acceptance (b) — per-type windows at the strike level ───────────────────
+
+suite('per-type windows (D3) — a type\'s streak survives another type\'s flood', function() {
+
+    /** The live dilution case: one entity with 14 dev legs (NEWEST grid,
+     *  -300 min onward) and 14 review legs (OLD grid, -3000 min onward) —
+     *  the grids sit far apart so each run joins only its own type's rows.
+     *  evalWindowRuns 10. Discriminator layout, deliberately: the OLD mixed
+     *  trim kept the newest 10 runs OVERALL — which are all DEV legs here —
+     *  so P1 would still fire on old code; what the old trim SILENTLY
+     *  EMPTIED is the review slice (no P2 at all). The discriminating
+     *  assertions are therefore the P2-independence check below and the
+     *  eval-level 20 = 10 dev + 10 review assertions
+     *  (test_tokenBurnDefenderEval.js, 'a dev streak survives a review
+     *  flood'), not the P1 assertion. */
+    function dilutionTick() {
+        var runs = [];
+        var rows = [];
+        for (var i = 0; i < 14; i++) {
+            runs.push(run(100 + i, 'gh-123', 'dev', 'success', -300 + i * 4, -298 + i * 4));
+            runs.push(run(200 + i, 'gh-123', 'review', 'success', -3000 + i * 4, -2998 + i * 4));
+            rows.push(row('dev', -297 + i * 4));
+            rows.push(row('review', -2997 + i * 4));
+        }
+        return { runs: runs, rowsMap: { 'issue-123': rows } };
+    }
+
+    test('P1 fires on the newest dev streak even under a review flood', function() {
+        var fixture = dilutionTick();
+        var strikes = strikesOf(fixture.runs, fixture.rowsMap, {}, { evalWindowRuns: 10 });
+        var p1 = strikes.filter(function (s) { return s.predicate === 'P1'; });
+        assert.equal(p1.length, 1, 'the dev streak evidence survived the review flood');
+        assert.equal(p1[0].streak, 10, 'the full per-type window of dev violations');
+        assert.equal(p1[0].legType, 'dev');
+    });
+
+    test('P2 fires on its own (older) review slice — the old mixed trim emptied it', function() {
+        var fixture = dilutionTick();
+        var strikes = strikesOf(fixture.runs, fixture.rowsMap, {}, { evalWindowRuns: 10 });
+        var p2 = strikes.filter(function (s) { return s.predicate === 'P2'; });
+        assert.equal(p2.length, 1, 'P2 on its own review slice');
+        assert.equal(p2[0].legType, 'review');
+        assert.equal(p2[0].streak, 10);
     });
 });

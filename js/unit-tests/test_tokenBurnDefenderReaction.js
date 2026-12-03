@@ -148,6 +148,24 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
             'title comes from the primary strike');
     });
 
+    test('mixed-type strikes (dev+rework) file exactly ONE issue listing both (D5)', function() {
+        var h = ioOf({});
+        var result = reaction.fileIssues(
+            [strike('gh-123', 'P1', 'dev', { sourceKeys: ['gh-123'] }),
+             strike('gh-123', 'P3', 'rework', { sourceKeys: ['gh-123', 'pr-500'],
+                 missingPostconditions: ['no commits on ai/gh-123 in run window'] })],
+            cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'NEVER one issue per failing type');
+        assert.equal(h.calls.creates.length, 1);
+        assert.contains(h.calls.creates[0].body, '### P1');
+        assert.contains(h.calls.creates[0].body, '### P3');
+        assert.contains(h.calls.creates[0].body, '- source keys: gh-123, pr-500',
+            'each section names the run-name keys its evidence came from');
+        assert.deepEqual(h.calls.creates[0].labels,
+            ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123'],
+            'the dedup label is the ENTITY key (tb:<entityKey>)');
+    });
+
     test('different keys file separate issues', function() {
         var h = ioOf({});
         var result = reaction.fileIssues(
@@ -220,6 +238,26 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
         assert.deepEqual(h.calls.searches, ['tb:gh-123']);
         assert.equal(h.calls.creates.length, 1, 'green burn files even when ci-heal owns a red issue');
+    });
+
+    test('r2 FINDING 3: an open tb:pr-M label from an earlier round suppresses the tb:gh-N filing', function() {
+        var h = ioOf({ 'tb:gh-123': [], 'tb:pr-500': [{ number: 31, title: '[token-burn] pr-500 …' }] });
+        var strikes = [strike('gh-123', 'P1', 'dev', { sourceKeys: ['gh-123', 'pr-500'] })];
+        var result = reaction.fileIssues(strikes, cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 0, 'the member label suppresses the entity filing');
+        assert.equal(result.duplicates.length, 1);
+        assert.equal(result.duplicates[0].existingIssue, 31);
+        assert.equal(result.duplicates[0].matchedBy, 'tb:pr-500', 'the via names the member label');
+        assert.deepEqual(h.calls.searches, ['tb:gh-123', 'tb:pr-500'],
+            'the entity label first, then the member labels');
+        assert.equal(h.calls.creates.length, 0);
+        assert.deepEqual(h.calls.anchors, [], 'duplicates never stamp the anchor');
+    });
+
+    test('r2 FINDING 3: strikes without member sourceKeys search only the entity label', function() {
+        var h = ioOf({});
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.deepEqual(h.calls.searches, ['tb:gh-123'], 'no member labels, no extra searches');
     });
 
     test('empty tb: search result proceeds to creation', function() {
@@ -323,10 +361,14 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         assert.equal(result.filed[0].anchorLabelError, null);
     });
 
-    test('pr-N keys anchor on the PR (labels ride the issues API)', function() {
+    test('standalone pr-N entities have NO anchor issue to stamp (D5: skip + note)', function() {
         var h = ioOf({});
-        reaction.fileIssues([strike('pr-45', 'P3', 'rework')], cfgOf({}), h.io, NOW);
-        assert.deepEqual(h.calls.anchors, [{ number: 45, labels: ['agent:skip'] }]);
+        var result = reaction.fileIssues([strike('pr-45', 'P3', 'rework')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1, 'the reaction issue still files');
+        assert.deepEqual(h.calls.anchors, [], 'nothing to stamp — a PR is not the leg gate\'s anchor');
+        assert.equal(result.filed[0].anchorNumber, null);
+        assert.equal(result.filed[0].anchorLabeled, false);
+        assert.contains(result.filed[0].anchorNote, 'standalone pr entity');
     });
 
     test('dryRun stamps neither the reaction issue nor the anchor', function() {
@@ -386,9 +428,9 @@ suite('tokenBurnReaction — filing via the io adapter', function() {
         assert.deepEqual(h.calls.anchors, [], 'opt-out respected');
     });
 
-    test('anchorNumberFromKey parses gh-N and pr-N, rejects junk', function() {
+    test('anchorNumberFromKey parses the gh-N anchor only (D5: pr-N → null)', function() {
         assert.equal(reaction.anchorNumberFromKey('gh-154'), 154);
-        assert.equal(reaction.anchorNumberFromKey('pr-45'), 45);
+        assert.equal(reaction.anchorNumberFromKey('pr-45'), null, 'a standalone PR entity has no issue to stamp');
         assert.equal(reaction.anchorNumberFromKey('weird-9'), null);
         assert.equal(reaction.anchorNumberFromKey(null), null);
     });

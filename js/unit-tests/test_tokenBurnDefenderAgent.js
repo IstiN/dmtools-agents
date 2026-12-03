@@ -87,7 +87,9 @@ function burningTickData() {
             run(1, 'gh-123', 'dev', 'success', -120, -110),
             run(2, 'gh-123', 'dev', 'success', -60, -50)
         ],
-        rowsMap: { 'issue-123': [row('dev', -109), row('dev', -49)] }
+        rowsMap: { 'issue-123': [row('dev', -109), row('dev', -49)] },
+        prIndex: { byNumber: {}, byHead: {} },
+        issueStates: { '123': 'open' }
     };
 }
 
@@ -102,12 +104,26 @@ function ioOverrides(recorded, overrides) {
             recorded.tokenFetches = (recorded.tokenFetches || 0) + 1;
             return data.rowsMap;
         },
+        fetchPrIndex: function (cfg) {
+            recorded.prIndexFetches = (recorded.prIndexFetches || 0) + 1;
+            return data.prIndex;
+        },
+        fetchIssueState: function (cfg, number) {
+            recorded.issueProbes = (recorded.issueProbes || 0) + 1;
+            recorded.probedNumbers = (recorded.probedNumbers || []);
+            recorded.probedNumbers.push(number);
+            return data.issueStates[String(number)] || null;
+        },
         gatherEvidence: function (cfg, keyFrames) {
             recorded.evidenceKeys = (keyFrames || []).map(function (k) { return k.key; });
             return { prs: { byNumber: {}, byHead: {} }, labels: {}, reviews: {}, comments: {}, commits: {} };
         },
         searchOpenIssuesByLabel: function (cfg, label) {
             recorded.searches.push(label);
+            return [];
+        },
+        searchOpenIssuesByTitle: function (cfg, title) {
+            recorded.titleSearches.push(title);
             return [];
         },
         createIssue: function (cfg, args) {
@@ -240,7 +256,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('probe + reaction file the needs-human issue with the contract labels', function() {
-        var recorded = { searches: [], creates: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -262,7 +278,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('dryRun via customParams — no create, planned recorded', function() {
-        var recorded = { searches: [], creates: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -277,7 +293,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('observeOnly strike never reaches createIssue', function() {
-        var recorded = { searches: [], creates: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -290,7 +306,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('landing evidence present → no strike, no io writes', function() {
-        var recorded = { searches: [], creates: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -310,7 +326,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('MAJOR-1: an uncovered key gets no landing strike and shows in the verdict', function() {
-        var recorded = { searches: [], creates: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -329,7 +345,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('MAJOR-1: a covered key still strikes normally', function() {
-        var recorded = { searches: [], creates: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -363,7 +379,7 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('action stamps the anchor in the real file path (ioOverrides chain)', function() {
-        var recorded = { searches: [], creates: [], anchors: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -374,6 +390,283 @@ suite('tokenBurnDefender — action flow', function() {
         assert.deepEqual(recorded.anchors, [{ number: 123, labels: ['agent:skip'] }]);
         assert.equal(result.filed[0].anchorLabeled, true);
         assert.equal(result.filed[0].anchorNumber, 123);
+    });
+});
+
+// ── D2/D4/D5 — family entities, lifecycle gate, one issue per entity ────────
+
+suite('tokenBurnDefender — family entities + lifecycle (D2/D4/D5)', function() {
+
+    function leg(id, key, legType, startMin, endMin, headBranch) {
+        var r = run(id, key, legType, 'success', startMin, endMin);
+        r.headBranch = headBranch || null;
+        return r;
+    }
+
+    function burningRow(leg, atMin) {
+        return row(leg, atMin, 70);
+    }
+
+    /** io whose fixture is fully injectable (family + lifecycle shapes). */
+    function dataIo(recorded, data, overrides) {
+        var base = {
+            listRuns: function () { return data.runs; },
+            fetchTokenRows: function () { return data.rowsMap; },
+            fetchPrIndex: function () {
+                recorded.prIndexFetches = (recorded.prIndexFetches || 0) + 1;
+                return data.prIndex || { byNumber: {}, byHead: {} };
+            },
+            fetchIssueState: function (cfg, number) {
+                return (data.issueStates || {})[String(number)] || null;
+            },
+            gatherEvidence: function (cfg, keyFrames) {
+                recorded.evidenceKeys = (keyFrames || []).map(function (k) { return k.key; });
+                return { prs: { byNumber: {}, byHead: {} }, labels: {}, reviews: {},
+                    comments: {}, commits: {} };
+            },
+            searchOpenIssuesByLabel: function (cfg, label) {
+                recorded.searches.push(label);
+                return (data.openByLabel && data.openByLabel[label]) || [];
+            },
+            searchOpenIssuesByTitle: function (cfg, title) { recorded.titleSearches.push(title); return []; },
+            createIssue: function (cfg, args) {
+                recorded.creates.push(args);
+                return { number: 42, url: 'https://example.com/acme/acme-org/issues/42' };
+            },
+            labelAnchor: function (cfg, anchorNumber, labels) {
+                recorded.anchors.push({ number: anchorNumber, labels: labels });
+                return null;
+            }
+        };
+        for (var k in (overrides || {})) {
+            if (overrides.hasOwnProperty(k)) base[k] = overrides[k];
+        }
+        return base;
+    }
+
+    function tickWith(recorded, data, overrides) {
+        var e = makeEntry({});
+        return e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: dataIo(recorded, data, overrides)
+        }));
+    }
+
+    test('(a) a pr-M leg joins the gh-N family; exactly one entity is probed and filed', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [
+                leg(1, 'gh-123', 'dev', -240, -230),
+                leg(2, 'gh-123', 'dev', -120, -110),
+                leg(3, 'pr-500', 'rework', -180, -170, 'ai/gh-123'),
+                leg(4, 'pr-500', 'rework', -60, -50, 'ai/gh-123')
+            ],
+            rowsMap: { 'issue-123': [burningRow('dev', -229), burningRow('dev', -109)],
+                'pr-500': [burningRow('rework', -169), burningRow('rework', -49)] },
+            prIndex: { byNumber: { '500': { number: 500, headRefName: 'ai/gh-123', state: 'OPEN' } },
+                byHead: { 'ai/gh-123': [{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }] } },
+            issueStates: { '123': 'open' }
+        });
+        assert.deepEqual(recorded.evidenceKeys, ['gh-123'], 'the family is ONE entity');
+        assert.ok(result.strikes.every(function (s) { return s.key === 'gh-123'; }),
+            'family strikes carry the entity key');
+        var predicates = result.strikes.map(function (s) { return s.predicate; });
+        assert.ok(predicates.indexOf('P1') !== -1, 'the dev surface strikes');
+        assert.ok(predicates.indexOf('P3') !== -1, 'the rework surface strikes');
+        assert.ok(predicates.indexOf('P5') !== -1, 'the volume surface strikes (observe-only downstream)');
+        var sourceKeys = [];
+        for (var i = 0; i < result.strikes.length; i++) {
+            sourceKeys = sourceKeys.concat(result.strikes[i].sourceKeys);
+        }
+        assert.ok(sourceKeys.indexOf('pr-500') !== -1, 'the member PR key rides the strike');
+        assert.ok(sourceKeys.indexOf('gh-123') !== -1, 'the anchor key rides the strike');
+        assert.equal(result.filed.length, 1, 'ONE issue for the family');
+        assert.contains(result.filed[0].title, 'gh-123');
+        assert.equal(recorded.prIndexFetches, 1, 'the entry fetches the PR index once and reuses it');
+    });
+
+    test('(a) a manual pr-M leg stays a standalone entity (never dropped)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [
+                leg(1, 'gh-123', 'dev', -120, -110),
+                leg(2, 'gh-123', 'dev', -60, -50),
+                leg(3, 'pr-600', 'review', -240, -230, 'acme/manual-branch'),
+                leg(4, 'pr-600', 'review', -180, -170, 'acme/manual-branch')
+            ],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)],
+                'pr-600': [burningRow('review', -229), burningRow('review', -169)] },
+            prIndex: { byNumber: { '600': { number: 600, headRefName: 'acme/manual-branch', state: 'OPEN' } },
+                byHead: { 'acme/manual-branch': [{ number: 600, headRefName: 'acme/manual-branch', state: 'OPEN' }] } },
+            issueStates: { '123': 'open' }
+        });
+        assert.deepEqual(recorded.evidenceKeys.sort(), ['gh-123', 'pr-600'],
+            'the standalone PR is its own entity');
+        var filedKeys = result.filed.map(function (f) { return f.key; }).sort();
+        assert.deepEqual(filedKeys, ['gh-123', 'pr-600'], 'both entities file (separate issues)');
+    });
+
+    test('(c) a closed entity NEVER flags: skipped before evidence, named in the verdict', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            prIndex: { byNumber: {}, byHead: {} },
+            issueStates: { '123': 'closed' }
+        });
+        assert.equal(result.strikes.length, 0, 'closed entity never flags');
+        assert.equal(result.filed.length, 0);
+        assert.equal(recorded.creates.length, 0);
+        assert.deepEqual(recorded.evidenceKeys, [], 'the gate emptied the frame — no evidence probes burned');
+        assert.deepEqual(result.window.closedEntities, ['gh-123']);
+        assert.deepEqual(result.window.keysWithoutLifecycle, []);
+        assert.equal(result.window.entitiesScanned, 0);
+    });
+
+    test('(c) closed issue BUT an open family PR stays alive (returned to work)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            prIndex: { byNumber: { '500': { number: 500, headRefName: 'ai/gh-123', state: 'OPEN' } },
+                byHead: { 'ai/gh-123': [{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }] } },
+            issueStates: { '123': 'closed' }
+        });
+        assert.deepEqual(result.window.closedEntities, [], 'open family PR keeps the entity alive');
+        assert.equal(result.filed.length, 1);
+    });
+
+    test('(M1b) a FAILED PR listing keeps the closed-issue family alive + surfaced, still files', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            // the open-PR slice is UNKNOWN — 'no open family PR' is unprovable
+            prIndex: { byNumber: {}, byHead: {}, listingFailed: true, listingTruncated: false },
+            issueStates: { '123': 'closed' }
+        }, {
+            fetchPrIndex: function () {
+                return { byNumber: {}, byHead: {}, listingFailed: true, listingTruncated: false };
+            }
+        });
+        assert.deepEqual(result.window.closedEntities, [],
+            'the entity must NOT be silently closed on an unknown PR slice');
+        assert.deepEqual(result.window.keysWithoutLifecycle, ['gh-123'],
+            'the blind spot is surfaced in the verdict');
+        assert.equal(result.filed.length, 1, 'flagging stays possible — the entity is alive');
+        assert.deepEqual(recorded.evidenceKeys, ['gh-123'], 'the alive entity is fully probed');
+    });
+
+    test('(M1b) a BOUND-TRUNCATED listing treats the closed-issue family as unknown (alive + surfaced)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            prIndex: { byNumber: {}, byHead: {}, listingFailed: false, listingTruncated: true },
+            issueStates: { '123': 'closed' }
+        }, {
+            fetchPrIndex: function () {
+                return { byNumber: {}, byHead: {}, listingFailed: false, listingTruncated: true };
+            }
+        });
+        assert.deepEqual(result.window.closedEntities, [], 'truncation is UNKNOWN, not closed');
+        assert.deepEqual(result.window.keysWithoutLifecycle, ['gh-123']);
+        assert.equal(result.filed.length, 1);
+    });
+
+    test('(c) an alive entity flags regardless of leg age (no calendar anywhere)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -90000, -89990), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -89980), burningRow('dev', -49)] },
+            prIndex: { byNumber: {}, byHead: {} },
+            issueStates: { '123': 'open' }
+        });
+        assert.equal(result.strikes.length, 2, 'a ~2-month-old violating leg still counts');
+        assert.equal(result.filed.length, 1);
+    });
+
+    test('(d) second tick with the same strikes duplicates, not re-files', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var data = {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            prIndex: { byNumber: {}, byHead: {} },
+            issueStates: { '123': 'open' },
+            openByLabel: {}
+        };
+        var e = makeEntry({});
+        var io = dataIo(recorded, data, {
+            // the tb: label search mirrors the issue created on tick 1
+            searchOpenIssuesByLabel: function (cfg, label) {
+                recorded.searches.push(label);
+                return recorded.creates.length > 0 ? [{ number: 42, title: '[token-burn] gh-123 …' }] : [];
+            }
+        });
+        var first = e.entry.action(paramsOf({ repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } }, ioOverrides: io }));
+        var second = e.entry.action(paramsOf({ repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } }, ioOverrides: io }));
+        assert.equal(first.filed.length, 1);
+        assert.equal(second.filed.length, 0, 'the entity is deduped, not re-filed');
+        assert.equal(second.duplicates.length, 1);
+        assert.equal(second.duplicates[0].existingIssue, 42);
+        assert.equal(recorded.creates.length, 1, 'exactly ONE issue per entity across ticks');
+    });
+
+    test('(d) mixed-type strikes file exactly ONE issue listing both types', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [
+                leg(1, 'gh-123', 'dev', -120, -110),
+                leg(2, 'gh-123', 'dev', -60, -50),
+                leg(3, 'pr-500', 'rework', -180, -170, 'ai/gh-123'),
+                leg(4, 'pr-500', 'rework', -90, -80, 'ai/gh-123')
+            ],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)],
+                'pr-500': [burningRow('rework', -169), burningRow('rework', -79)] },
+            prIndex: { byNumber: { '500': { number: 500, headRefName: 'ai/gh-123', state: 'OPEN' } },
+                byHead: { 'ai/gh-123': [{ number: 500, headRefName: 'ai/gh-123', state: 'OPEN' }] } },
+            issueStates: { '123': 'open' }
+        });
+        var predicates = result.strikes.map(function (s) { return s.predicate; });
+        assert.ok(predicates.indexOf('P1') !== -1 && predicates.indexOf('P3') !== -1,
+            'both type surfaces strike');
+        assert.equal(result.filed.length, 1, 'ONE issue for the entity');
+        assert.contains(recorded.creates[0].body, '### P1');
+        assert.contains(recorded.creates[0].body, '### P3');
+        assert.deepEqual(recorded.creates[0].labels,
+            ['token-burn', 'needs-human', 'agent:skip', 'tb:gh-123']);
+    });
+
+    test('(e) an issue-state probe failure stays alive and surfaces the blind spot', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'gh-123', 'dev', -120, -110), leg(2, 'gh-123', 'dev', -60, -50)],
+            rowsMap: { 'issue-123': [burningRow('dev', -109), burningRow('dev', -49)] },
+            prIndex: { byNumber: {}, byHead: {} },
+            issueStates: {} // probe miss → null → ALIVE
+        });
+        assert.deepEqual(result.window.keysWithoutLifecycle, ['gh-123'],
+            'the blind spot is surfaced, never silent');
+        assert.deepEqual(result.window.closedEntities, []);
+        assert.equal(result.filed.length, 1, 'flagging stays possible on a failed probe');
+    });
+
+    test('(D5) a standalone pr entity files WITHOUT an anchor stamp (noted)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [] };
+        var result = tickWith(recorded, {
+            runs: [leg(1, 'pr-600', 'review', -120, -110, 'acme/manual'),
+                leg(2, 'pr-600', 'review', -60, -50, 'acme/manual')],
+            rowsMap: { 'pr-600': [burningRow('review', -109), burningRow('review', -49)] },
+            prIndex: { byNumber: { '600': { number: 600, headRefName: 'acme/manual', state: 'OPEN' } },
+                byHead: { 'acme/manual': [{ number: 600, headRefName: 'acme/manual', state: 'OPEN' }] } }
+        });
+        assert.equal(result.filed.length, 1);
+        assert.deepEqual(recorded.anchors, [], 'no anchor issue exists for a standalone PR');
+        assert.equal(result.filed[0].anchorNumber, null);
+        assert.contains(result.filed[0].anchorNote, 'standalone pr entity');
     });
 });
 
@@ -448,19 +741,163 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             .fetchTokenRows(cfg()), null);
     });
 
-    test('fetchPrIndex merges open+merged lists by number and head', function() {
+    test('fetchPrIndex rides gh api --paginate NDJSON: merges open+closed rows (rework r4)', function() {
+        var commands = [];
         var io = ioWith({
-            github_list_prs: function (args) {
-                if (args.state === 'open') {
-                    return { items: [{ number: 7, headRefName: 'ai/gh-123', state: 'OPEN' }] };
+            cli_execute_command: function (args) {
+                commands.push(args.command);
+                if (args.command.indexOf('state=open') !== -1) {
+                    return { output: '[7,"open","ai/gh-123"]\n' };
                 }
-                return JSON.stringify({ pullRequests: [{ number: 8, head: { ref: 'acme/fix' }, state: 'MERGED' }] });
+                return { output: '[8,"closed","acme/fix"]\n[9,"closed","ai/gh-999"]\n' };
             }
         });
         var index = io.fetchPrIndex(cfg());
+        assert.equal(commands.length, 2, 'one gh api call per state');
+        assert.equal(commands[0],
+            "gh api --paginate 'repos/acme/acme-org/pulls?state=open&per_page=100' --jq '.[] | [.number, .state, .head.ref] | @json'",
+            'the verified transport, shell-quoted (r5: the unquoted & backgrounded gh under /bin/sh)');
+        assert.equal(commands[1],
+            "gh api --paginate 'repos/acme/acme-org/pulls?state=closed&per_page=100' --jq '.[] | [.number, .state, .head.ref] | @json'");
+        // The exact r5 bug class: EVERY & must live inside single quotes —
+        // sh backgrounds an unquoted & and the next token dies as a command.
+        for (var c = 0; c < commands.length; c++) {
+            var outsideQuotes = commands[c].replace(/'[^']*'/g, '');
+            assert.ok(outsideQuotes.indexOf('&') === -1,
+                'no unquoted & may reach /bin/sh: ' + commands[c]);
+            assert.ok(commands[c].indexOf("'repos/") !== -1, 'the URL is quote-wrapped');
+        }
         assert.equal(index.byNumber['7'].number, 7);
         assert.equal(index.byHead['ai/gh-123'].length, 1);
+        assert.equal(index.byNumber['8'].number, 8, 'a closed-without-merge PR is indexed too');
         assert.equal(index.byHead['acme/fix'][0].number, 8);
+        assert.equal(index.byNumber['9'].number, 9, 'every NDJSON line indexed');
+        assert.equal(index.listingFailed, false);
+        assert.equal(index.listingTruncated, false);
+    });
+
+    test('fetchPrIndex indexes multi-line NDJSON (rows 162..13 style, >perPage output)', function() {
+        var lines = [];
+        for (var i = 162; i >= 13; i--) {
+            lines.push('[' + i + ',"closed","feat/token-burn-' + i + '"]');
+        }
+        var io = ioWith({
+            cli_execute_command: function (args) {
+                return { output: args.command.indexOf('state=closed') !== -1
+                    ? lines.join('\n') : '[500,"open","ai/gh-123"]\n' };
+            }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.byNumber['162'].number, 162, 'the newest row indexed');
+        assert.equal(index.byNumber['13'].number, 13, 'the OLDEST row indexed too — no bound anywhere');
+        assert.equal(index.byHead['feat/token-burn-13'].length, 1, 'head refs resolve from NDJSON lines');
+        assert.equal(index.byHead['ai/gh-123'].length, 1);
+        assert.equal(index.listingFailed, false);
+        assert.equal(index.listingTruncated, false);
+    });
+
+    test('fetchPrIndex: EMPTY stdout is a complete-empty index, NOT a failure (rework r4)', function() {
+        var io = ioWith({
+            cli_execute_command: function () { return { output: '' }; }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.deepEqual([index.byNumber, index.listingFailed, index.listingTruncated],
+            [{}, false, false], 'zero PRs of that state print nothing through --jq — complete-empty');
+    });
+
+    test('fetchPrIndex reads stdout-field and plain-string exec results (commandStdout order)', function() {
+        // The stdout field: a bridge spelling that returns raw stdout instead
+        // of the wrapper's `output` object field. Explicit output ALWAYS wins
+        // (both present → output is the stdout-honoring contract's truth).
+        var both = ioWith({
+            cli_execute_command: function () {
+                return { output: '[7,"open","ai/gh-123"]\n', stdout: '[8,"closed","acme/fix"]\n' };
+            }
+        }).fetchPrIndex(cfg());
+        assert.equal(both.byNumber['7'].number, 7, 'the explicit output field is read first');
+        assert.equal(both.byNumber['8'], undefined, 'stdout is NOT consulted when output is present');
+        var viaStdout = ioWith({
+            cli_execute_command: function () { return { stdout: '[9,"closed","ai/gh-999"]\n' }; }
+        }).fetchPrIndex(cfg());
+        assert.equal(viaStdout.byNumber['9'].number, 9, 'the stdout field feeds the same NDJSON parse');
+        assert.equal(viaStdout.listingFailed, false);
+        // A bare-string exec result stringifies through the last fallback.
+        var viaString = ioWith({
+            cli_execute_command: function () { return '[500,"open","ai/gh-123"]\n'; }
+        }).fetchPrIndex(cfg());
+        assert.equal(viaString.byNumber['500'].headRefName, 'ai/gh-123');
+        assert.equal(viaString.listingFailed, false);
+        // No result at all degrades to '' — a complete-empty slice, not junk.
+        var viaNothing = ioWith({
+            cli_execute_command: function () { return undefined; }
+        }).fetchPrIndex(cfg());
+        assert.deepEqual([viaNothing.byNumber, viaNothing.byHead, viaNothing.listingFailed],
+            [{}, {}, false], 'absent exec result is an empty index, NOT a failure');
+    });
+
+    test('fetchPrIndex flags listingFailed on ONE junk line among good lines (unknown slice)', function() {
+        var io = ioWith({
+            cli_execute_command: function (args) {
+                if (args.command.indexOf('state=open') !== -1) return { output: '[7,"open","ai/gh-123"]\n' };
+                return { output: '[8,"closed","acme/fix"]\ngh: Not Found\n[9,"closed","ai/gh-999"]\n' };
+            }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.listingFailed, true, 'one unparseable line makes the WHOLE slice unknown');
+        assert.equal(index.byNumber['7'].number, 7, 'the healthy (open) slice still lands');
+        assert.equal(index.byNumber['8'], undefined, 'the unknown (closed) slice contributes nothing');
+        assert.equal(index.byNumber['9'], undefined);
+    });
+
+    test('fetchPrIndex flags listingFailed on a CLI throw; the other state still indexes (rework r4)', function() {
+        var io = ioWith({
+            cli_execute_command: function (args) {
+                if (args.command.indexOf('state=open') !== -1) throw new Error('acme bridge down');
+                return { output: '[8,"closed","acme/fix"]\n' };
+            }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.listingFailed, true, 'the failed slice is flagged, not swallowed');
+        assert.equal(index.listingTruncated, false);
+        assert.equal(index.byNumber['8'].number, 8, 'the healthy slice still lands');
+        assert.equal(index.byNumber['7'], undefined);
+    });
+
+    test('fetchPrIndex: a 150-line NDJSON output is COMPLETE — no row bound anywhere (rework r4)', function() {
+        function linesOf(n) {
+            var lines = [];
+            for (var i = 0; i < n; i++) {
+                lines.push('[' + (1000 + i) + ',"closed","acme/branch-' + i + '"]');
+            }
+            return lines.join('\n');
+        }
+        var io = ioWith({
+            cli_execute_command: function (args) {
+                return { output: args.command.indexOf('state=closed') !== -1 ? linesOf(150) : '' };
+            }
+        });
+        var index = io.fetchPrIndex(cfg());
+        assert.equal(index.listingTruncated, false, 'no row bound — complete by construction');
+        assert.equal(index.listingFailed, false);
+        assert.equal(index.byNumber['1149'].number, 1149, 'every line indexed, however many');
+    });
+
+    test('fetchIssueState returns the lowercase state and null on any probe failure (D4)', function() {
+        assert.equal(ioWith({
+            github_get_issue: function (args) {
+                assert.equal(args.issueNumber, 123);
+                return { state: 'OPEN', labels: [] };
+            }
+        }).fetchIssueState(cfg(), 123), 'open');
+        assert.equal(ioWith({
+            github_get_issue: function () { return { message: 'Not Found' }; }
+        }).fetchIssueState(cfg(), 123), null, 'error body → null (the caller treats it as ALIVE)');
+        assert.equal(ioWith({
+            github_get_issue: function () { throw new Error('bridge down'); }
+        }).fetchIssueState(cfg(), 123), null, 'transport failure → null');
+        assert.equal(ioWith({
+            github_get_issue: function () { return { state: 'CLOSED' }; }
+        }).fetchIssueState(cfg(), 123), 'closed');
     });
 
     test('fetchIssueLabels returns [] on error bodies and junk', function() {
@@ -632,15 +1069,6 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         var reviewCalls = [];
         var cliCalls = [];
         var io = ioWith({
-            github_list_prs: function (args) {
-                if (args.state === 'open') {
-                    return { items: [
-                        { number: 77, headRefName: 'ai/gh-123', state: 'OPEN' },
-                        { number: 45, headRefName: 'acme/fix-45', state: 'OPEN' }
-                    ] };
-                }
-                return [];
-            },
             github_list_pr_reviews: function (cfgArgs) {
                 reviewCalls.push(cfgArgs.pullRequestId);
                 return [];
@@ -649,7 +1077,10 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             github_get_pr_comments: function () { return []; },
             cli_execute_command: function (args) {
                 cliCalls.push(args.command);
-                return { output: '[]' };
+                if (args.command.indexOf('gh api --paginate') !== -1 && args.command.indexOf('state=open') !== -1) {
+                    return { output: '[77,"open","ai/gh-123"]\n' };
+                }
+                return { output: '' };
             }
         });
         var keyFrames = [
@@ -657,22 +1088,56 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             { key: 'pr-45', kind: 'pr', number: 45, rows: [], runs: [] }
         ];
         var evidence = io.gatherEvidence(Object.assign(cfg(), { maxKeysPerTick: 25 }), keyFrames);
-        assert.deepEqual(reviewCalls.sort(), ['45', '77']);
+        assert.deepEqual(reviewCalls.sort(), ['45', '77'],
+            'gh-123 reviews the dev PR the gh api index reported on head ai/gh-123');
         assert.ok(evidence.reviews['77'] !== undefined);
         assert.ok(evidence.reviews['45'] !== undefined);
         assert.ok(cliCalls.join(' ').indexOf('commits?sha=ai%2Fgh-123') !== -1,
             'gh-N keys probe their dev branch commits');
-        assert.equal(cliCalls.length, 1, 'pr-N keys need no branch probe here');
+        assert.ok(cliCalls.join(' | ').indexOf('gh api --paginate') !== -1,
+            'the PR index rides the gh api --paginate NDJSON route (rework r4)');
+        assert.equal(cliCalls.length, 3,
+            'two gh api state calls + one branch-commits probe (pr-N keys add no branch probe)');
     });
 
-    test('gatherEvidence caps per-key work at maxKeysPerTick', function() {
-        var labelCalls = 0;
+    test('gatherEvidence honors cfg.devBranchPrefix across EVERY probe (r2 FINDING 1)', function() {
+        var reviewCalls = [];
+        var cliCalls = [];
+        var io = ioWith({
+            github_list_pr_reviews: function (cfgArgs) {
+                reviewCalls.push(cfgArgs.pullRequestId);
+                return [];
+            },
+            github_get_issue: function () { return []; },
+            github_get_pr_comments: function () { return []; },
+            cli_execute_command: function (args) {
+                cliCalls.push(args.command);
+                if (args.command.indexOf('gh api --paginate') !== -1 && args.command.indexOf('state=open') !== -1) {
+                    return { output: '[77,"open","team/gh-123"]\n' };
+                }
+                return { output: '' };
+            }
+        });
+        var prefixed = Object.assign(cfg(), { maxKeysPerTick: 25, devBranchPrefix: 'team/gh-' });
+        var evidence = io.gatherEvidence(prefixed, [
+            { key: 'gh-123', kind: 'issue', number: 123, sourceKeys: ['gh-123', 'pr-500'], rows: [], runs: [] }
+        ]);
+        assert.deepEqual(reviewCalls, ['77'],
+            'review objects probed on the team/gh-123 dev PR (the old code looked at ai/gh-123)');
+        assert.ok(cliCalls.join(' ').indexOf('commits?sha=team%2Fgh-123') !== -1,
+            'branch commits probed on team/gh-123');
+        assert.ok(evidence.reviews['77'] !== undefined);
+        assert.ok(evidence.comments['123'] !== undefined, 'the anchor issue thread is probed');
+        assert.ok(evidence.comments['500'] !== undefined,
+            'the member PR conversation is probed for the marker-comment union (FINDING 2)');
+    });
+
+    test('gatherEvidence caps per-key work at maxKeysPerTick', function() {        var labelCalls = 0;
         var keyFrames = [];
         for (var i = 0; i < 12; i++) {
             keyFrames.push({ key: 'gh-' + (200 + i), kind: 'issue', number: 200 + i, rows: [], runs: [] });
         }
         var io = ioWith({
-            github_list_prs: function () { return []; },
             github_get_issue: function () { labelCalls++; return { labels: [] }; },
             github_get_pr_comments: function () { return []; },
             cli_execute_command: function () { return { output: '[]' }; }
@@ -687,7 +1152,6 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             keyFrames.push({ key: 'gh-' + (100 + i), kind: 'issue', number: 100 + i, rows: [], runs: [] });
         }
         var io = ioWith({
-            github_list_prs: function () { return []; },
             github_get_issue: function () { return { labels: [] }; },
             github_get_pr_comments: function () { return []; },
             cli_execute_command: function () { return { output: '[]' }; }
