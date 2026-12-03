@@ -805,6 +805,36 @@ suite('tokenBurnIo — bridge payload normalization', function() {
             [{}, false, false], 'zero PRs of that state print nothing through --jq — complete-empty');
     });
 
+    test('fetchPrIndex reads stdout-field and plain-string exec results (commandStdout order)', function() {
+        // The stdout field: a bridge spelling that returns raw stdout instead
+        // of the wrapper's `output` object field. Explicit output ALWAYS wins
+        // (both present → output is the stdout-honoring contract's truth).
+        var both = ioWith({
+            cli_execute_command: function () {
+                return { output: '[7,"open","ai/gh-123"]\n', stdout: '[8,"closed","acme/fix"]\n' };
+            }
+        }).fetchPrIndex(cfg());
+        assert.equal(both.byNumber['7'].number, 7, 'the explicit output field is read first');
+        assert.equal(both.byNumber['8'], undefined, 'stdout is NOT consulted when output is present');
+        var viaStdout = ioWith({
+            cli_execute_command: function () { return { stdout: '[9,"closed","ai/gh-999"]\n' }; }
+        }).fetchPrIndex(cfg());
+        assert.equal(viaStdout.byNumber['9'].number, 9, 'the stdout field feeds the same NDJSON parse');
+        assert.equal(viaStdout.listingFailed, false);
+        // A bare-string exec result stringifies through the last fallback.
+        var viaString = ioWith({
+            cli_execute_command: function () { return '[500,"open","ai/gh-123"]\n'; }
+        }).fetchPrIndex(cfg());
+        assert.equal(viaString.byNumber['500'].headRefName, 'ai/gh-123');
+        assert.equal(viaString.listingFailed, false);
+        // No result at all degrades to '' — a complete-empty slice, not junk.
+        var viaNothing = ioWith({
+            cli_execute_command: function () { return undefined; }
+        }).fetchPrIndex(cfg());
+        assert.deepEqual([viaNothing.byNumber, viaNothing.byHead, viaNothing.listingFailed],
+            [{}, {}, false], 'absent exec result is an empty index, NOT a failure');
+    });
+
     test('fetchPrIndex flags listingFailed on ONE junk line among good lines (unknown slice)', function() {
         var io = ioWith({
             cli_execute_command: function (args) {

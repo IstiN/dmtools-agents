@@ -47,22 +47,31 @@ function runEvidenceOf(obs) {
  *  body names them per section (a family entity's failing legs may span
  *  gh-N and its member pr-M). Row-built strikes (P4a) pass no observations
  *  and inherit the entity's member keys. */
+/** One observation's run-name key, deduped into sourceKeys (D2/D5). */
+function collectSourceKey(sourceKeys, obs) {
+    if (obs.run && obs.run.key && sourceKeys.indexOf(obs.run.key) === -1) {
+        sourceKeys.push(obs.run.key);
+    }
+}
+
+/** One observation's missing postcondition names (deduped, order kept). */
+function collectMissing(missing, obs) {
+    if (obs.missing && obs.missing.length > 0) {
+        for (var m = 0; m < obs.missing.length; m++) {
+            if (missing.indexOf(obs.missing[m]) === -1) missing.push(obs.missing[m]);
+        }
+    }
+}
+
 function makeStrike(keyFrame, predicate, legType, violating, cfg) {
     var rows = [];
     var missing = [];
     var runs = [];
     var sourceKeys = [];
     for (var i = 0; i < violating.length; i++) {
-        if (violating[i].run && violating[i].run.key &&
-            sourceKeys.indexOf(violating[i].run.key) === -1) {
-            sourceKeys.push(violating[i].run.key);
-        }
+        collectSourceKey(sourceKeys, violating[i]);
         if (violating[i].row) rows.push(violating[i].row);
-        if (violating[i].missing && violating[i].missing.length > 0) {
-            for (var m = 0; m < violating[i].missing.length; m++) {
-                if (missing.indexOf(violating[i].missing[m]) === -1) missing.push(violating[i].missing[m]);
-            }
-        }
+        collectMissing(missing, violating[i]);
         runs.push(runEvidenceOf(violating[i]));
     }
     return {

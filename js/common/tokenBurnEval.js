@@ -323,19 +323,23 @@ function regexEscape(text) {
  *  matches devBranchPrefix + N (default 'ai/gh-'); a pr-M with no
  *  resolvable family stays a standalone entity — never dropped. */
 function familyKeyOf(key, prIndex, cfg) {
+    /** pr-M's PR record from the index (byNumber holds string AND number keys). */
+    function prRecordFor(number) {
+        return prIndex && prIndex.byNumber
+            ? (prIndex.byNumber[String(number)] || prIndex.byNumber[number]) : null;
+    }
+    /** The family anchor number a PR head ref joins (devBranchPrefix + N), or null. */
+    function familyNumberFromHead(head) {
+        if (!head) return null;
+        var prefix = String((cfg && cfg.devBranchPrefix) || 'ai/gh-');
+        var m = new RegExp('^' + regexEscape(prefix) + '(\\d+)$').exec(head);
+        return m ? m[1] : null;
+    }
     var kind = keyKind(key);
     if (kind === 'issue') return key;
     if (kind !== 'pr') return null;
-    var number = numberFromKey(key);
-    var pr = prIndex && prIndex.byNumber
-        ? (prIndex.byNumber[String(number)] || prIndex.byNumber[number]) : null;
-    var head = headRefOf(pr);
-    if (head) {
-        var prefix = String((cfg && cfg.devBranchPrefix) || 'ai/gh-');
-        var m = new RegExp('^' + regexEscape(prefix) + '(\\d+)$').exec(head);
-        if (m) return 'gh-' + m[1];
-    }
-    return key; // standalone pr entity (manual PR / no branch match)
+    var number = familyNumberFromHead(headRefOf(prRecordFor(numberFromKey(key))));
+    return number ? 'gh-' + number : key; // standalone pr entity (manual PR / no branch match)
 }
 
 /** A fresh entity frame for the family anchor: members keep their own
@@ -384,22 +388,30 @@ function rowsUnionFor(sourceKeys, rowsMap) {
  *  (a dev streak can no longer be diluted/bumped out by a review flood);
  *  rowless runs form their own '__untyped__' slice, windowed independently. */
 function trimPerLegType(frame, cfg) {
+    /** runs grouped by legType ('__untyped__' for rowless); first-seen order kept. */
+    function slicesByLegType(runs) {
+        var slices = {};
+        var order = [];
+        for (var i = 0; i < runs.length; i++) {
+            var leg = runs[i].legType === null ? '__untyped__' : String(runs[i].legType);
+            if (!slices[leg]) {
+                slices[leg] = [];
+                order.push(leg);
+            }
+            slices[leg].push(runs[i]);
+        }
+        return { slices: slices, order: order };
+    }
+    /** The slice's newest `window` observations, order preserved. */
+    function newestOf(slice) {
+        return slice.length > window ? slice.slice(slice.length - window) : slice;
+    }
     var window = cfg && cfg.evalWindowRuns;
     if (typeof window !== 'number' || window <= 0) return frame;
-    var slices = {};
-    var order = [];
-    for (var i = 0; i < frame.runs.length; i++) {
-        var leg = frame.runs[i].legType === null ? '__untyped__' : String(frame.runs[i].legType);
-        if (!slices[leg]) {
-            slices[leg] = [];
-            order.push(leg);
-        }
-        slices[leg].push(frame.runs[i]);
-    }
+    var split = slicesByLegType(frame.runs);
     var kept = [];
-    for (var s = 0; s < order.length; s++) {
-        var slice = slices[order[s]];
-        kept = kept.concat(slice.length > window ? slice.slice(slice.length - window) : slice);
+    for (var s = 0; s < split.order.length; s++) {
+        kept = kept.concat(newestOf(split.slices[split.order[s]]));
     }
     kept.sort(function (a, b) {
         var ae = a.endedMs === null ? 0 : a.endedMs;
@@ -421,11 +433,19 @@ function finalizeEntityFrame(frame, rowsMap, cfg) {
 
 /** True when any family PR (head = devBranchPrefix + N) is OPEN. */
 function hasOpenFamilyPr(number, prIndex, cfg) {
+    /** The PR index's listing for one head ref ([] when the index is absent). */
+    function headListFor(head) {
+        return prIndex && prIndex.byHead && prIndex.byHead[head]
+            ? prIndex.byHead[head] : [];
+    }
+    /** A PR's lowercase state ('' when missing). */
+    function prStateOf(pr) {
+        return String((pr && pr.state) || '').toLowerCase();
+    }
     var head = String((cfg && cfg.devBranchPrefix) || 'ai/gh-') + number;
-    var list = prIndex && prIndex.byHead && prIndex.byHead[head]
-        ? prIndex.byHead[head] : [];
+    var list = headListFor(head);
     for (var i = 0; i < list.length; i++) {
-        if (String((list[i] && list[i].state) || '').toLowerCase() === 'open') return true;
+        if (prStateOf(list[i]) === 'open') return true;
     }
     return false;
 }
@@ -451,7 +471,8 @@ function prListingUnprovable(prIndex) {
  * @returns {key, closed, probeFailed, reason}
  */
 function entityLifecycle(keyFrame, prIndex, issueState, cfg) {
-    if (keyFrame.kind === 'pr') {
+    /** The standalone pr-M verdict (a PR missing from the index → alive). */
+    function standalonePrVerdict() {
         var pr = prIndex && prIndex.byNumber
             ? (prIndex.byNumber[String(keyFrame.number)] || prIndex.byNumber[keyFrame.number])
             : null;
@@ -464,18 +485,26 @@ function entityLifecycle(keyFrame, prIndex, issueState, cfg) {
         return { key: keyFrame.key, closed: !open, probeFailed: false,
             reason: open ? 'PR open' : 'PR not open (' + (state || 'unknown state') + ')' };
     }
+    /** Why the open-PR absence is unprovable (listingFailed vs truncated, M1b). */
+    function listingWhy() {
+        return (prIndex.listingFailed === true ? 'PR listing failed' : 'PR listing bound-truncated') +
+            ' — open-PR absence unprovable, treated alive';
+    }
+    if (keyFrame.kind === 'pr') return standalonePrVerdict();
     if (issueState === null || issueState === undefined) {
         return { key: keyFrame.key, closed: false, probeFailed: true,
             reason: 'issue-state probe failed — treated alive' };
     }
+    /** Family closure: the anchor issue closed AND no open family PR. */
+    function familyClosed() {
+        return issueClosed && !openPr;
+    }
     var issueClosed = String(issueState).toLowerCase() === 'closed';
     var openPr = hasOpenFamilyPr(keyFrame.number, prIndex, cfg);
     if (issueClosed && !openPr && prListingUnprovable(prIndex)) {
-        var why = (prIndex.listingFailed === true ? 'PR listing failed' : 'PR listing bound-truncated') +
-            ' — open-PR absence unprovable, treated alive';
-        return { key: keyFrame.key, closed: false, probeFailed: true, reason: why };
+        return { key: keyFrame.key, closed: false, probeFailed: true, reason: listingWhy() };
     }
-    var closed = issueClosed && !openPr;
+    var closed = familyClosed();
     var why = 'issue ' + String(issueState).toLowerCase() +
         (openPr ? ' + open family PR (returned to work)' : ' + no open family PR');
     return { key: keyFrame.key, closed: closed, probeFailed: false, reason: why };

@@ -647,6 +647,13 @@ suite('tokenBurnEval — entityLifecycle (D4)', function() {
         assert.equal(lc.probeFailed, true);
     });
 
+    test('probe failure (undefined issue state) is the same failed probe → alive + probeFailed', function() {
+        var lc = tokenBurnEval.entityLifecycle(familyFrame(), EMPTY_INDEX, undefined, cfgOf({}));
+        assert.equal(lc.closed, false, 'a failed probe NEVER closes the entity');
+        assert.equal(lc.probeFailed, true);
+        assert.ok(lc.reason.indexOf('probe failed') !== -1);
+    });
+
     test('FAILED PR listing: closed issue + no visible open PR → alive + probeFailed (M1b)', function() {
         var failedIndex = { byNumber: {}, byHead: {}, listingFailed: true, listingTruncated: false };
         var lc = tokenBurnEval.entityLifecycle(familyFrame(), failedIndex, 'closed', cfgOf({}));

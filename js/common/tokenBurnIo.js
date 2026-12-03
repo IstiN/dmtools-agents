@@ -177,16 +177,25 @@ function parsedPrRows(raw) {
     return rows;
 }
 
+/** The first of `fields` present (not undefined/null) on the exec result,
+ *  stringified — null when none is ('' IS a valid present value: r4, gh
+ *  prints NOTHING for zero rows through --jq). */
+function presentFieldOf(execResult, fields) {
+    if (!execResult) return null;
+    for (var i = 0; i < fields.length; i++) {
+        var v = execResult[fields[i]];
+        if (v !== undefined && v !== null) return String(v);
+    }
+    return null;
+}
+
 /** The command stdout, honoring an EXPLICIT empty string (r4: gh prints
  *  NOTHING for zero rows through --jq — '' is a complete-empty listing,
- *  not junk; textOf would stringify the whole result object instead). */
+ *  not junk; textOf would stringify the whole result object instead).
+ *  Explicit `output` wins over `stdout`; a bare result stringifies. */
 function commandStdout(execResult) {
-    if (execResult && execResult.output !== undefined && execResult.output !== null) {
-        return String(execResult.output);
-    }
-    if (execResult && execResult.stdout !== undefined && execResult.stdout !== null) {
-        return String(execResult.stdout);
-    }
+    var out = presentFieldOf(execResult, ['output', 'stdout']);
+    if (out !== null) return out;
     return execResult ? String(execResult) : '';
 }
 
@@ -230,18 +239,26 @@ function fetchPrIndex(cfg) {
 
 // ── issue labels / reviews / comments / commits ──────────────────────────────
 
-/** Issue labels by name (the bridge returns the error BODY on 404 — guard
- * with the `message` check, same as sm githubSource gh-601). */
+/** The anchor issue's parsed payload, or null on error-body / shape miss
+ *  (the bridge returns the error BODY on 404 — guard with the `message`
+ *  check, same as sm githubSource gh-601). Throws on transport failure —
+ *  the caller owns its catch and its log wording. */
+function parsedIssuePayload(cfg, number) {
+    var res = github_get_issue({
+        workspace: repoOwner(cfg),
+        repository: repoName(cfg),
+        issueNumber: number
+    });
+    var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
+    if (!obj || typeof obj !== 'object' || obj.message) return null;
+    return obj;
+}
+
+/** Issue labels by name ([] when the read fails). */
 function fetchIssueLabels(cfg, number) {
     try {
-        var res = github_get_issue({
-            workspace: repoOwner(cfg),
-            repository: repoName(cfg),
-            issueNumber: number
-        });
-        var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
-        if (!obj || typeof obj !== 'object' || obj.message) return [];
-        return Array.isArray(obj.labels) ? obj.labels : [];
+        var obj = parsedIssuePayload(cfg, number);
+        return obj ? (Array.isArray(obj.labels) ? obj.labels : []) : [];
     } catch (e) {
         console.error('token-burn: label read failed for #' + number + ' (' + e + ')');
         return [];
@@ -268,13 +285,8 @@ function fetchReviews(cfg, prNumber) {
  *  entity in the tick's lifecycle-blind list — never silently blind. */
 function fetchIssueState(cfg, number) {
     try {
-        var res = github_get_issue({
-            workspace: repoOwner(cfg),
-            repository: repoName(cfg),
-            issueNumber: number
-        });
-        var obj = (typeof res === 'string') ? mcpParse.parseMcp(res) : res;
-        if (!obj || typeof obj !== 'object' || obj.message) return null;
+        var obj = parsedIssuePayload(cfg, number);
+        if (!obj) return null;
         return obj.state ? String(obj.state).toLowerCase() : null;
     } catch (e) {
         console.error('token-burn: issue-state probe failed for #' + number + ' (' + e + ')');
@@ -477,7 +489,14 @@ function gatherEvidence(cfg, keyList, prIndex) {
         // (hand-built evidence) means "everything covered".
         coveredKeys: {}
     };
-    var cap = (cfg && cfg.maxKeysPerTick) || 25;
+    probeKeysWithinCap(evidence, cfg, keyList, (cfg && cfg.maxKeysPerTick) || 25);
+    return evidence;
+}
+
+/** The covered-key probes: the first `cap` keyFrames with a resolvable
+ *  number get their landing evidence probed (MAJOR-1: keys beyond the cap
+ *  are NOT covered — findStrikes skips their landing predicates). */
+function probeKeysWithinCap(evidence, cfg, keyList, cap) {
     var keys = Array.isArray(keyList) ? keyList : [];
     for (var i = 0; i < keys.length && i < cap; i++) {
         var keyFrame = keys[i];
@@ -485,7 +504,6 @@ function gatherEvidence(cfg, keyList, prIndex) {
         evidence.coveredKeys[keyFrame.key] = true;
         probeKeyEvidence(evidence, cfg, keyFrame);
     }
-    return evidence;
 }
 
 /** Per-key landing probes: labels, comments, review objects and branch

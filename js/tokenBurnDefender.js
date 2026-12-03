@@ -192,6 +192,13 @@ function writeVerdict(verdict) {
     }
 }
 
+/** The ', label key1,key2' callout for a non-empty list ('' otherwise). */
+function listCallout(list, label) {
+    return list && list.length > 0
+        ? ', ' + label + ' ' + list.join(',')
+        : '';
+}
+
 /** The one-line tick summary (window counters + the blind-spot callouts). */
 function summarizeLine(verdict) {
     return 'Token-burn defender — ' + verdict.repository +
@@ -203,16 +210,10 @@ function summarizeLine(verdict) {
         ', duplicates ' + verdict.duplicates.length +
         ', ci-heal-suppressed ' + verdict.suppressedCiHeal.length +
         ', observe-only ' + verdict.observed.length +
-        (verdict.window.closedEntities && verdict.window.closedEntities.length > 0
-            ? ', closed-skipped ' + verdict.window.closedEntities.join(',')
-            : '') +
+        listCallout(verdict.window.closedEntities, 'closed-skipped') +
         (verdict.planned.length > 0 ? ', would-file ' + verdict.planned.length : '') +
-        (verdict.window.keysWithoutEvidence && verdict.window.keysWithoutEvidence.length > 0
-            ? ', EVIDENCE-BLIND keys ' + verdict.window.keysWithoutEvidence.join(',')
-            : '') +
-        (verdict.window.keysWithoutLifecycle && verdict.window.keysWithoutLifecycle.length > 0
-            ? ', LIFECYCLE-BLIND keys ' + verdict.window.keysWithoutLifecycle.join(',')
-            : '');
+        listCallout(verdict.window.keysWithoutEvidence, 'EVIDENCE-BLIND keys') +
+        listCallout(verdict.window.keysWithoutLifecycle, 'LIFECYCLE-BLIND keys');
 }
 
 /** One ⚠️ line per strike (predicate, streak, missing postconditions). */
