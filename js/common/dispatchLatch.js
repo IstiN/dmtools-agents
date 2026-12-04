@@ -105,15 +105,21 @@ function prune(nowMs, graceMs) {
 function reset() { dispatchLatchMap = {}; }
 
 /**
- * The knob: sm.dispatchVisibilityGraceMs (ms, 0 = off). Missing/invalid
- * values fall back to the default — fail-safe, a typo never silently
- * disables the race guard. deepMerge-safe: a project config overrides the
- * scalar in place (configLoader.DEFAULTS.sm ships the 90000 default;
- * plain-object recursion keeps the sm siblings).
+ * The knob: sm.dispatchVisibilityGraceMs (ms, 0 = off). Only an honest
+ * number or numeric string is honored; EVERYTHING else — missing, null,
+ * '', false, or a non-numeric string — falls back to the default. Fail-safe
+ * by construction: the falsy-but-not-undefined family (null / '' / false —
+ * the plausible unset spellings via deepMerge in a project config) coerces
+ * to 0 = guard OFF, so a typo can never silently disable the race guard.
+ * deepMerge-safe: a project config overrides the scalar in place
+ * (configLoader.DEFAULTS.sm ships the 90000 default; plain-object recursion
+ * keeps the sm siblings).
  */
 function graceMsOf(effectiveConfig) {
-  var n = Number(effectiveConfig && effectiveConfig.sm && effectiveConfig.sm.dispatchVisibilityGraceMs);
-  return (n >= 0 && n === n) ? n : DEFAULT_GRACE_MS;
+  var v = effectiveConfig && effectiveConfig.sm && effectiveConfig.sm.dispatchVisibilityGraceMs;
+  var n = Number(v);
+  return ((typeof v === 'number' || typeof v === 'string') && v !== '' && n >= 0 && n === n)
+    ? n : DEFAULT_GRACE_MS;
 }
 
 if (typeof module !== 'undefined' && module.exports) {

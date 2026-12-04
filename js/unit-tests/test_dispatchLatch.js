@@ -386,13 +386,24 @@ suite('dispatchVisibilityGraceMs knob resolution (latch graceMsOf)', function ()
     });
 
     test('0 = off; a numeric override wins', function () {
-        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: 0 } }), 0);
+        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: 0 } }), 0, 'explicit number 0 = off');
         assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: 5000 } }), 5000);
     });
 
     test('string overrides coerce (jobParamPatch JSON is stringly)', function () {
-        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: '0' } }), 0);
+        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: '0' } }), 0, 'numeric string 0 = off');
         assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: '60000' } }), 60000);
+    });
+
+    test('the falsy-but-not-undefined family falls back to the default (fail-safe, pr-1580 r2)', function () {
+        // Number(null) / Number('') / Number(false) are all 0 — the guard-OFF
+        // value — so a plain Number() coercion silently disables the race
+        // guard on the most plausible unset spellings. Only an honest number
+        // or numeric string is honored; everything else is the default.
+        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: null } }), 90000, 'null is unset, not off');
+        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: '' } }), 90000, "'' is unset, not off");
+        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: false } }), 90000, 'false is unset, not off');
+        assert.equal(graceMsOf({ sm: { dispatchVisibilityGraceMs: true } }), 90000, 'booleans are never honored');
     });
 
     test('invalid values fall back to the default (fail-safe: the guard stays ON)', function () {
