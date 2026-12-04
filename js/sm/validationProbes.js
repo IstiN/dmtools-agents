@@ -53,9 +53,13 @@ function cancelledCheckRunIds(rollup) {
   });
   return out;
 }
+function isUmbrellaGateEntry(entry) {
+  var text = entry ? (entry.name || entry.context) : '';
+  return /^(quality|binaries smoke) gate$/i.test(String(text || '').trim());
+}
 function effectiveCheckConclusion(r, cancelledRuns) {
   var concl = r && r.conclusion ? String(r.conclusion).toUpperCase() : null;
-  if (concl === 'FAILURE' && cancelledRuns) {
+  if (concl === 'FAILURE' && cancelledRuns && isUmbrellaGateEntry(r)) {
     var rid = checkRunZombiesModule.runIdOf(r);
     if (rid && cancelledRuns[rid]) return 'CANCELLED';
   }

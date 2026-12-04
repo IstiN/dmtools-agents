@@ -21203,6 +21203,67 @@ suite('smAgent: cancelled workflow run aggregator checks and rework-loop-escalat
         assert.equal(sm.capturedPrLabelAdds.length, 0, 'cancelled-run aggregator failure must not arm agent:rework');
     });
 
+    test('fail_validation still triggers when a real job (e.g. Static gates) failed in a workflow run that also has a cancelled sibling check-run', function () {
+        var sm = makeSmAgent({
+            fileMap: { '../.dmtools/config.js': 'module.exports = { repository: { owner: "IstiN", repo: "flutter_agent_harness" } };' },
+            github: {
+                items: [{
+                    key: 'pr-2610',
+                    labels: ['pr_approved', 'ai_validating'],
+                    issueNumber: null,
+                    prNumber: 2610,
+                    draft: false,
+                    branch: 'ai/gh-2608',
+                    author: 'ai-teammate',
+                    headSha: '36558664'
+                }],
+                pr: { number: 2610, labels: ['pr_approved', 'ai_validating'], body: 'Closes #2608' },
+                commitCheckRuns: {
+                    check_runs: [
+                        {
+                            id: 1,
+                            name: 'Build macOS (debug)',
+                            status: 'completed',
+                            conclusion: 'cancelled',
+                            details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/1'
+                        },
+                        {
+                            id: 2,
+                            name: 'Flutter app CRAP ratchet',
+                            status: 'completed',
+                            conclusion: 'failure',
+                            details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/2'
+                        },
+                        {
+                            id: 3,
+                            name: 'Quality gate',
+                            status: 'completed',
+                            conclusion: 'failure',
+                            details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/3'
+                        }
+                    ]
+                },
+                prComments: []
+            }
+        });
+        sm.action({
+            jobParams: {
+                owner: 'IstiN',
+                repo: 'flutter_agent_harness',
+                machineAuthor: 'ai-teammate',
+                rules: [{
+                    source: 'github',
+                    query: { type: 'pr', labels: ['pr_approved', 'ai_validating'], checks: 'red' },
+                    localAction: 'fail_validation',
+                    limit: 1,
+                    id: 'fail-validation'
+                }]
+            }
+        });
+        assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.label === 'ai_validating'; }),
+            'real job failure in partially cancelled run must unarm ai_validating');
+    });
+
     test('update_branch skips runGuardedSilentRefresh when rework-loop-escalated remains on the PR', function () {
         var gitMergeCalled = false;
         var sm = makeSmAgent({

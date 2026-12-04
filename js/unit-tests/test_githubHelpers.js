@@ -2198,6 +2198,38 @@ suite('githubHelpers.detectFailedChecks — scm mode and GitHub job logs (gh-100
         assert.deepEqual(failed, []);
         assert.equal(writes.length, 0);
     });
+
+    test('detectFailedChecks preserves real job failure (e.g. Flutter app CRAP ratchet) even when a sibling job in the same workflow run was cancelled', function() {
+        var writes = [];
+        var gh = makeGh({
+            github_get_commit_check_runs: function() {
+                return {
+                    check_runs: [
+                        {
+                            name: 'Build macOS (debug)',
+                            conclusion: 'cancelled',
+                            details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/101'
+                        },
+                        {
+                            name: 'Flutter app CRAP ratchet',
+                            conclusion: 'failure',
+                            details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/102'
+                        },
+                        {
+                            name: 'Quality gate',
+                            conclusion: 'failure',
+                            details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/103'
+                        }
+                    ]
+                };
+            },
+            file_write: function(args) { writes.push(args); }
+        });
+        var failed = gh.detectFailedChecks('IstiN', 'flutter_agent_harness', 'abc123def', '/tmp/input');
+        assert.equal(failed.length, 1);
+        assert.equal(failed[0].name, 'Flutter app CRAP ratchet');
+        assert.ok(findWrite(writes, '/tmp/input/ci_failures.md'));
+    });
 });
 
 
