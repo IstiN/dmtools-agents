@@ -531,7 +531,7 @@ function quotaFailureClassificationOf(actualParams) {
 }
 
 function isPropagatingFailure(error) {
-    return !!(error && (error.fatalCliEnvironment || error.gitOperationsFailure || error.prCreationFailure || error.interruptedReset || error.quotaPark));
+    return !!(error && (error.fatalCliEnvironment || error.gitOperationsFailure || error.prCreationFailure || error.interruptedReset || error.quotaPark || error.legResponseInvalid));
 }
 
 function resolveCustomParams(params, actualParams) {

@@ -2361,3 +2361,105 @@ suite('developBugAndCreatePR: gh-1329 test_suspected dev exit', function() {
             'the bug still returns to the TC-verification lane');
     });
 });
+
+// ── stage-0: dev-leg response contract — bug-leg wiring ─────────────────────
+// The bug leg has NO body-resolution/PR seam of its own: its normal-fix path
+// DELEGATES to developTicketAndCreatePR.action, where the contract gate runs.
+// The bug file's own wiring is the failure semantics: a legResponseInvalid
+// marked error from the delegated action must PROPAGATE (run RED, review
+// never arms) instead of being swallowed into a returned { success: false },
+// and a shadow outcome (marker on the result) must pass through untouched.
+
+// ── stage-0: dev-leg response contract — bug-leg wiring ─────────────────────
+// The bug leg has NO body-resolution/PR seam of its own: its normal-fix path
+// DELEGATES to developTicketAndCreatePR.action, where the contract gate runs.
+// The bug file's own wiring is the failure semantics: a legResponseInvalid
+// marked error from the delegated action must PROPAGATE (run RED, review
+// never arms) instead of being swallowed into a returned { success: false },
+// and a shadow outcome (marker on the result) must pass through untouched.
+suite('developBugAndCreatePR — dev-leg response contract (stage-0)', function () {
+
+    test('loader wiring: the loaded developTicket module resolves the contract module', function () {
+        var harness = loadDevelopBugAndCreatePR({});
+        // developTicketRealModule (loaded inside the harness loader through
+        // makeRequire) requires ./common/legResponseContract.js — resolvable
+        // only through the runner's REAL_COMMON_MODULES loader map; a missing
+        // entry fails the suite AT LOAD. Pin the full load explicitly.
+        assert.equal(typeof harness.developTicketRealModule.action, 'function');
+        assert.equal(typeof harness.developTicketRealModule.throwInterruptedReset, 'function');
+        assert.equal(typeof harness.developTicketRealModule.gateResponseForPr, 'undefined',
+            'the dev file adds no gate exports — the behavior lives in the contract module');
+    });
+
+    test('enforce: a legResponseInvalid throw from the delegated action propagates', function () {
+        var contractModule = loadModule('js/common/legResponseContract.js', makeRequire({}));
+        var gateRan = false;
+        var harness = loadDevelopBugAndCreatePR({
+            file_read: function (args) {
+                if (args.path === 'outputs/response.md') return 'too short';
+                throw new Error('missing ' + args.path);
+            }
+        }, {
+            './developTicketAndCreatePR.js': {
+                action: function () {
+                    // The REAL gate — single source of truth for the marker +
+                    // marked-error contract (throws legResponseInvalid).
+                    gateRan = true;
+                    contractModule.gateResponseForPr('too short',
+                        { legResponseContract: { mode: 'enforce' } },
+                        { ticketKey: 'TS-2000' });
+                },
+                classifyInterruptedText: function (e, r) { return String(e || '') + '\n' + String(r || ''); }
+            }
+        });
+        realTicketModule = harness.developTicketRealModule;
+
+        var caught = null;
+        try {
+            harness.mod.action({
+                ticket: { key: 'TS-2000', fields: { summary: 'contract violation', description: '', labels: [] } },
+                jobParams: { customParams: { legResponseContract: { mode: 'enforce' } } }
+            });
+        } catch (e) { caught = e; }
+
+        assert.ok(gateRan, 'the delegated action must have run the real gate');
+        assert.ok(caught, 'the legResponseInvalid marked error must propagate out of developBugAndCreatePR');
+        assert.equal(caught && caught.legResponseInvalid, true, 'marker survives the passthrough');
+        assert.contains(caught && caught.message, 'RESPONSE-CONTRACT-REJECTED: response below minimum length');
+        // No swallow: the generic bug-error comment must NOT be posted.
+        assert.equal(harness.comments.filter(function (c) {
+            return c.comment.indexOf('Bug Development Error') !== -1;
+        }).length, 0, 'the wrapper must rethrow, not convert to a returned failure');
+    });
+
+    test('shadow: the marker on the delegated result passes through untouched', function () {
+        var harness = loadDevelopBugAndCreatePR({
+            file_read: function (args) {
+                if (args.path === 'outputs/response.md') return 'too short';
+                throw new Error('missing ' + args.path);
+            }
+        }, {
+            './developTicketAndCreatePR.js': {
+                action: function () {
+                    return {
+                        success: true,
+                        prUrl: 'https://github.com/acme/widgets/pull/2001',
+                        legResponseContract: 'RESPONSE-CONTRACT-SHADOW: response below minimum length'
+                    };
+                },
+                classifyInterruptedText: function (e, r) { return String(e || '') + '\n' + String(r || ''); }
+            }
+        });
+
+        var result = harness.mod.action({
+            ticket: { key: 'TS-2001', fields: { summary: 'shadow body', description: '', labels: [] } },
+            jobParams: { customParams: {} }
+        });
+
+        assert.equal(result.success, true, 'a shadow outcome must stay green');
+        assert.equal(result.prUrl, 'https://github.com/acme/widgets/pull/2001');
+        assert.equal(result.legResponseContract, 'RESPONSE-CONTRACT-SHADOW: response below minimum length',
+            'the shadow marker must ride the result the wrapper sees');
+    });
+
+});

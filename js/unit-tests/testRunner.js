@@ -275,7 +275,11 @@ var REAL_COMMON_MODULES = {
     ciAnalystParams: 'js/common/ciAnalystParams.js',
     // gh-1493: the terminal-signal delivery helpers are pure (no requires);
     // suites shim developBugAndCreatePR's siblings but resolve these for real.
-    terminalDelivery: 'js/common/terminalDelivery.js'
+    terminalDelivery: 'js/common/terminalDelivery.js',
+    // stage-0 dev-leg response contract: pure PR-body-source gate required by
+    // BOTH dev post-actions; suites resolve it for real (integration suites
+    // shim it explicitly when they pin the enforce/shadow behavior).
+    legResponseContract: 'js/common/legResponseContract.js'
 };
 
 function makeRequire(moduleMap) {

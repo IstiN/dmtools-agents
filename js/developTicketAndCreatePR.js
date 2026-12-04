@@ -21,6 +21,7 @@ const gitStaging = require('./common/gitStaging.js');
 // burning a per-tick retry against the quota wall.
 var quotaBreaker = require('./common/quotaCircuitBreaker.js');
 var toolchainSummary = require('./common/toolchainSummary.js');
+var legResponseContract = require('./common/legResponseContract.js');
 // gh-1301/gh-1435/gh-1511: shared ask-mode, developmentMode & plan hygiene.
 var needsInputCommon = require('./common/needsInput.js');
 var developmentMode = require('./common/developmentMode.js');
@@ -1931,7 +1932,7 @@ function rethrownAsIs(error) {
     // visible (fatal CLI environment; gh-683 / gh-729 / gh-742 dead letters;
     // gh-1087 quota park).
     return !!(error && (error.fatalCliEnvironment || error.gitOperationsFailure ||
-        error.prCreationFailure || error.interruptedReset || error.quotaPark));
+        error.prCreationFailure || error.interruptedReset || error.quotaPark || error.legResponseInvalid));
 }
 
 function recoverUnexpectedError(params, error) {
@@ -2121,7 +2122,7 @@ function finalizeDevelopmentSuccess(params, ctx, branchName, prResult, prApprove
         success: true,
         message: 'Ticket ' + ctx.ticketKey + ' developed, committed, and PR created',
         branchName: branchName,
-        prUrl: prResult.prUrl
+        prUrl: prResult.prUrl, legResponseContract: ctx.legResponseContract || null
     };
 }
 
@@ -2213,6 +2214,11 @@ function action(params) {
 
         var responseContent = ensureResponseForPrBody(ctx);
         console.log('Using outputs/response.md as PR body (' + responseContent.length + ' characters)');
+        // Dev-leg response contract (stage-0): shadow proceeds, enforce throws (js/common/legResponseContract.js).
+        ctx.legResponseContract = legResponseContract.gateResponseForPr(responseContent, ctx.customParams, {
+            ticketKey: ctx.ticketKey, markup: commentMarkup,
+            postComment: function (body) { getTracker().postComment(ctx.ticketKey, body); }
+        });
 
         var prResult = createDevelopmentPr(params, ctx, branchName);
 

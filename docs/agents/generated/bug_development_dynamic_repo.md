@@ -105,6 +105,7 @@ _Develop Bug and Create PR Post-Action — Dynamic Repository variant_
   - `developmentModeConfig.plan`
   - `dryRun`
   - `feedbackLoop`
+  - `legResponseContract`
   - `localTeammate`
   - `managedSubmodules`
   - `projectKey`
@@ -163,6 +164,7 @@ _Develop Bug and Create PR Post-Action — Dynamic Repository variant_
 - `contentOutput` _(used by JS action)_
 - `contentOutput.target` _(used by JS action)_
 - `customStatuses` _(used by JS action)_
+- `legResponseContract` _(used by JS action)_
 - `localTeammate` _(used by JS action)_
 - `managedSubmodules` _(used by JS action)_
 - `projectKey` _(used by JS action)_
