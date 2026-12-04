@@ -741,6 +741,10 @@ function makeSmAgent(opts) {
                 takeMutexTickSnapshot: function () { return null; }
             },
             './common/branchLegGuard.js': loadModule('js/common/branchLegGuard.js', makeRequire({ './legRunVocab.js': legRunVocabReal() }), {}),
+            // pr-2603: the dispatcher-side visibility grace latch — pure leaf,
+            // loaded real; workflowDispatch.js requires it hoisted, so the
+            // sandbox map must carry it under workflowDispatch's sibling spec.
+            './common/dispatchLatch.js': loadModule('js/common/dispatchLatch.js', makeRequire({}), {}),
             './common/nakedPrReconcile.js': loadModule('js/common/nakedPrReconcile.js', makeRequire({}), {}),
             // gh-1387 comment-reduction (L2): repeat-notice suppression for the
             // arm and red-gate arm notices — the real machineNotice leaf.
@@ -11938,6 +11942,12 @@ suite('smAgent: review in-progress carrier + in-tick dispatch latch (gh-1540)', 
     // nothing about the deployed guard chain.
 
     test('the latch resets between ticks — each tick still dispatches its one leg', function () {
+        // Per-tick mute is gh-1540's contract (initTickState resets it). The
+        // pr-2603 grace latch is process-level: it does NOT reset here, but a
+        // grace HIT is single-use — the second tick's first arm consumes the
+        // entry and the second lane proceeds into the cancel backstop (the
+        // documented residual posture; pinned at unit level in
+        // test_dispatchLatch.js).
         var sm = makeSmAgent({
             fileMap: carrierFileMap(),
             github: { items: reworkCloseWorld(false) }
@@ -11952,9 +11962,18 @@ suite('smAgent: review in-progress carrier + in-tick dispatch latch (gh-1540)', 
             'one leg PER TICK — the latch is per-tick state, never a permanent mute');
     });
 
-    test('different legs on the same branch still both dispatch (the latch keys branch::leg)', function () {
+    test('sibling legs on the same branch within the visibility grace — the second lane waits (pr-2603)', function () {
+        // pr-2603 closure: the grace latch keys workflowFile|branch (the
+        // branchLegGuard shape), NOT branch::leg — the gh-1028 single-writer
+        // invariant extends over the API eventual-consistency window, so a
+        // rework lane arming seconds after a review lane on the SAME branch
+        // waits for the next tick (where the ACTIVE probe owns the branch
+        // again). The gh-1540 latch itself still keys branch::leg — the
+        // review leg's own recording never suppresses a rework lane; the
+        // grace log line (not the in-tick latch log) names the skip.
         var rules = deployedRulesOf('sm_github.json', ['review-on-label', 'rework-on-label']);
         var sm = makeSmAgent({
+            captureConsole: true,
             fileMap: carrierFileMap(),
             github: { items: [{ key: 'pr-1227', labels: ['agent:review', 'agent:rework'],
                 issueNumber: 1226, prNumber: 1227, branch: 'ai/gh-1226',
@@ -11963,8 +11982,16 @@ suite('smAgent: review in-progress carrier + in-tick dispatch latch (gh-1540)', 
 
         sm.action(gh1540Params(rules));
 
-        assert.equal(sm.capturedTriggers.length, 2,
-            'review and rework are different legs — the latch never merges them');
+        assert.equal(sm.capturedTriggers.length, 1,
+            'the review leg dispatches; the rework leg on the SAME branch hits the visibility grace');
+        assert.equal(JSON.parse(sm.capturedTriggers[0].inputs).leg, 'review',
+            'the dispatched leg is the review leg');
+        assert.ok((sm.capturedLogs || []).some(function (l) {
+            return l.indexOf('visibility grace') !== -1 && l.indexOf('ai/gh-1226') !== -1;
+        }), 'the suppressed rework lane names the branch + grace in the tick log');
+        assert.ok(!(sm.capturedLogs || []).some(function (l) {
+            return l.indexOf('in-tick dispatch latch') !== -1;
+        }), 'the gh-1540 latch (branch::leg) never fired — the grace is the layer that caught it');
     });
 
     test('no-branch carriers bypass the latch (one rule, several tickets, one tick)', function () {

@@ -14,6 +14,7 @@ var dispatchInputsModule = require('./dispatchInputs.js');
 var scmModule = require('../common/scm.js');
 var triggerFailuresModule = require('../common/triggerFailures.js');
 var validationLivenessModule = require('../common/validationLiveness.js');
+var dispatchLatchModule = require('../common/dispatchLatch.js');
 var workflowRunTrackingModule = require('./workflowRunTracking.js');
 var TERMINAL_PR_SKIP_MSG = 'terminal PR — dispatch skipped';
 // gh-1540 — the in-tick dispatch latch: one SM tick can evaluate several
@@ -43,6 +44,14 @@ function recordInTickDispatch(item, rule) {
   if (key) inTickDispatchLatch[key] = true;
 }
 function resetInTickDispatchLatch() { inTickDispatchLatch = {}; }
+// pr-2603 — the dispatcher-side visibility grace: a run dispatched seconds ago
+// is invisible to every list-based probe (GitHub API eventual consistency), so
+// two sibling lanes on the SAME branch can both conclude "arm" and dispatch
+// twins. The latch (js/common/dispatchLatch.js, process-level — it survives
+// initTickState, the hole the pr-2603 twin slipped through) keys
+// workflowFile|branch like branchLegGuard and is consulted after the probes,
+// before the trigger; the knob sm.dispatchVisibilityGraceMs (the latch's
+// graceMsOf) defaults to 90s, 0 = off.
 var TAG_ONLY_STAGE_KEYS = {
   PASSED: true, FAILED: true, IN_REVIEW_PASSED: true, IN_REVIEW_FAILED: true,
   SKIPPED: true, IRRELEVANT: true, BUG_TO_FIX: true, IN_TESTING: true,
@@ -380,14 +389,26 @@ function applyForkCheckoutInputs(plan, inputs, item) {
     inputs.pr = inputs.pr || String(item.prNumber);
   }
 }
-function dispatchPreparedWorkflow(deps, repoInfo, scm, plan, inputs, ticketKey, projectKey, item, rule) {
+function dispatchPreparedWorkflow(deps, repoInfo, scm, plan, inputs, ticketKey, projectKey, item, rule, effectiveConfig) {
   applyForkCheckoutInputs(plan, inputs, item);
   if (deps.dry) {
     deps.log('  [dry] ▶️ ' + ticketKey + ' dispatch:' + plan.workflowFile + ' inputs=' + JSON.stringify(inputs));
     return;
   }
+  // pr-2603: the visibility-grace gate — consulted at the dispatch site,
+  // after every list-based probe (blind to a run dispatched moments ago) and
+  // the gh-1540 in-tick latch (branch::leg), before the trigger. Dry mode
+  // returned above: a dry dispatch arms nothing. The skip log names the
+  // grace, so the tick's own log always says why.
+  var graceMs = dispatchLatchModule.graceMsOf(effectiveConfig);
+  var graceKey = dispatchLatchModule.dispatchLatchKey(plan.workflowFile, item && item.branch);
+  if (dispatchLatchModule.isWithinGrace(graceKey, Date.now(), graceMs)) {
+    deps.log('  ⏭️  ' + ticketKey + ' skipped (recent dispatch of ' + String(item && item.branch) + ' within the ' + Math.round(graceMs / 1000) + 's visibility grace — sibling-lane race guard: a run dispatched moments ago is not yet visible to the active-run probes)');
+    return false;
+  }
   dispatchInputsModule.triggerWorkflowCompatible(scm, repoInfo, plan, inputs);
   if (rule) recordInTickDispatch(item, rule);
+  dispatchLatchModule.noteDispatch(dispatchLatchModule.dispatchLatchKey(plan.workflowFile, item && item.branch), Date.now());
   deps.log('  ✅ Triggered ' + plan.workflowFile + '@' + plan.workflowRef + ' for ' + ticketKey + (projectKey ? ' [project_key=' + projectKey + ']' : ''));
   return true;
 }
@@ -411,7 +432,7 @@ function triggerWorkflow(deps, repoInfo, ticketKey, rule, effectiveConfig, workf
         inTickDispatchKey(item, rule) + ' already dispatched this tick — gh-1540: one leg per branch per tick)');
       return false;
     }
-    return dispatchPreparedWorkflow(deps, repoInfo, scm, plan, inputs, ticketKey, projectKey, item, rule);
+    return dispatchPreparedWorkflow(deps, repoInfo, scm, plan, inputs, ticketKey, projectKey, item, rule, effectiveConfig);
   } catch (e) {
     var failClass = triggerFailuresModule.classifyTriggerError(e && e.message);
     deps.warn('  ⚠️  Workflow trigger failed for ' + ticketKey + ' (' + failClass + ', ref=' + plan.workflowRef + '): ' + (e.message || e));

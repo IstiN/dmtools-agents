@@ -60,6 +60,7 @@
         "js/unit-tests/test_developmentModeAdaptive.js",
         "js/unit-tests/test_developmentModePlan.js",
         "js/unit-tests/test_dfManager.js",
+        "js/unit-tests/test_dispatchLatch.js",
         "js/unit-tests/test_duplicationRatchet.js",
         "js/unit-tests/test_enhanceSDAPIDescriptionAndAssess.js",
         "js/unit-tests/test_enhanceSolutionDesignDescriptionAndAssess.js",
