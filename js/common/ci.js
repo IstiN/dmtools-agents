@@ -198,6 +198,7 @@ function stampRequiredChecks(options) {
     return summary;
 }
 
+
 function _runIdFromCheckUrl(c) {
     var url = (c && (c.details_url || c.detailsUrl || c.html_url || c.htmlUrl)) || '';
     var m = /\/actions\/runs\/(\d+)/.exec(String(url));
@@ -218,6 +219,7 @@ function _cancelledRunIds(checkRuns) {
 function _isFailedCheckInNonCancelledRun(c, cancelledRunIds) {
     if (!c || (c.conclusion !== 'failure' && c.conclusion !== 'timed_out')) return false;
     if (c.conclusion !== 'failure') return true;
+    if (!/^(quality|binaries smoke) gate$/i.test(String(c.name || '').trim())) return true;
     var rid = _runIdFromCheckUrl(c);
     return !(rid && cancelledRunIds[rid]);
 }

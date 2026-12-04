@@ -877,6 +877,58 @@ suite('factoryState — v3 tokens (optional per-leg usage)', function () {
     assert.equal(st.lanes.pr_created[0].tokens[0].leg, 'early');
     assert.equal(st.lanes.pr_created[0].tokens[1].leg, 'late');
   });
+
+  test('PR cards attach and merge issue-<N> token rows from linked issue (branch/title/body) sorted by at ascending', function () {
+    var st = fsModule.buildFactoryState({
+      repoInfo: { owner: 'o', repo: 'r' }, now: NOW,
+      prs: [
+        { number: 2610, title: 'gh-2608 [GOAL] Fa web app', labels: [],
+          head: { ref: 'ai/gh-2608', sha: 'sha2610' }, user: { login: 'bot' },
+          created_at: '2026-10-03T06:00:00Z' },
+        { number: 2612, title: 'gh-2609 title-linked', labels: [],
+          head: { ref: 'feat/custom', sha: 'sha2612' }, user: { login: 'bot' },
+          created_at: '2026-10-03T06:00:00Z' },
+        { number: 2613, title: 'body-linked', body: 'Fixes #2614', labels: [],
+          head: { ref: 'feat/body', sha: 'sha2613' }, user: { login: 'bot' },
+          created_at: '2026-10-03T06:00:00Z' }
+      ],
+      mergedPrs: [
+        { number: 2599, title: 'gh-2598 merged', labels: [],
+          head: { ref: 'ai/gh-2598', sha: 'sha2599' }, user: { login: 'bot' },
+          created_at: '2026-10-03T05:00:00Z', merged_at: '2026-10-03T11:00:00Z' }
+      ],
+      tokens: {
+        'issue-2608': [
+          { leg: 'dev', at: '2026-10-03T07:00:00Z', prompt: 100, completion: 50, total: 150 },
+          { leg: 'rework', at: '2026-10-03T09:00:00Z', prompt: 80, completion: 20, total: 100 }
+        ],
+        'pr-2610': [
+          { leg: 'review', at: '2026-10-03T08:00:00Z', prompt: 40, completion: 10, total: 50 }
+        ],
+        'issue-2609': [
+          { leg: 'dev', at: '2026-10-03T07:30:00Z', prompt: 10, completion: 5, total: 15 }
+        ],
+        'issue-2614': [
+          { leg: 'dev', at: '2026-10-03T07:45:00Z', prompt: 20, completion: 5, total: 25 }
+        ],
+        'issue-2598': [
+          { leg: 'dev', at: '2026-10-03T06:00:00Z', prompt: 200, completion: 50, total: 250 }
+        ],
+        'pr-2599': [
+          { leg: 'rework', at: '2026-10-03T08:00:00Z', prompt: 100, completion: 25, total: 125 }
+        ]
+      },
+      runs: []
+    });
+    var c2610 = st.lanes.pr_created.filter(function (c) { return c.pr === 2610; })[0];
+    assert.deepEqual(c2610.tokens.map(function (t) { return t.leg; }), ['dev', 'review', 'rework']);
+    var c2612 = st.lanes.pr_created.filter(function (c) { return c.pr === 2612; })[0];
+    assert.equal(c2612.tokens.length, 1);
+    var c2613 = st.lanes.pr_created.filter(function (c) { return c.pr === 2613; })[0];
+    assert.equal(c2613.tokens.length, 1);
+    var m2599 = st.lanes.merged_recent[0];
+    assert.deepEqual(m2599.tokens.map(function (t) { return t.leg; }), ['dev', 'rework']);
+  });
 });
 
 // ── v3 — readTokensFile (optional factory-published usage feed) ──────────────

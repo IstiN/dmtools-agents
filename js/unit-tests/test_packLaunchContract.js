@@ -194,4 +194,13 @@ suite('pack launch contract: pack-path aware naming helpers', function () {
         assert.ok(runAgent.indexOf('${usage_name%-[0-9]*}') !== -1,
             'the version tail is stripped so usage reports keep the legacy agent name');
     });
+
+    test('fa-session.sh normalizes duplicated gh-gh-<N> display keys and fa.sh preserves preconfigured session env', function () {
+        var faSession = file_read({ path: 'setup/fa-session.sh' });
+        assert.ok(faSession.indexOf('[gG][hH]-[gG][hH]-[0-9]*') !== -1,
+            'duplicated gh-gh-<N> display keys are normalized to gh-<N>');
+        var faSetup = file_read({ path: 'setup/fa.sh' });
+        assert.ok(faSetup.indexOf('if [ -n "${FA_SESSION_NAME:-}" ] && [ -n "${FA_SESSION_ROOT:-}" ]') !== -1,
+            'setup/fa.sh does not overwrite FA_SESSION_NAME/FA_SESSION_ROOT when already configured');
+    });
 });
