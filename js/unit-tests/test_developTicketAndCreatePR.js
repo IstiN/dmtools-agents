@@ -4232,3 +4232,209 @@ suite('developTicketAndCreatePR — interLegGitDelta finalized HEAD stamp', func
         assert.equal(called, 1);
     });
 });
+
+// ── stage-0: dev-leg response contract (PR-body-source gate) ────────────────
+// Pins the gate that kills the phantom-PR path: a silently-died AI CLI (no
+// interrupted comment → gh-742 blind) used to cut a PR with the
+// 'Development changes.' placeholder body and the wrapper armed agent:review
+// on it. Shadow (the default) warns + lets the PR proceed; enforce throws the
+// gh-742-style marked error BEFORE createPullRequest — review never arms.
+suite('developTicketAndCreatePR — dev-leg response contract (stage-0)', function () {
+
+    function recordingGitMock(branchName, prUrl) {
+        var commands = [];
+        var inner = committedWorkGitMock(branchName, prUrl);
+        return {
+            commands: commands,
+            // substring match over the recorded full command lines
+            ranCommand: function (prefix) {
+                return commands.join('|').indexOf(prefix) !== -1;
+            },
+            cli: function (args) {
+                commands.push(args.command);
+                return inner(args);
+            }
+        };
+    }
+
+    function validPrBody() {
+        var body = '### What changed\n- Tokenizer rewrite: the scanner now keeps byte offsets for every token,\n';
+        body += '- the parser hands those offsets to the diagnostics layer,\n';
+        body += '- and the formatter round-trips them without losing column information\n';
+        while (body.trim().length < 220) {
+            body += '- follow-up note: covered end to end by the new unit suite.\n';
+        }
+        return body;
+    }
+
+    test('enforce: a placeholder-quality body fails the run BEFORE createPullRequest', function () {
+        var comments = [];
+        var movedTo = [];
+        var git = recordingGitMock('ai/TS-1900', 'https://github.com/acme/widgets/pull/1900');
+        var loaded = loadForOutcomePinning({
+            cli_execute_command: git.cli,
+            jira_post_comment: function (args) { comments.push(args); },
+            jira_move_to_status: function (args) { movedTo.push(args.statusName); }
+        }, { responseMd: 'done.' });
+
+        var caught = null;
+        try {
+            loaded.mod.action({
+                ticket: { key: 'TS-1900', fields: { summary: 'silent death', description: '', labels: [] } },
+                metadata: { contextId: 'story_development' },
+                customParams: { legResponseContract: { mode: 'enforce' } }
+            });
+        } catch (e) { caught = e; }
+
+        assert.ok(caught, 'a placeholder-quality body must fail the run in enforce mode');
+        assert.equal(caught.legResponseInvalid, true, 'the gh-742-style marker must ride the error');
+        assert.contains(caught.message, 'RESPONSE-CONTRACT-REJECTED: response below minimum length');
+
+        // createPullRequest never entered: its own verification block
+        // (ls-remote on the BASE branch — the publish pipeline only probes the
+        // HEAD branch post-push) and the gh pr create call are unique to it.
+        assert.equal(git.ranCommand('git ls-remote --heads origin main'), false,
+            'createPullRequest base verification must NOT run');
+        assert.equal(git.ranCommand('gh pr create'), false,
+            'createPullRequest must NOT run after a contract rejection');
+
+        // The violation is visible: comment carries the greppable marker.
+        var violation = comments.filter(function (c) { return c.comment.indexOf('RESPONSE-CONTRACT-REJECTED:') !== -1; });
+        assert.equal(violation.length, 1, 'exactly one contract-violation comment, got: ' + comments.length);
+
+        // NO retry loop: the leg does not reset the ticket for re-dispatch —
+        // the zombie/park machinery stays the only re-dispatch path.
+        assert.deepEqual(movedTo, [], 'a contract rejection must not move the ticket (no reset-for-retry)');
+    });
+
+    test('enforce: an empty response body rejects with the missing-or-empty reason', function () {
+        var comments = [];
+        var git = recordingGitMock('ai/TS-1901', 'https://github.com/acme/widgets/pull/1901');
+        var loaded = loadForOutcomePinning({
+            cli_execute_command: git.cli,
+            jira_post_comment: function (args) { comments.push(args); },
+            jira_move_to_status: function () { }
+        }, { responseMd: '   \n\t  ' });
+
+        // Layered defense: a blank body never REACHES the gate through
+        // action() — ensureResponseForPrBody's pre-existing cold reset
+        // (interruptedReset, gh-742/gh-775) owns that path. Pin that order…
+        var viaAction = null;
+        try {
+            loaded.mod.action({
+                ticket: { key: 'TS-1901', fields: { summary: 'blank body', description: '', labels: [] } },
+                metadata: { contextId: 'story_development' },
+                customParams: { legResponseContract: { mode: 'enforce' } }
+            });
+        } catch (e) { viaAction = e; }
+        assert.ok(viaAction && viaAction.interruptedReset === true,
+            'a blank body must hit the pre-existing cold reset, not the gate');
+
+        // …and drive the gate directly for its own blank-body rule (the
+        // module owns the behavior; the dev file only injects its seams).
+        var gateCaught = null;
+        var contractModule = loadModule('js/common/legResponseContract.js', makeRequire({}));
+        try {
+            contractModule.gateResponseForPr('   \n\t  ',
+                { legResponseContract: { mode: 'enforce' } },
+                {
+                    ticketKey: 'TS-1901',
+                    markup: commentMarkupModule,
+                    postComment: function (body) { comments.push({ comment: body }); }
+                });
+        } catch (e) { gateCaught = e; }
+        assert.ok(gateCaught && gateCaught.legResponseInvalid, 'the gate must reject a whitespace-only body');
+        assert.contains(gateCaught.message, 'RESPONSE-CONTRACT-REJECTED: response.md missing or empty');
+        assert.equal(comments.filter(function (c) {
+            return c.comment.indexOf('RESPONSE-CONTRACT-REJECTED:') !== -1;
+        }).length, 1, 'the violation comment posts once');
+    });
+
+    test('shadow (default): the PR is STILL created and the marker rides the result', function () {
+        var comments = [];
+        var prUrl = 'https://github.com/acme/widgets/pull/1902';
+        var git = recordingGitMock('ai/TS-1902', prUrl);
+        var loaded = loadForOutcomePinning({
+            cli_execute_command: git.cli,
+            jira_post_comment: function (args) { comments.push(args); },
+            jira_move_to_status: function () { }
+        }, { responseMd: 'done.' });
+
+        var result = loaded.mod.action({
+            ticket: { key: 'TS-1902', fields: { summary: 'shadow body', description: '', labels: [] } },
+            metadata: { contextId: 'story_development' },
+            customParams: {}
+        });
+
+        assert.equal(result.success, true, 'shadow mode must not fail the leg');
+        assert.equal(result.prUrl, prUrl, 'shadow mode must still create the PR');
+        assert.equal(result.legResponseContract, 'RESPONSE-CONTRACT-SHADOW: response below minimum length');
+        assert.ok(git.ranCommand('gh pr create'), 'the PR creation command must have run');
+
+        // No rejection comment in shadow — the warn is the observability, the
+        // marker on the result is the countable signal.
+        assert.equal(comments.filter(function (c) {
+            return c.comment.indexOf('RESPONSE-CONTRACT-REJECTED:') !== -1;
+        }).length, 0, 'shadow mode must not post the violation comment');
+    });
+
+    test('a valid body passes ENFORCE with no marker on the result', function () {
+        var prUrl = 'https://github.com/acme/widgets/pull/1903';
+        var git = recordingGitMock('ai/TS-1903', prUrl);
+        var loaded = loadForOutcomePinning({
+            cli_execute_command: git.cli
+        }, { responseMd: validPrBody() });
+
+        var result = loaded.mod.action({
+            ticket: { key: 'TS-1903', fields: { summary: 'real work', description: '', labels: [] } },
+            metadata: { contextId: 'story_development' },
+            customParams: { legResponseContract: { mode: 'enforce', minBodyChars: 200 } }
+        });
+
+        assert.equal(result.success, true);
+        assert.equal(result.prUrl, prUrl);
+        assert.equal(result.legResponseContract, null, 'a valid body carries no contract marker');
+        assert.ok(git.ranCommand('gh pr create'), 'the PR creation command must have run');
+    });
+
+    test('a valid body passes SHADOW (default knob) with no marker on the result', function () {
+        var prUrl = 'https://github.com/acme/widgets/pull/1904';
+        var git = recordingGitMock('ai/TS-1904', prUrl);
+        var loaded = loadForOutcomePinning({
+            cli_execute_command: git.cli
+        }, { responseMd: validPrBody() });
+
+        var result = loaded.mod.action({
+            ticket: { key: 'TS-1904', fields: { summary: 'real work', description: '', labels: [] } },
+            metadata: { contextId: 'story_development' },
+            customParams: {}
+        });
+
+        assert.equal(result.success, true);
+        assert.equal(result.prUrl, prUrl);
+        assert.equal(result.legResponseContract, null);
+    });
+
+    test('loader wiring: the loaded dev module resolves the contract module', function () {
+        var loaded = loadForOutcomePinning({}, {});
+        // The dev module requires ./common/legResponseContract.js at load;
+        // a missing REAL_COMMON_MODULES entry fails the whole suite at load.
+        // Pin the gate's presence through a live shadow run instead of an
+        // export check (the dev file adds no exports for the gate).
+        var result = loaded.mod.enforceResponseContract === undefined;
+        var git = recordingGitMock('ai/TS-1905', 'https://github.com/acme/widgets/pull/1905');
+        var probe = loadForOutcomePinning({
+            cli_execute_command: git.cli
+        }, { responseMd: 'done.' });
+        var outcome = probe.mod.action({
+            ticket: { key: 'TS-1905', fields: { summary: 'x', description: '', labels: [] } },
+            metadata: { contextId: 'story_development' },
+            customParams: {}
+        });
+        assert.equal(outcome.success, true);
+        assert.equal(outcome.legResponseContract, 'RESPONSE-CONTRACT-SHADOW: response below minimum length',
+            'the gate must run inside action() through the resolved module');
+        assert.ok(result !== undefined, 'sanity');
+    });
+
+});

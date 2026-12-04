@@ -27,6 +27,10 @@
         "adaptive": {
           "planThreshold": 3
         }
+      },
+      "legResponseContract": {
+        "mode": "shadow",
+        "minBodyChars": 200
       }
     },
     "inputJql": "key = PROJ-74",
