@@ -131,9 +131,9 @@ var DEFAULTS = {
     smRules: null,
     smMergeRules: null,
     workflowRef: '',
-    sm: {
-        workflowRef: ''
-    },
+    // sm.dispatchVisibilityGraceMs — the pr-2603 twin-dispatch visibility grace
+    // in ms (0 = off); the latch: js/common/dispatchLatch.js graceMsOf.
+    sm: { workflowRef: '', dispatchVisibilityGraceMs: 90000 },
 
     // Base directory for agent JSON configs (e.g. "projects/alpha").
     // When set, smRules.configFile values without a "/" are resolved relative to this dir.
