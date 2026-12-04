@@ -150,7 +150,7 @@ function resolveDefaultSessionSubpath(ctx) {
     var group = ctx.sessionGroup || sessionGroupForConfig(cfg);
     return '.dmtools/fa-sessions/' +
         slugifySegment(repo) + '/' +
-        slugifySegment(key) + '/' +
+        slugifySegment(key).replace(/^gh-gh-(?=[0-9])/, 'gh-') + '/' +
         slugifySegment(group);
 }
 

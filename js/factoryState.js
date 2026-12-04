@@ -18,50 +18,6 @@
  *                                  // one asset per factory)
  * }
  *
- * ── Schema 2 (lifecycle timestamps) ──────────────────────────────────────────
- * Schema 1 carried only the label lanes — the board could see WHERE a card
- * was, never HOW LONG it had been there or when it moved. Schema 2 stamps
- * every card with the pipeline's transition times so the whole flow (dev →
- * PR → review → approve → validate → merge) is measurable:
- *
- *   prCreated     GitHub PR.created_at (github_list_prs — free, exact)
- *   mergedAt      GitHub PR.merged_at (merged PRs, last 7d lane)
- *   reviewedAt    ai_pr_reviewed  label time
- *   approvedAt    pr_approved     label time
- *   validatingAt  ai_validating   label time (the arm)
- *   devStartedAt  issue-side: first snapshot that saw agent:dev without
- *                 ai_developed (the dev leg's running window)
- *
- * Label times are NOT free GitHub fields. Two candidate sources were
- * prototyped: (a) per-item timeline REST calls (`issues/N/events` — one
- * request per PR per tick, 10-min cadence → rate-limit and wall-clock
- * cost that grows with board size) and (b) snapshot accumulation: the tick
- * already probes the previous state file on the factory-data branch for the
- * publish sha; reusing that one fetch, every new snapshot carries forward
- * the timestamps it stamped before and stamps `now` on transitions it
- * witnesses (label present now, absent in the previous snapshot). (b) costs
- * ONE extra gh call per tick regardless of board size and is exact to the
- * tick cadence (~10 min) — chosen. Cost: the very first snapshot after the
- * upgrade has no label history (those fields stay null until each card's
- * next transition); GitHub-native fields (prCreated/mergedAt) are exact
- * from snapshot one. Snapshot history (the `<base>-history.json` index)
- * keeps the raw evidence for time travel either way.
- *
- * ── Schema 2, checks records (gh-816 citation integrity) ────────────────────
- * card.checks is one uniform record shape everywhere it appears — open card
- * cite, merged_recent cite, checks.auxiliary side-run leg, carried record:
- *
- *   verdict       status, or the conclusion once terminal (ONE vocabulary —
- *                 auxiliary and carried records never invent a third name)
- *   at / url      run created_at / html_url
- *   runId/name/sha/conclusion   audit identity (merged_recent persistence)
- *   runStartedAt/updatedAt      gh-769 CI wall-time vs queue-wait split
- *   auxiliary     the freshest SM side-run leg on the head — evidence, never
- *                 the cite (same shape, no carried flag: it is live evidence)
- *   carried       true ONLY on a carried record whose conclusion never
- *                 landed — unverified, not live (never set on terminal
- *                 records; nothing resolves a merged card in flight)
- *
  * Pure functions here (no tool globals) — smAgent wires deps; tests inject
  * mocks. CommonJS module like every other js/ module.
  */
@@ -807,15 +763,8 @@ function normalizeMutexSnapshot(input) {
 
 // gh-1000 — phantom-holder bookkeeping (second tier). Present only when
 // the SM published a mutex snapshot this tick; malformed blobs drop.
-function applyMutexSnapshot(state, input) {
+function applyOptionalSnapshots(state, input) {
     if (input.mutex) state.mutex = normalizeMutexSnapshot(input.mutex);
-}
-
-// gh-113 AC3 — the guest dead-zone block rides the snapshot verbatim (the
-// smAgent side already merged the per-PR first-seen carry over
-// input.prev.deadZone); absent on both sides ⇒ the key stays absent, the
-// schema never changes.
-function applyDeadZoneSnapshot(state, input) {
     if (input.deadZone) state.deadZone = input.deadZone;
 }
 
@@ -1045,8 +994,7 @@ function buildFactoryState(input) {
     // gh-825 — the board header's global Σ$ (all cards, 14d window). Absent
     // key when pricing is off/absent/malformed: the board renders tokens-only.
     if (costs) state.costs = costs;
-    applyMutexSnapshot(state, input);
-    applyDeadZoneSnapshot(state, input);
+    applyOptionalSnapshots(state, input);
     return state;
 }
 
@@ -1123,21 +1071,29 @@ function sortAndCapBacklog(backlog) {
 /** GitHub PR identity fields shared by the open card and the terminal card. */
 function prIdentity(pr) {
     return {
-        pr: pr.number,
-        title: pr.title,
+        pr: pr.number, title: pr.title,
         author: pr.user && pr.user.login,
-        branch: pr.head && pr.head.ref,
-        head: pr.head && pr.head.sha,
-        labels: (pr.labels || []).map(function (l) {
-            return l && l.name || l;
-        })
+        branch: pr.head && pr.head.ref, head: pr.head && pr.head.sha,
+        labels: (pr.labels || []).map(function (l) { return l && l.name || l; })
     };
+}
+
+function prLinkedIssueKey(pr) {
+    var text = [pr.head && pr.head.ref, pr.title, pr.body].join('\n');
+    var m = /(?:(?:^|[^a-z0-9])gh-0*(\d+)|(?:closes|fixes|resolves)\s+#(\d+))/i.exec(text);
+    return m ? 'issue-' + parseInt(m[1] || m[2], 10) : '';
+}
+
+function prCardTokens(pr, tmap) {
+    var prRows = tmap['pr-' + pr.number];
+    var issueRows = tmap[prLinkedIssueKey(pr)];
+    if (prRows && issueRows) return issueRows.concat(prRows).sort(tokenRowAtAsc);
+    return prRows || issueRows || null;
 }
 
 /** One open PR → { lane, card }: label lanes + carried/ stamped timestamps. */
 function openPrCard(pr, checks, now, tmap, pix, hasPrev) {
     var card = prIdentity(pr);
-    // headVerdict already returns the card-shaped record (or null)
     card.checks = checks || null;
     card.prCreated = iso(pr.created_at);
     // FIFO position inside approved_queue is filled after the sort
@@ -1147,7 +1103,8 @@ function openPrCard(pr, checks, now, tmap, pix, hasPrev) {
     mergeLabelTimestamps(card, pix.pr[pr.number], hasPrev);
     card.history = nextHistory(pix.pr[pr.number], pix.prLane[pr.number],
         lane, now, hasPrev);
-    if (tmap['pr-' + pr.number]) card.tokens = tmap['pr-' + pr.number];
+    var tok = prCardTokens(pr, tmap);
+    if (tok) card.tokens = tok;
     delete card._now;
     return { lane: lane, card: card };
 }
@@ -1288,7 +1245,8 @@ function mergedPrCard(pr, mergedChecks, now, tmap, pix) {
     carryTimestamps(card, pix.pr[pr.number]);
     card.history = nextHistory(pix.pr[pr.number], pix.prLane[pr.number],
         'merged_recent', now, true, card.mergedAt || now);
-    if (tmap['pr-' + pr.number]) card.tokens = tmap['pr-' + pr.number];
+    var tok = prCardTokens(pr, tmap);
+    if (tok) card.tokens = tok;
     delete card._now;
     return card;
 }
@@ -1312,19 +1270,14 @@ function stampQueuePositions(lanes) {
     });
 }
 
-function copyLatchInto(carry, latch) {
-    if (latch && typeof latch === 'object') {
-        Object.keys(latch).forEach(function (k) { carry[k] = latch[k]; });
-    }
-}
 
 // gh-806: the previous snapshot's latch map is the carry source, this
 // tick's live map (arms + clears that already happened mid-tick) merges
 // over it.
 function mergeLatchCarry(prevLatch, liveLatch) {
     var carry = {};
-    copyLatchInto(carry, prevLatch);
-    copyLatchInto(carry, liveLatch);
+    if (prevLatch && typeof prevLatch === 'object') Object.assign(carry, prevLatch);
+    if (liveLatch && typeof liveLatch === 'object') Object.assign(carry, liveLatch);
     return carry;
 }
 

@@ -846,4 +846,31 @@ suite('cancelled workflow run aggregator gates (if: always())', function () {
         assert.deepEqual(mrReal().failingCheckNames(rollup), ['Quality gate']);
 
     });
+
+    test('non-aggregator FAILURE in a run WITH a CANCELLED sibling remains FAILURE while aggregator gates become CANCELLED', function () {
+        var rollup = [
+            {
+                id: 301,
+                name: 'Build macOS (debug)',
+                conclusion: 'cancelled',
+                status: 'completed',
+                details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/301'
+            },
+            {
+                id: 302,
+                name: 'Flutter app CRAP ratchet',
+                conclusion: 'failure',
+                status: 'completed',
+                details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/302'
+            },
+            {
+                id: 303,
+                name: 'Quality gate',
+                conclusion: 'failure',
+                status: 'completed',
+                details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/47260906439/job/303'
+            }
+        ];
+        assert.deepEqual(mrReal().failingCheckNames(rollup), ['Flutter app CRAP ratchet']);
+    });
 });

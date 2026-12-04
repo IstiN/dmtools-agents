@@ -121,6 +121,12 @@ configure_fa_session() {
     key="$(git -C "${workspace}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo local)"
   fi
 
+  # Normalize duplicated "gh-gh-<N>" display keys (e.g. when a caller prefixes
+  # "GH-" onto an anchor that is already "gh-<N>") to the canonical "gh-<N>".
+  case "${key}" in
+    [gG][hH]-[gG][hH]-[0-9]*) key="gh-${key#[gG][hH]-[gG][hH]-}" ;;
+  esac
+
   local repo_slug="$(_slug "${repo}")"
   local key_slug="$(_slug "${key}")"
   local group_slug="$(_slug "${group}")"

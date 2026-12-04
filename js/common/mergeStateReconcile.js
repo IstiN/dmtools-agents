@@ -177,9 +177,14 @@ function cancelledRunIdSet(rollup) {
     return out;
 }
 
+function isAggregatorGateLabel(r) {
+    var label = String((r && (r.name || r.context)) || '').trim().toLowerCase();
+    return label === 'quality gate' || label === 'binaries smoke gate';
+}
+
 function effectiveConclusionOf(r, cancelledRuns) {
     var concl = conclusionOf(r);
-    if (concl === 'FAILURE' && cancelledRuns) {
+    if (concl === 'FAILURE' && cancelledRuns && isAggregatorGateLabel(r)) {
         var rid = runIdFromUrl(r);
         if (rid && cancelledRuns[rid]) return 'CANCELLED';
     }

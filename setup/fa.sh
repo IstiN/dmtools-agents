@@ -25,6 +25,9 @@ _configure_session() {
   if [ -z "${AI_TEAMMATE_CONFIG_FILE:-}" ]; then
     return 0
   fi
+  if [ -n "${FA_SESSION_NAME:-}" ] && [ -n "${FA_SESSION_ROOT:-}" ]; then
+    return 0
+  fi
   if [ -f "${SCRIPT_DIR}/fa-session.sh" ]; then
     # shellcheck source=/dev/null
     source "${SCRIPT_DIR}/fa-session.sh" env

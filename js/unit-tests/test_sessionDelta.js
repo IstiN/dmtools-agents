@@ -894,6 +894,18 @@ suite('sessionDelta.resolveDefaultSessionSubpath (gh-1224)', function() {
             '.dmtools/fa-sessions/acme-corp-repo/display-9/test-review');
     });
 
+    test('normalizes duplicated gh-gh-<N> display keys in resolveDefaultSessionSubpath', function() {
+        assert.equal(
+            sessionDelta.resolveDefaultSessionSubpath({
+                env: envOf({
+                    GITHUB_REPOSITORY: 'IstiN/flutter_agent_harness',
+                    AI_TEAMMATE_DISPLAY_KEY: 'GH-gh-2607',
+                    AI_TEAMMATE_CONFIG_FILE: 'agents/pr_rework.json'
+                })
+            }),
+            '.dmtools/fa-sessions/istin-flutter_agent_harness/gh-2607/dev-write');
+    });
+
     test('second and third ladder entries are honoured when the first is empty', function() {
         assert.equal(
             sessionDelta.resolveDefaultSessionSubpath({
