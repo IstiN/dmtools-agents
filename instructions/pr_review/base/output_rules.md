@@ -43,9 +43,10 @@ flowchart TD
 
 ## The candidates-only contract (pool specialist sessions)
 
-A pool specialist session (its prompt file is
-`input/TICKET/pool_specialist-<reviewer>.md` — see input_context.md) writes
-ONE file and nothing else:
+A pool specialist session (when the session's own prompt file is
+`input/TICKET/pool_specialist-<reviewer>.md` — NOT the main `input/TICKET/request.md`
+posting review session, which must ignore any leftover `pool_specialist-*.md` files
+in `input/TICKET/` and write `outputs/pr_review.json`) writes ONE file and nothing else:
 
 `outputs/pr_review_candidates-<reviewer>.json`
 

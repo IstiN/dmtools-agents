@@ -1,41 +1,14 @@
 /**
- * reviewPoolInJob.js — the gh-1471 round executor, in-job shape (the redesign
- * of the fire-and-forget leg dispatcher).
- *
- * The pool round runs INSIDE the single review job: the pre-cli action
- * executes each specialist as a bounded child agent session
- * (`bash agents/scripts/run-agent.sh <prompt-file>` under `timeout -k 60 N` — the
- * gh-775 shape; `bash` is already whitelisted via CLI_ALLOWED_COMMANDS, no
- * new entry). Each specialist writes a candidates FILE
- * (`outputs/pr_review_candidates-<reviewer>.json`, the exact
- * candidatesRecordFromPayload schema) — no PR-comment markers, no cross-run
- * identity patches, no poll/wait: the round state is per-run by
- * construction.
- *
- * Fail-open end to end: a specialist that times out, crashes or writes an
- * invalid/stale file is `unavailable` for the round and the aggregation
- * proceeds with whoever completed (§4 of the base contract). The posting
- * leg stamps the specialists' PASS markers itself (single writer — the
- * gh-1406 merge gate keeps its same-head PASS semantics untouched).
- *
- * Round semantics (the in-job decision): the round state is PER-RUN — every
- * review run re-executes its selected specialists and re-stamps their
- * markers on the current head. The §6 PASS-marker state machine
- * (roundsDecide/reviewerShouldRun's cross-run memory) is superseded here:
- * with the specialists in-process there is no cross-run dispatch to dedupe,
- * and the merge gate reads only the CURRENT head's markers.
- *
- * io injection (the reviewPoolPost house style): every environment touch —
- * process spawn, file io, clock — rides the io object, so the module stays
- * unit-testable without a runner.
+ * reviewPoolInJob.js — gh-1471 in-job specialist round executor.
+ * Runs specialists in parallel under timeout -k 60 N (fail-open, per-run state).
  */
-
 var candidatesModule = require('./reviewPoolCandidates.js');
 var poolModule = require('./reviewPool.js');
 var reviewPolicy = require('./reviewPolicy.js');
 var reviewVerdicts = require('./reviewVerdicts.js');
 
-var RUN_AGENT_REL = 'agents/scripts/run-agent.sh';
+var PACK_PREFIX = (typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/common\/?$/, '/') : 'agents/';
+var RUN_AGENT_REL = PACK_PREFIX + 'scripts/run-agent.sh';
 var SAFE_IDENTIFIER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 var DEFAULT_SPECIALIST_TIMEOUT_SECONDS = 900;
 var DEFAULT_ROUND_BUDGET_SECONDS = 1800; // 30 minutes — the outer batch cap must EXCEED the per-specialist 900s cap (the review finding: 180 made the units bug — 3 minutes killed the batch before any specialist could finish)
@@ -47,18 +20,7 @@ function roundTypeOf(roundCtx) {
     return roundCtx && roundCtx.hasNewHunks ? 'hunks' : 'first';
 }
 
-/**
- * The specialists for THIS round: enabled, scoped to the round type
- * (skill.rounds), and — when the skill declares triggerPaths — only if the
- * diff touches at least one of them (empty triggerPaths = always).
- */
-/**
- * The §6 gating for ONE skill on this round: the posting reviewer never
- * runs as a specialist (its census is the aggregation target), disabled
- * reviewers are skipped, and the canonical reviewerShouldRun predicate
- * decides. In-job the state is per-run: this run IS the first pass at this
- * head (no cross-run memory), the hunks flags come from the round context.
- */
+/** §6 gating for one skill on this round (base never runs as specialist). */
 function specialistRunsOnRound(skill, roundCtx) {
     if (!skill || skill.isEnabled === false) return false;
     if (skill.name === 'base') return false;
@@ -80,19 +42,7 @@ function selectSpecialists(pool, roundCtx) {
     return selected;
 }
 
-/**
- * The coverage-file contract (the gh-1471 incremental-review memory). Every
- * pass plans FIRST (covered=[], pending=<the full intended file list>) and
- * moves files pending → covered as it goes — a killed session leaves the
- * file behind, so the next pass continues where this one stopped (never a
- * permanent silent gap). The SKIP rule is machine-verified: a covered file
- * absent from the current hunks is unchanged since the previous pass.
- */
-/**
- * The previous-pass memory block (rendered only when the coverage file
- * carried actual work): what was covered, what never finished, and the
- * SKIP/REVIEW rules that make the hunks file the machine-verified delta.
- */
+/** Coverage-file memory block from the previous pass. */
 function prevCoverageSection(prev) {
     return [
         '',
@@ -129,17 +79,7 @@ function coverageSection(roundCtx, prev) {
     return lines.join('\n');
 }
 
-/**
- * The specialist's prompt file content: identity + lens + the coverage-file
- * contract + the candidates contract + the termination rules. The lens/
- * contract paths are passed as REPO PATHS (the child reads them itself —
- * the content stays single-sourced in the pack).
- */
-/**
- * The diff file for the round: the machine names it per round (the hunks
- * delta on re-reviews; the standard full PR diff on first rounds — a first
- * round never materializes pr_new_hunks.txt, the review BLOCKING).
- */
+/** Diff file for the round (hunks delta on re-reviews, full diff on first). */
 function diffFileOf(roundCtx) {
     if (roundCtx && roundCtx.diffFile) return roundCtx.diffFile;
     var ticket = (roundCtx && roundCtx.ticketKey) || '';
@@ -148,17 +88,13 @@ function diffFileOf(roundCtx) {
         : 'input/' + ticket + '/pr_diff.txt';
 }
 
-/**
- * The read-first + round-context block: the reference-pack line renders
- * only when the skill carries one, and the scope line flips on new hunks.
- */
+/** Read-first + round-context block for the specialist prompt. */
 function specialistContextLines(skill, roundCtx) {
+    var ref = skill.options && skill.options.referencePack;
     return [
-        '- Lens: `agents/' + (skill.lens || '') + '`',
-        (skill.options && skill.options.referencePack
-            ? '- Reference pack: `agents/' + skill.options.referencePack + '`\n'
-            : '') +
-        '- Candidates contract: `agents/instructions/pr_review/base/output_rules.md`',
+        '- Lens: `' + PACK_PREFIX + (skill.lens || '') + '`',
+        (ref ? '- Reference pack: `' + PACK_PREFIX + ref + '`\n' : '') +
+        '- Candidates contract: `' + PACK_PREFIX + 'instructions/pr_review/base/output_rules.md`',
         '  (the candidates-only output section — your ONLY output)',
         '- Diff under review: `' + diffFileOf(roundCtx) + '` —',
         '  AUTHORITATIVE and pre-verified by the machine: review its content as',
@@ -237,58 +173,32 @@ function candidatesPathOf(reviewer) {
 }
 
 /** The gh-775 bounded-invocation shape (TERM at N, KILL 60s later). */
-function buildSpecialistCommand(promptPath, timeoutSeconds) {
-    var inner = 'bash ' + RUN_AGENT_REL + ' ' + promptPath;
+function buildSpecialistCommand(promptPath, timeoutSeconds, runAgentScript) {
+    var inner = 'bash ' + (runAgentScript || RUN_AGENT_REL) + ' ' + promptPath;
     var t = parseInt(timeoutSeconds, 10);
     if (!(t > 0)) t = DEFAULT_SPECIALIST_TIMEOUT_SECONDS;
     return 'bash -c "timeout -k 60 ' + t + ' ' + inner + '"';
 }
 
-/**
- * The PARALLEL batch: every specialist runs backgrounded inside one bash,
- * each under its own gh-75 cap; `wait` settles the batch; the OUTER timeout
- * caps the whole batch at the round budget. If the outer cap fires, the
- * in-flight children are orphaned but each self-terminates at its own
- * per-specialist cap — bounded by design. The candidates files are the only
- * round state: whoever wrote theirs before dying is in.
- *
- * The specialists are LM-bound sessions with per-reviewer files (no
- * collisions) — parallel is safe; the wall clock stops scaling with the
- * reviewer count (the gh-1471 in-job decision: one cli_execute_command per
- * round, bash-only sandbox).
- */
-function buildBatchCommand(promptPaths, timeoutSeconds, budgetSeconds) {
+/** Parallel batch command under per-specialist and outer budget caps. */
+function buildBatchCommand(promptPaths, timeoutSeconds, budgetSeconds, runAgentScript) {
     var t = parseInt(timeoutSeconds, 10);
     if (!(t > 0)) t = DEFAULT_SPECIALIST_TIMEOUT_SECONDS;
     var b = parseInt(budgetSeconds, 10);
     if (!(b > 0)) b = DEFAULT_ROUND_BUDGET_SECONDS;
     var inner = promptPaths.map(function(p) {
-        return 'timeout -k 60 ' + t + ' bash ' + RUN_AGENT_REL + ' ' + p + ' &';
+        return 'timeout -k 60 ' + t + ' bash ' + (runAgentScript || RUN_AGENT_REL) + ' ' + p + ' &';
     }).join('\n') + '\nwait';
     return 'bash -c "timeout -k 60 ' + b + ' bash -c \'' + inner + '\'"';
 }
 
-/**
- * One specialist round — PARALLEL. io = { executeCommand, writeFile,
- * readFile, nowIso }. All prompts are written (each with its previous-pass
- * coverage memory), ONE composite command spawns every specialist
- * backgrounded, then the candidates files are read — whoever wrote a valid
- * same-head record is in; the rest are unavailable with per-specialist
- * reasons. Returns { completed, unavailable, candidates, results, command,
- * coverageNotes }.
- */
-/**
- * The batch spawn + the killed-batch fail-open: a spawn-level failure
- * (the sandbox refused the invocation, the wrapper exploded) marks EVERY
- * spawned specialist unavailable — the coverage files still get read (a
- * killed batch may have left memory behind) and the prepped set empties.
- */
+/** Spawns the specialist batch and fails open on spawn-level errors. */
 function spawnBatchOf(prepped, io, out, roundCtx) {
     if (prepped.length === 0) return;
+    var r = roundCtx || {};
     out.command = buildBatchCommand(
         prepped.map(function(p) { return p.base.promptPath; }),
-        roundCtx && roundCtx.specialistTimeoutSeconds,
-        roundCtx && roundCtx.roundBudgetSeconds);
+        r.specialistTimeoutSeconds, r.roundBudgetSeconds, r.runAgentScript);
     try {
         io.executeCommand(out.command);
         return;
@@ -467,15 +377,7 @@ function readSpecialistOutcomes(io, pool, roundCtx) {
     return out;
 }
 
-/**
- * Node-fs io adapter for local runs/tests; CI actions inject their own
- * (cli_execute_command-backed) io instead.
- */
-/**
- * A minimal in-memory io for tests/local probes (no node builtins at module
- * scope — the runner sandboxes resolve requires strictly). CI actions
- * inject their own (cli_execute_command + outputFiles-backed) io instead.
- */
+/** Minimal in-memory io for unit tests and local probes. */
 function memoryIo(seedFiles, executor) {
     var files = seedFiles || {};
     return {
@@ -495,13 +397,7 @@ function coveragePathOf(reviewer) {
     return 'outputs/' + COVERAGE_FILE_PREFIX + reviewer + '.json';
 }
 
-/**
- * The previous pass's coverage, shape-validated: {reviewer, head, covered[],
- * pending[], truncated, at}. Anything malformed (or another reviewer's file)
- * is NO memory — the pass starts blind (fail-open, same as the candidates).
- */
-/** Shape validation for one parsed coverage payload: the reviewer must
- * match and both tracked lists must be arrays; anything else is NO memory. */
+/** Validates parsed coverage payload shape ({reviewer, covered[], pending[]}). */
 function coverageShapeOk(parsed, reviewer) {
     if (!parsed || typeof parsed !== 'object') return false;
     if (String(parsed.reviewer || '') !== reviewer) return false;

@@ -152,6 +152,9 @@ test('the batch command: parallel spawn, per-child caps, the outer round-budget 
     var single = inJob.buildBatchCommand(['input/gh-1/pool_specialist-solo.md'], null, null);
     assert.ok(single.indexOf('timeout -k 60 900') !== -1 && single.indexOf('wait') !== -1,
         'the defaults apply (900s cap, the default budget)');
+    var packed = inJob.buildBatchCommand(['input/gh-1/pool_specialist-solo.md'], 900, 1800, '/cache/packs/pr_review/scripts/run-agent.sh');
+    assert.ok(packed.indexOf('timeout -k 60 900 bash /cache/packs/pr_review/scripts/run-agent.sh') !== -1,
+        'explicit runAgentScript overrides the default wrapper path');
 });
 test('prompt: the incremental + partial-write discipline (truncated flag)', function() {
     var prompt = inJob.buildSpecialistPrompt(skillOf('security'), ctxOf({ hasNewHunks: true }));
@@ -186,6 +189,8 @@ test('command: run-agent.sh under timeout -k 60 with a prompt file', function() 
     assert.ok(command.indexOf('timeout -k 60 900') !== -1, 'the hard wall-clock cap is present');
     assert.ok(command.indexOf('bash agents/scripts/run-agent.sh') !== -1, 'the wrapper is bash (the agents/-mounted pack path)');
     assert.ok(command.indexOf('outputs/pool_specialist-security.md') !== -1, 'the prompt rides a file');
+    var packedCmd = inJob.buildSpecialistCommand('outputs/pool_specialist-security.md', 900, '/cache/packs/pr_review/scripts/run-agent.sh');
+    assert.ok(packedCmd.indexOf('bash /cache/packs/pr_review/scripts/run-agent.sh') !== -1, 'explicit runAgentScript overrides the wrapper path');
 });
 
 test('command: the default timeout applies on garbage input', function() {
@@ -413,5 +418,20 @@ suite('coverageSection / buildSpecialistPrompt — the rendered contract', funct
         var hunks = inJob.buildSpecialistPrompt({ name: 'security', lens: 'l.md' },
             { headSha: 'abc', hasNewHunks: true, newHunkPaths: ['a.js'] }, null);
         assert.ok(hunks.indexOf('re-review with new hunks') !== -1);
+    });
+
+    test('__dirname resolves pack-root paths for RUN_AGENT_REL, lens, referencePack, and output_rules', function() {
+        var packInJob = loadModule('js/common/reviewPoolInJob.js', makeRequire({}), {
+            __dirname: '/cache/packs/pr_review-1.0.0/js/common'
+        });
+        var cmd = packInJob.buildSpecialistCommand('input/gh-1/pool_specialist-security.md', 900);
+        assert.ok(cmd.indexOf('bash /cache/packs/pr_review-1.0.0/scripts/run-agent.sh') !== -1,
+            'pack __dirname resolves run-agent.sh inside the unpacked pack');
+        var prompt = packInJob.buildSpecialistPrompt(
+            { name: 'security', lens: 'instructions/pr_review/security/lens.md', options: { referencePack: 'pack/x' } },
+            { headSha: 'abc' }, null);
+        assert.ok(prompt.indexOf('Lens: `/cache/packs/pr_review-1.0.0/instructions/pr_review/security/lens.md`') !== -1);
+        assert.ok(prompt.indexOf('Reference pack: `/cache/packs/pr_review-1.0.0/pack/x`') !== -1);
+        assert.ok(prompt.indexOf('Candidates contract: `/cache/packs/pr_review-1.0.0/instructions/pr_review/base/output_rules.md`') !== -1);
     });
 });

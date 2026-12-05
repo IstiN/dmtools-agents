@@ -5178,6 +5178,28 @@ suite('postPReviewComments — gh-1403 review filter leg (verification: filter)'
         assert.ok(!data.inlineComments[0].__filterNoted, 'no stamp tag left behind');
     });
 
+    test('filterCliCommandOf and attemptResumeIfReviewOutputsMissing resolve run-agent.sh via __dirname when running from an unpacked pack', function() {
+        var cliCalls = [];
+        var outputFiles = loadModule('js/common/outputFiles.js', makeRequire({
+            './common/commentMarkup.js': commentMarkupModule
+        }), { file_read: mapFileRead({}) });
+        var mod = loadModule(
+            'js/postPRReviewComments.js',
+            makeRequire(prReviewRequireMap({
+                './common/outputFiles.js': outputFiles
+            })),
+            {
+                __dirname: '/cache/packs/pr_review-1.0.0/js',
+                file_read: mapFileRead({}),
+                file_write: function() {},
+                cli_execute_command: function(args) { cliCalls.push(args.command); return 'ok'; }
+            }
+        );
+        assert.equal(mod.filterCliCommandOf(), 'bash /cache/packs/pr_review-1.0.0/scripts/run-agent.sh outputs/.pr-review-filter-prompt.md');
+        mod.attemptResumeIfReviewOutputsMissing('PROJ-1');
+        assert.equal(cliCalls.length, 1);
+        assert.equal(cliCalls[0], 'bash /cache/packs/pr_review-1.0.0/scripts/run-agent.sh --continue outputs/.pr-review-resume-prompt.md');
+    });
     test('applyReviewFilter — an unexpected internal error degrades to unfiltered (catch-all fail-open)', function() {
         var writes = [];
         var realFilter = loadModule('js/common/reviewFilter.js', makeRequire({
