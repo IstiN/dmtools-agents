@@ -31,8 +31,16 @@ var VERDICT_SOURCE = 'setup/review-verdict.sh';
  * `verdict: true` → loop/verdict.sh rides along (review-loop packs only;
  * the dev packs currently have no in-pack loop logic).
  */
+var REVIEW_POOL_EXTRAS = [
+  { entry: 'instructions/review/base.json', source: 'instructions/review/base.json' },
+  { entry: 'instructions/review/security.json', source: 'instructions/review/security.json' },
+  { entry: 'instructions/pr_review/security/lens.md', source: 'instructions/pr_review/security/lens.md' },
+  { entry: 'instructions/pr_review/security/few_shots.md', source: 'instructions/pr_review/security/few_shots.md' },
+  { entry: 'instructions/pr_review/security/references.md', source: 'instructions/pr_review/security/references.md' },
+];
+
 var TEAMMATE_LAUNCH_PACKS = {
-  pr_review: { launch: true, verdict: true },
+  pr_review: { launch: true, verdict: true, reviewPool: true },
   pr_rework: { launch: true, verdict: true },
   story_development: { launch: true },
   bug_development: { launch: true },
@@ -54,6 +62,11 @@ function launchExtras(agent) {
   var extras = [{ entry: 'launch.json', source: agent + '.json' }];
   if (TEAMMATE_LAUNCH_PACKS[agent].verdict) {
     extras.push({ entry: 'loop/verdict.sh', source: VERDICT_SOURCE });
+  }
+  if (TEAMMATE_LAUNCH_PACKS[agent].reviewPool) {
+    for (var i = 0; i < REVIEW_POOL_EXTRAS.length; i++) {
+      extras.push(REVIEW_POOL_EXTRAS[i]);
+    }
   }
   return extras;
 }

@@ -21,14 +21,20 @@ var reviewPoolInJob = require('./reviewPoolInJob.js');
  * accepts). Read failures are null (no pool → no round).
  */
 function poolResolveIoOf(deps) {
+    var packPrefix = (typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/common\/?$/, '/') : '';
     return {
-        readFile: function(path) { try { return deps.file_read({ path: path }); } catch (e) { return null; } },
+        readFile: function(path) {
+            try { var r = deps.file_read({ path: path }); if (r !== null && r !== undefined) return r; } catch (e) {}
+            if (packPrefix) { try { return deps.file_read({ path: packPrefix + path }); } catch (e2) {} }
+            return null;
+        },
         listFiles: function(dir) {
-            try {
-                var raw = deps.file_list({ path: dir });
+            function parseList(raw) {
                 var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
                 return Array.isArray(parsed) ? parsed : (parsed && parsed.entries) ? parsed.entries : [];
-            } catch (eList) { return null; }
+            }
+            try { var list = parseList(deps.file_list({ path: dir })); if (list.length > 0 || !packPrefix) return list; } catch (eList) { if (!packPrefix) return null; }
+            try { return parseList(deps.file_list({ path: packPrefix + dir })); } catch (eList2) { return null; }
         }
     };
 }
@@ -85,11 +91,17 @@ function logInJobRoundOutcome(round) {
 }
 
 /** The round context: head sha + the hunks flags (the diff-of-diff paths). */
+function firstCliCommandOf(ctx) {
+    var cliCmds = (ctx.jp && ctx.jp.cliCommands) || (ctx.params && ctx.params.cliCommands);
+    return (Array.isArray(cliCmds) && cliCmds[0] && String(cliCmds[0]).trim()) || undefined;
+}
+
 function roundContextOf(deps, ctx, prDetails, comments) {
     var hunks = roundHunksOf(deps, ctx, prDetails, comments);
     return {
         ticketKey: ctx.ticketKey,
         headSha: prDetails.head && prDetails.head.sha,
+        runAgentScript: firstCliCommandOf(ctx),
         hasNewHunks: hunks.hasNewHunks,
         newHunkPaths: hunks.newHunkPaths,
         // The diff file the specialist prompt points at MUST exist on every

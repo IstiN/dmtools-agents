@@ -172,6 +172,8 @@ function buildResumePrompt(storyKey, linkedTestCases, result, missingKeys) {
         'Required JSON schema for outputs/story_test_automation_result.json:\n' + resultSchema + '\n';
 }
 
+var STORY_RUN_AGENT_SH = (typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh';
+
 function attemptResumeIfOutputsIncomplete(storyKey, result, linkedTestCases, workingDir) {
     var missingKeys = getMissingTestCaseKeys(result, linkedTestCases);
     if (missingKeys.length === 0) {
@@ -198,10 +200,8 @@ function attemptResumeIfOutputsIncomplete(storyKey, result, linkedTestCases, wor
         return { attempted: false, reason: 'write-failed', missingKeys: missingKeys };
     }
 
-    // `--continue` alone resumes the most recent session in this directory; pairing it
-    // with `--resume` is rejected by the Copilot CLI as mutually exclusive, which made
-    // this recovery run fail deterministically before ever reaching the agent.
-    var command = 'bash agents/scripts/run-agent.sh --continue ' + promptPath;
+    // `--continue` alone resumes the most recent session in this directory.
+    var command = 'bash ' + STORY_RUN_AGENT_SH + ' --continue ' + promptPath;
     console.log('Story test output incomplete — resuming agent for missing TCs (attempt ' + attempt + '/' + maxAttempts + '):', missingKeys.join(', '));
     try {
         var output = runInRepo(command, workingDir);

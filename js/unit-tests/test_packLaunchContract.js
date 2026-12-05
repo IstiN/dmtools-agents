@@ -53,11 +53,16 @@ suite('pack launch contract: teammate pack set', function () {
 
 suite('pack launch contract: launchExtras', function () {
 
-    test('pr_review adds launch.json + loop/verdict.sh', function () {
+    test('pr_review adds launch.json + loop/verdict.sh + factory review-pool skills and security lens', function () {
         var m = contract();
         assert.deepEqual(m.launchExtras('pr_review'), [
             { entry: 'launch.json', source: 'pr_review.json' },
             { entry: 'loop/verdict.sh', source: 'setup/review-verdict.sh' },
+            { entry: 'instructions/review/base.json', source: 'instructions/review/base.json' },
+            { entry: 'instructions/review/security.json', source: 'instructions/review/security.json' },
+            { entry: 'instructions/pr_review/security/lens.md', source: 'instructions/pr_review/security/lens.md' },
+            { entry: 'instructions/pr_review/security/few_shots.md', source: 'instructions/pr_review/security/few_shots.md' },
+            { entry: 'instructions/pr_review/security/references.md', source: 'instructions/pr_review/security/references.md' },
         ]);
     });
 

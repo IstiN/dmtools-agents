@@ -1959,4 +1959,35 @@ suite('postStoryTestAutomationResults: gh-1331 rework — the green lap escalate
         var posted = gh1331PostedRegistry(t);
         assert.ok(posted.pairs['TS-152|TS-153'], 'the pair is marked in the posted registry');
     });
+
+    test('attemptResumeIfOutputsIncomplete resolves run-agent.sh via __dirname when running from an unpacked pack', function() {
+        var cliCalls = [];
+        var module = loadPostStoryTestAutomationResults({
+            __dirname: '/cache/packs/story_test_automation-1.0.0/js',
+            file_read: function(opts) {
+                if (opts.path === 'input/TS-500/linked_test_cases.json') {
+                    return JSON.stringify({ testCases: [{ key: 'TS-501' }] });
+                }
+                if (opts.path === 'outputs/story_test_automation_result.json') {
+                    return cliCalls.length > 0 ? JSON.stringify({
+                        storyKey: 'TS-500', overall: 'passed', summary: 'ok',
+                        results: [{ testCaseKey: 'TS-501', status: 'passed', testPath: 'testing/tests/TS-501/test.py' }]
+                    }) : null;
+                }
+                return null;
+            },
+            cli_execute_command: function(opts) {
+                cliCalls.push(opts.command);
+                return '';
+            }
+        });
+        var result = module.action({
+            ticket: { key: 'TS-500', fields: { summary: 'Resume pack test' } },
+            jobParams: {}
+        });
+        assert.equal(result.success, true);
+        assert.ok(cliCalls.some(function(c) {
+            return c === 'bash /cache/packs/story_test_automation-1.0.0/scripts/run-agent.sh --continue outputs/.story-test-resume-prompt.md';
+        }), 'expected pack-root run-agent.sh command, got: ' + JSON.stringify(cliCalls));
+    });
 });

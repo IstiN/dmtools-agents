@@ -336,7 +336,7 @@ function runResumeAttempt(ticketKey) {
             // pairing it with `--resume` is rejected by the Copilot CLI as mutually
             // exclusive ("cannot be used with option '--continue'"), which made this
             // recovery run fail deterministically before ever reaching the agent.
-            command: 'bash agents/scripts/run-agent.sh --continue ' + promptFile
+            command: 'bash ' + ((typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh') + ' --continue ' + promptFile
         });
         console.log('Review output resume run output:', (resumeResult || '').substring(0, 500));
         return true;
@@ -1154,7 +1154,7 @@ function stampVerdictRecord(scm, prNumber, headSha, isApproved, recommendation, 
 // cost the leg its posting.
 
 var FILTER_PROMPT_FILE = 'outputs/.pr-review-filter-prompt.md';
-var FILTER_CLI_PREFIX = 'bash agents/scripts/run-agent.sh ';
+var FILTER_CLI_PREFIX = 'bash ' + ((typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh') + ' ';
 
 function verificationEnabledOf(policy) {
     return !!policy && policy.verification === 'filter';
