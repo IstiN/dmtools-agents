@@ -387,6 +387,24 @@ suite('P4b — concluded runs with no token row', function() {
         ], { 'issue-123': [row('dev', -49)] }, {}, {});
         assert.equal(predicateIds(strikes).P4b, undefined);
     });
+
+    test('does not fire: short rowless failure runs (<3 min pre-agent infra/install failure) are skipped', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'rework', 'failure', -300, -299),
+            run(2, 'gh-123', 'rework', 'failure', -60, -59)
+        ], {}, {}, {});
+        assert.equal(predicateIds(strikes).P4b, undefined,
+            '1-minute rowless red runs are pre-agent infra failures, not token burn');
+    });
+
+    test('still fires: long rowless failure runs (>=3 min) count as P4b', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'rework', 'failure', -300, -290),
+            run(2, 'gh-123', 'rework', 'failure', -60, -50)
+        ], {}, {}, {});
+        assert.ok(predicateIds(strikes).P4b,
+            '10-minute rowless failure runs burned agent time without landing a row');
+    });
 });
 
 // ── P5 volume-vs-landing ────────────────────────────────────────────────────
