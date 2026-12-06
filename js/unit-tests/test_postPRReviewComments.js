@@ -5196,9 +5196,11 @@ suite('postPReviewComments — gh-1403 review filter leg (verification: filter)'
             }
         );
         assert.equal(mod.filterCliCommandOf(), 'bash /cache/packs/pr_review-1.0.0/scripts/run-agent.sh outputs/.pr-review-filter-prompt.md');
-        mod.attemptResumeIfReviewOutputsMissing('PROJ-1');
+        assert.equal(mod.filterCliCommandOf({ cliCommands: ['/cache/packs/pr_review-2.0.0/scripts/run-agent.sh'] }),
+            'bash /cache/packs/pr_review-2.0.0/scripts/run-agent.sh outputs/.pr-review-filter-prompt.md');
+        mod.attemptResumeIfReviewOutputsMissing('PROJ-1', { cliCommands: ['/cache/packs/pr_review-2.0.0/scripts/run-agent.sh'] });
         assert.equal(cliCalls.length, 1);
-        assert.equal(cliCalls[0], 'bash /cache/packs/pr_review-1.0.0/scripts/run-agent.sh --continue outputs/.pr-review-resume-prompt.md');
+        assert.equal(cliCalls[0], 'bash /cache/packs/pr_review-2.0.0/scripts/run-agent.sh --continue outputs/.pr-review-resume-prompt.md');
     });
     test('applyReviewFilter — an unexpected internal error degrades to unfiltered (catch-all fail-open)', function() {
         var writes = [];

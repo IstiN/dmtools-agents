@@ -1470,7 +1470,24 @@ suite('preparePRForReview — gh-1471 reviewer-pool in-job round', function() {
             'rewritten pack cliCommands[0] is used for the specialist invocation');
     });
 
-    test('poolResolveIoOf falls back to packPrefix from __dirname when workspace instructions/review is absent', function() {
+    test('poolResolveIoOf derives packPrefix from jp.cliCommands[0] in GraalJS (no __dirname) and falls back to __dirname', function() {
+        var graalSetup = loadModule('js/common/reviewPoolLegSetup.js', makeRequire({
+            './branchSetup.js': loadModule('js/common/branchSetup.js'),
+            './reviewPool.js': prReviewPoolReal(),
+            './reviewPoolInJob.js': prReviewPoolInJobReal()
+        }), {});
+        var graalIo = graalSetup.poolResolveIoOf({
+            file_read: function(args) {
+                if (args.path === '/cache/packs/pr_review-2.0.0/instructions/review/security.json') return '{"name":"security"}';
+                throw new Error('not in workspace');
+            },
+            file_list: function(args) {
+                if (args.path === '/cache/packs/pr_review-2.0.0/instructions/review') return ['security.json'];
+                throw new Error('not in workspace');
+            }
+        }, { cliCommands: ['/cache/packs/pr_review-2.0.0/scripts/run-agent.sh'] });
+        assert.equal(graalIo.readFile('instructions/review/security.json'), '{"name":"security"}');
+        assert.deepEqual(graalIo.listFiles('instructions/review'), ['security.json']);
         var packSetup = loadModule('js/common/reviewPoolLegSetup.js', makeRequire({
             './branchSetup.js': loadModule('js/common/branchSetup.js'),
             './reviewPool.js': prReviewPoolReal(),

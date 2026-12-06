@@ -14,14 +14,16 @@
 var branchSetup = require('./branchSetup.js');
 var reviewPoolModule = require('./reviewPool.js');
 var reviewPoolInJob = require('./reviewPoolInJob.js');
+var runAgentPath = require('./runAgentPath.js');
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 
 /**
  * The pool-resolution io: file_list returns entry objects/JSON — normalized
  * through the sessionDelta parse (the same shape reviewPool's nameOf
  * accepts). Read failures are null (no pool → no round).
  */
-function poolResolveIoOf(deps) {
-    var packPrefix = (typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/common\/?$/, '/') : '';
+function poolResolveIoOf(deps, jp, params) {
+    var packPrefix = runAgentPath.resolvePackPrefix(jp || params, MODULE_DIRNAME, '');
     return {
         readFile: function(path) {
             try { var r = deps.file_read({ path: path }); if (r !== null && r !== undefined) return r; } catch (e) {}
@@ -92,8 +94,7 @@ function logInJobRoundOutcome(round) {
 
 /** The round context: head sha + the hunks flags (the diff-of-diff paths). */
 function firstCliCommandOf(ctx) {
-    var cliCmds = (ctx.jp && ctx.jp.cliCommands) || (ctx.params && ctx.params.cliCommands);
-    return (Array.isArray(cliCmds) && cliCmds[0] && String(cliCmds[0]).trim()) || undefined;
+    return runAgentPath.firstCommandString(runAgentPath.cliCommandsOf(ctx)) || undefined;
 }
 
 function roundContextOf(deps, ctx, prDetails, comments) {
@@ -127,7 +128,7 @@ function roundCommentsOf(deps, ctx, prDetails, prComments) {
  * the round is skipped and the plain single-reviewer floor applies). */
 function resolvePoolOrNull(deps, ctx) {
     var jp = ctx.jp || ctx.params.jobParams || {};
-    var pool = reviewPoolModule.resolvePool(poolResolveIoOf(deps), ctx.config, jp, {});
+    var pool = reviewPoolModule.resolvePool(poolResolveIoOf(deps, jp, ctx.params), ctx.config, jp, {});
     if (!pool || pool.reviewers.length === 0) return null;
     return pool;
 }

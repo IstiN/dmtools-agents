@@ -420,7 +420,13 @@ suite('coverageSection / buildSpecialistPrompt — the rendered contract', funct
         assert.ok(hunks.indexOf('re-review with new hunks') !== -1);
     });
 
-    test('__dirname resolves pack-root paths for RUN_AGENT_REL, lens, referencePack, and output_rules', function() {
+    test('runAgentScript and __dirname resolve pack-root paths for RUN_AGENT_REL, lens, referencePack, and output_rules', function() {
+        var graalPrompt = inJob.buildSpecialistPrompt(
+            { name: 'security', lens: 'instructions/pr_review/security/lens.md', options: { referencePack: 'pack/x' } },
+            { headSha: 'abc', runAgentScript: '/cache/packs/pr_review-2.0.0/scripts/run-agent.sh' }, null);
+        assert.ok(graalPrompt.indexOf('Lens: `/cache/packs/pr_review-2.0.0/instructions/pr_review/security/lens.md`') !== -1);
+        assert.ok(graalPrompt.indexOf('Reference pack: `/cache/packs/pr_review-2.0.0/pack/x`') !== -1);
+        assert.ok(graalPrompt.indexOf('Candidates contract: `/cache/packs/pr_review-2.0.0/instructions/pr_review/base/output_rules.md`') !== -1);
         var packInJob = loadModule('js/common/reviewPoolInJob.js', makeRequire({}), {
             __dirname: '/cache/packs/pr_review-1.0.0/js/common'
         });
@@ -431,7 +437,5 @@ suite('coverageSection / buildSpecialistPrompt — the rendered contract', funct
             { name: 'security', lens: 'instructions/pr_review/security/lens.md', options: { referencePack: 'pack/x' } },
             { headSha: 'abc' }, null);
         assert.ok(prompt.indexOf('Lens: `/cache/packs/pr_review-1.0.0/instructions/pr_review/security/lens.md`') !== -1);
-        assert.ok(prompt.indexOf('Reference pack: `/cache/packs/pr_review-1.0.0/pack/x`') !== -1);
-        assert.ok(prompt.indexOf('Candidates contract: `/cache/packs/pr_review-1.0.0/instructions/pr_review/base/output_rules.md`') !== -1);
     });
 });

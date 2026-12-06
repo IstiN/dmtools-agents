@@ -262,6 +262,7 @@ var REAL_COMMON_MODULES = {
     reviewPoolLegSetup: 'js/common/reviewPoolLegSetup.js',
     reviewPoolPost: 'js/common/reviewPoolPost.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
+    runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the
     // pure PR→linked-issue parse) — pure end-to-end: reviewCarrier → config
     // (static label constants, no requires); suites resolve it for real.

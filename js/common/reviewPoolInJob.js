@@ -6,9 +6,15 @@ var candidatesModule = require('./reviewPoolCandidates.js');
 var poolModule = require('./reviewPool.js');
 var reviewPolicy = require('./reviewPolicy.js');
 var reviewVerdicts = require('./reviewVerdicts.js');
+var runAgentPath = require('./runAgentPath.js');
 
-var PACK_PREFIX = (typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/common\/?$/, '/') : 'agents/';
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
+var PACK_PREFIX = runAgentPath.resolvePackPrefix(null, MODULE_DIRNAME, 'agents/');
 var RUN_AGENT_REL = PACK_PREFIX + 'scripts/run-agent.sh';
+function packPrefixOf(roundCtx) {
+    var s = roundCtx && roundCtx.runAgentScript;
+    return s ? runAgentPath.resolvePackPrefix({ cliCommands: [s] }, MODULE_DIRNAME, PACK_PREFIX) : PACK_PREFIX;
+}
 var SAFE_IDENTIFIER_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/;
 var DEFAULT_SPECIALIST_TIMEOUT_SECONDS = 900;
 var DEFAULT_ROUND_BUDGET_SECONDS = 1800; // 30 minutes — the outer batch cap must EXCEED the per-specialist 900s cap (the review finding: 180 made the units bug — 3 minutes killed the batch before any specialist could finish)
@@ -90,11 +96,12 @@ function diffFileOf(roundCtx) {
 
 /** Read-first + round-context block for the specialist prompt. */
 function specialistContextLines(skill, roundCtx) {
+    var pfx = packPrefixOf(roundCtx);
     var ref = skill.options && skill.options.referencePack;
     return [
-        '- Lens: `' + PACK_PREFIX + (skill.lens || '') + '`',
-        (ref ? '- Reference pack: `' + PACK_PREFIX + ref + '`\n' : '') +
-        '- Candidates contract: `' + PACK_PREFIX + 'instructions/pr_review/base/output_rules.md`',
+        '- Lens: `' + pfx + (skill.lens || '') + '`',
+        (ref ? '- Reference pack: `' + pfx + ref + '`\n' : '') +
+        '- Candidates contract: `' + pfx + 'instructions/pr_review/base/output_rules.md`',
         '  (the candidates-only output section — your ONLY output)',
         '- Diff under review: `' + diffFileOf(roundCtx) + '` —',
         '  AUTHORITATIVE and pre-verified by the machine: review its content as',

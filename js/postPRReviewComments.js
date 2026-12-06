@@ -43,6 +43,8 @@ var reviewPolicyModule = require('./common/reviewPolicy.js');
 // rework: module-size pins + the failure/missing-data clears). The local
 // aliases keep every pre-existing call site and export unchanged.
 var reviewCarrierModule = require('./common/reviewCarrier.js');
+var runAgentPath = require('./common/runAgentPath.js');
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 var removePRLabelQuietly = reviewCarrierModule.removePRLabelQuietly;
 var parseLinkedIssueNumber = reviewCarrierModule.parseLinkedIssueNumber;
 // gh-1332 (hoisted, never lazy — the gh-823 pack-require rule): the
@@ -300,14 +302,14 @@ function buildResumePrompt(ticketKey) {
         'Ticket: ' + ticketKey + '\n';
 }
 
-function attemptResumeIfReviewOutputsMissing(ticketKey) {
+function attemptResumeIfReviewOutputsMissing(ticketKey, jp) {
     if (readReviewJson()) {
         return false;
     }
     if (resumeAlreadyAttempted()) {
         return false;
     }
-    return runResumeAttempt(ticketKey);
+    return runResumeAttempt(ticketKey, jp);
 }
 
 function resumeAlreadyAttempted() {
@@ -323,20 +325,15 @@ function resumeAlreadyAttempted() {
     }
 }
 
-function runResumeAttempt(ticketKey) {
+function runResumeAttempt(ticketKey, jp) {
     console.log('Mandatory PR review outputs are missing. Attempting one resume run to write them.');
     writeFile(RESUME_MARKER, new Date().toISOString() + '\n');
 
     var promptFile = 'outputs/.pr-review-resume-prompt.md';
     writeFile(promptFile, buildResumePrompt(ticketKey));
-
     try {
         var resumeResult = cli_execute_command({
-            // `--continue` alone resumes the most recent session in this directory;
-            // pairing it with `--resume` is rejected by the Copilot CLI as mutually
-            // exclusive ("cannot be used with option '--continue'"), which made this
-            // recovery run fail deterministically before ever reaching the agent.
-            command: 'bash ' + ((typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh') + ' --continue ' + promptFile
+            command: 'bash ' + runAgentPath.resolveRunAgentScript(jp, MODULE_DIRNAME) + ' --continue ' + promptFile
         });
         console.log('Review output resume run output:', (resumeResult || '').substring(0, 500));
         return true;
@@ -1154,7 +1151,7 @@ function stampVerdictRecord(scm, prNumber, headSha, isApproved, recommendation, 
 // cost the leg its posting.
 
 var FILTER_PROMPT_FILE = 'outputs/.pr-review-filter-prompt.md';
-var FILTER_CLI_PREFIX = 'bash ' + ((typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh') + ' ';
+var FILTER_CLI_PREFIX = 'bash ' + runAgentPath.resolveRunAgentScript(null, MODULE_DIRNAME) + ' ';
 
 function verificationEnabledOf(policy) {
     return !!policy && policy.verification === 'filter';
@@ -1173,8 +1170,9 @@ function filterDiffPathOf(params, ticketKey) {
     return folders[0] + '/pr_diff.txt';
 }
 
-function filterCliCommandOf() {
-    return FILTER_CLI_PREFIX + FILTER_PROMPT_FILE;
+function filterCliCommandOf(jp) {
+    var script = jp ? runAgentPath.resolveRunAgentScript(jp, MODULE_DIRNAME) : null;
+    return (script ? ('bash ' + script + ' ') : FILTER_CLI_PREFIX) + FILTER_PROMPT_FILE;
 }
 
 /**
@@ -1191,14 +1189,9 @@ function writeFilterArtifact(path, content) {
     writeFile(path, content);
 }
 
-function runFilterCli() {
-    // No workingDirectory override: the filter agent reads input/ + outputs/
-    // from the RUNTIME cwd exactly like the review leg and the gh-775
-    // resume run; code paths (when config.workingDir is set) ride the
-    // prompt, not the subprocess cwd.
+function runFilterCli(jp) {
     try {
-        var out = cli_execute_command({ command: filterCliCommandOf() });
-        console.log('🧯 review filter CLI run completed: ' + String(out || '').substring(0, 300));
+        var out = cli_execute_command({ command: filterCliCommandOf(jp) });
         return true;
     } catch (e) {
         console.warn('🧯 review filter CLI failed (gh-1403 fail-open, running unfiltered): ' + (e.message || e));
@@ -1333,7 +1326,7 @@ function logFilterOutcome(stats, warning, notes) {
 function runFilterRound(candidates, ctx, diffPath) {
     writeFilterArtifact('outputs/' + reviewFilterModule.INPUT_FILE, reviewFilterModule.buildFilterInputJson(candidates));
     writeFilterArtifact(FILTER_PROMPT_FILE, reviewFilterModule.buildFilterPrompt(diffPath, ctx.workingDir));
-    if (!runFilterCli()) return null;
+    if (!runFilterCli(ctx && ctx.jp)) return null;
     var raw = readFilterVerdictsRaw(ctx);
     if (!raw) {
         console.warn('🧯 review filter: no verdicts file — running unfiltered (gh-1403 fail-open)');
@@ -1437,8 +1430,8 @@ function filterStampSection(m, filterOutcome) {
  * reviewPoolLegSetup.poolResolveIoOf (the dispatcher's setup uses the same
  * bag; one normalization shape, no duplicated parse block).
  */
-function poolFileIo() {
-    return reviewPoolLegSetup.poolResolveIoOf({ file_read: file_read, file_list: file_list });
+function poolFileIo(jp) {
+    return reviewPoolLegSetup.poolResolveIoOf({ file_read: file_read, file_list: file_list }, jp);
 }
 
 /** {reviewer: 'high'|'normal'} over the pool's enabled reviewers. */
@@ -1459,7 +1452,7 @@ function poolWeightsByName(pool) {
  */
 function resolvePostingPoolOrNull(ctx) {
     try {
-        var pool = reviewPoolModule.resolvePool(poolFileIo(), ctx.config, ctx.jp, {});
+        var pool = reviewPoolModule.resolvePool(poolFileIo(ctx.jp), ctx.config, ctx.jp, {});
         if (!pool || reviewPoolModule.enabledReviewers(pool).length === 0) return null;
         (pool.warnings || []).forEach(function(w) { console.warn('⚠️ reviewer pool: ' + w); });
         console.log(reviewPoolModule.poolSummaryLine(pool));
@@ -2408,10 +2401,10 @@ function discoverPullRequest(params, ctx) {
     return { repoInfo: repoInfo, pr: pr };
 }
 
-function readOrResumeReviewData(ticketKey, workingDir) {
+function readOrResumeReviewData(ticketKey, workingDir, jp) {
     var reviewData = readReviewJson(ticketKey, workingDir);
     if (reviewData) return reviewData;
-    attemptResumeIfReviewOutputsMissing(ticketKey);
+    attemptResumeIfReviewOutputsMissing(ticketKey, jp);
     return readReviewJson(ticketKey, workingDir);
 }
 
@@ -3153,7 +3146,7 @@ function action(params) {
         tracker = ctx.tracker;
 
         // Step 1: Read structured review data
-        var reviewData = readOrResumeReviewData(ctx.ticketKey, ctx.workingDir);
+        var reviewData = readOrResumeReviewData(ctx.ticketKey, ctx.workingDir, ctx.jp);
         if (!reviewData) {
             return handleMissingReviewData(params, ctx.config, ctx.customParams, tracker, ctx);
         }

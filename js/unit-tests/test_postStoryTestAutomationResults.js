@@ -1960,10 +1960,9 @@ suite('postStoryTestAutomationResults: gh-1331 rework — the green lap escalate
         assert.ok(posted.pairs['TS-152|TS-153'], 'the pair is marked in the posted registry');
     });
 
-    test('attemptResumeIfOutputsIncomplete resolves run-agent.sh via __dirname when running from an unpacked pack', function() {
+    test('attemptResumeIfOutputsIncomplete resolves run-agent.sh via jobParams.cliCommands[0] (and __dirname fallback) for unpacked packs', function() {
         var cliCalls = [];
         var module = loadPostStoryTestAutomationResults({
-            __dirname: '/cache/packs/story_test_automation-1.0.0/js',
             file_read: function(opts) {
                 if (opts.path === 'input/TS-500/linked_test_cases.json') {
                     return JSON.stringify({ testCases: [{ key: 'TS-501' }] });
@@ -1983,11 +1982,11 @@ suite('postStoryTestAutomationResults: gh-1331 rework — the green lap escalate
         });
         var result = module.action({
             ticket: { key: 'TS-500', fields: { summary: 'Resume pack test' } },
-            jobParams: {}
+            jobParams: { cliCommands: ['/cache/packs/story_test_automation-2.0.0/scripts/run-agent.sh'] }
         });
         assert.equal(result.success, true);
         assert.ok(cliCalls.some(function(c) {
-            return c === 'bash /cache/packs/story_test_automation-1.0.0/scripts/run-agent.sh --continue outputs/.story-test-resume-prompt.md';
-        }), 'expected pack-root run-agent.sh command, got: ' + JSON.stringify(cliCalls));
+            return c === 'bash /cache/packs/story_test_automation-2.0.0/scripts/run-agent.sh --continue outputs/.story-test-resume-prompt.md';
+        }), 'expected pack-root cliCommands[0] run-agent.sh command, got: ' + JSON.stringify(cliCalls));
     });
 });

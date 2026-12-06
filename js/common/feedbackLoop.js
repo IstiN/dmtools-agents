@@ -1,3 +1,5 @@
+var runAgentPath = require('./runAgentPath.js');
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 var DEFAULT_MAX_ATTEMPTS = 2;
 
 // gh-775: hard wall-clock cap for the bounded missing-response resume.
@@ -206,14 +208,9 @@ function resumePromptFor(options, errorText, attempt) {
 // dev runners carry it via envVariables.CLI_ALLOWED_COMMANDS), so no new
 // whitelist entry is needed.
 function buildResumeCommand(config, promptPath, timeoutSeconds) {
-    // Copilot CLI's `--continue` already means "resume the most recent session in this
-    // directory" (no value needed); its own `-r, --resume[=value]` flag is a second,
-    // mutually exclusive way to resume (by explicit id or an interactive picker when bare).
-    // Passing both together is rejected outright: "error: option '-r, --resume[=value]'
-    // cannot be used with option '--continue'" — which made every feedback-loop retry fail
-    // deterministically before the agent ever got a chance to act on the new prompt.
     var resumeArgs = config.resumeArgs || '--continue';
-    var command = 'bash ' + (config.runAgentScript || ((typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/common\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh')) + ' ' + resumeArgs + ' ' + promptPath;
+    var script = config.runAgentScript || runAgentPath.resolveRunAgentScript(typeof params === 'object' ? params : null, MODULE_DIRNAME);
+    var command = 'bash ' + script + ' ' + resumeArgs + ' ' + promptPath;
     var timeout = parseInt(timeoutSeconds, 10);
     if (timeout && timeout > 0) {
         command = 'bash -c "timeout -k 60 ' + timeout + ' ' + command + '"';

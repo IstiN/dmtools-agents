@@ -983,7 +983,7 @@ function loadBugForMissingResponseResume(opts) {
     var sharedFileWrite = fileRig.write;
     var cliMock = bugRecordingCli(commands, opts, bugBaseCliResponses);
 
-    var realFeedbackLoop = loadModule('js/common/feedbackLoop.js', null, {
+    var realFeedbackLoop = loadModule('js/common/feedbackLoop.js', makeRequire({}), {
         file_read: sharedFileRead,
         file_write: sharedFileWrite,
         cli_execute_command: cliMock
