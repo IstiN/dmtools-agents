@@ -213,7 +213,7 @@ function buildResumeCommand(config, promptPath, timeoutSeconds) {
     // cannot be used with option '--continue'" — which made every feedback-loop retry fail
     // deterministically before the agent ever got a chance to act on the new prompt.
     var resumeArgs = config.resumeArgs || '--continue';
-    var command = 'bash agents/scripts/run-agent.sh ' + resumeArgs + ' ' + promptPath;
+    var command = 'bash ' + (config.runAgentScript || ((typeof __dirname === 'string' && __dirname) ? __dirname.replace(/\/js\/common\/?$/, '/scripts/run-agent.sh') : 'agents/scripts/run-agent.sh')) + ' ' + resumeArgs + ' ' + promptPath;
     var timeout = parseInt(timeoutSeconds, 10);
     if (timeout && timeout > 0) {
         command = 'bash -c "timeout -k 60 ' + timeout + ' ' + command + '"';

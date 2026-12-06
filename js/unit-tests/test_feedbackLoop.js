@@ -1590,6 +1590,15 @@ suite('feedbackLoop > resumeAgent helper contracts (gh-1196)', function() {
         assert.equal(
             mod.buildResumeCommand({}, 'k.md', 0),
             'bash agents/scripts/run-agent.sh --continue k.md', 'zero timeout → no wrap');
+        assert.equal(
+            mod.buildResumeCommand({ runAgentScript: '/cache/packs/story_development/scripts/run-agent.sh' }, 'k.md', undefined),
+            'bash /cache/packs/story_development/scripts/run-agent.sh --continue k.md');
+        var packFeedback = loadModule('js/common/feedbackLoop.js', makeRequire({}), {
+            __dirname: '/cache/packs/story_development-1.0.0/js/common'
+        });
+        assert.equal(
+            packFeedback.buildResumeCommand({}, 'k.md', undefined),
+            'bash /cache/packs/story_development-1.0.0/scripts/run-agent.sh --continue k.md');
     });
 
     test('resumeLogLine: the attempt progress line, stage default failure', function() {
