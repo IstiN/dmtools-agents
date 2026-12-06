@@ -1460,6 +1460,69 @@ suite('preparePRForReview — gh-1471 reviewer-pool in-job round', function() {
         assert.ok(promptWrite, 'the specialist prompt file was written');
     });
 
+    test('the in-job round threads jp.cliCommands[0] as runAgentScript when running from an unpacked pack', function() {
+        var run = dispatcherLoad({});
+        var ctx = dispatcherCtx({ jp: { machineAuthor: 'ai-teammate', cliCommands: ['/cache/packs/pr_review/scripts/run-agent.sh'] } });
+        var outcome = run.loaded.module.reviewerPoolRoundSetup(ctx, dispatcherPrDetails(), []);
+        assert.ok(outcome);
+        assert.equal(outcome.roundCtx.runAgentScript, '/cache/packs/pr_review/scripts/run-agent.sh');
+        assert.ok(run.record.cliCalls[0].indexOf('bash /cache/packs/pr_review/scripts/run-agent.sh input/PROJ-1/pool_specialist-security.md') !== -1,
+            'rewritten pack cliCommands[0] is used for the specialist invocation');
+    });
+
+    test('poolResolveIoOf derives packPrefix from jp.cliCommands[0] in GraalJS (no __dirname) and falls back to __dirname', function() {
+        var graalSetup = loadModule('js/common/reviewPoolLegSetup.js', makeRequire({
+            './branchSetup.js': loadModule('js/common/branchSetup.js'),
+            './reviewPool.js': prReviewPoolReal(),
+            './reviewPoolInJob.js': prReviewPoolInJobReal()
+        }), {});
+        var graalIo = graalSetup.poolResolveIoOf({
+            file_read: function(args) {
+                if (args.path === '/cache/packs/pr_review-2.0.0/instructions/review/security.json') return '{"name":"security"}';
+                throw new Error('not in workspace');
+            },
+            file_list: function(args) {
+                if (args.path === '/cache/packs/pr_review-2.0.0/instructions/review') return ['security.json'];
+                throw new Error('not in workspace');
+            }
+        }, { cliCommands: ['/cache/packs/pr_review-2.0.0/scripts/run-agent.sh'] });
+        assert.equal(graalIo.readFile('instructions/review/security.json'), '{"name":"security"}');
+        assert.deepEqual(graalIo.listFiles('instructions/review'), ['security.json']);
+        var packSetup = loadModule('js/common/reviewPoolLegSetup.js', makeRequire({
+            './branchSetup.js': loadModule('js/common/branchSetup.js'),
+            './reviewPool.js': prReviewPoolReal(),
+            './reviewPoolInJob.js': prReviewPoolInJobReal()
+        }), { __dirname: '/cache/packs/pr_review-1.0.0/js/common' });
+        var io = packSetup.poolResolveIoOf({
+            file_read: function(args) {
+                if (args.path === '/cache/packs/pr_review-1.0.0/instructions/review/security.json') return '{"name":"security"}';
+                throw new Error('not in workspace');
+            },
+            file_list: function(args) {
+                if (args.path === '/cache/packs/pr_review-1.0.0/instructions/review') return ['security.json'];
+                throw new Error('not in workspace');
+            }
+        });
+        assert.equal(io.readFile('instructions/review/security.json'), '{"name":"security"}');
+        assert.deepEqual(io.listFiles('instructions/review'), ['security.json']);
+        var emptyFallthrough = packSetup.poolResolveIoOf({
+            file_read: function(args) {
+                return args.path.indexOf('/cache/packs/') === 0 ? 'from-pack' : null;
+            },
+            file_list: function(args) {
+                return args.path.indexOf('/cache/packs/') === 0 ? { entries: ['a.json'] } : [];
+            }
+        });
+        assert.equal(emptyFallthrough.readFile('instructions/review/a.json'), 'from-pack');
+        assert.deepEqual(emptyFallthrough.listFiles('instructions/review'), ['a.json']);
+        var bothFail = packSetup.poolResolveIoOf({
+            file_read: function() { throw new Error('boom'); },
+            file_list: function() { throw new Error('boom'); }
+        });
+        assert.equal(bothFail.readFile('x'), null);
+        assert.equal(bothFail.listFiles('x'), null);
+    });
+
     test('a specialist timeout degrades to unavailable (fail-open, non-fatal)', function() {
         var run = dispatcherLoad({ cliThrowsFor: function() { return true; } });
         var outcome = run.loaded.module.reviewerPoolRoundSetup(dispatcherCtx(), dispatcherPrDetails(), []);

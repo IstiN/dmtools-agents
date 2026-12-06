@@ -4,7 +4,7 @@
 
 // gh-122: bare module loader for the pure missingResponse helpers (no file/exec side effects expected).
 function feedbackLoopModule() {
-    return loadModule('js/common/feedbackLoop.js', null, {
+    return loadModule('js/common/feedbackLoop.js', makeRequire({}), {
         file_read: function() { throw new Error('unexpected file_read in pure-helper test'); },
         file_write: function() {},
         cli_execute_command: function() { return ''; }
@@ -16,7 +16,7 @@ function loadFeedbackLoop(mocks) {
     var commands = [];
     var mod = loadModule(
         'js/common/feedbackLoop.js',
-        null,
+        makeRequire({}),
         Object.assign({
             file_read: function(args) {
                 var path = args && (args.path || args);
@@ -417,7 +417,7 @@ suite('feedbackLoop helper', function() {
 
 suite('feedbackLoop > resumeOnceForProviderOutage (gh-1121)', function() {
 
-    var feedbackLoopMod = loadModule('js/common/feedbackLoop.js');
+    var feedbackLoopMod = loadModule('js/common/feedbackLoop.js', makeRequire({}));
 
     test('providerTransientBackoffSeconds: default 90, configured override, garbage/0/negative fall back', function() {
         assert.equal(feedbackLoopMod.providerTransientBackoffSeconds({}), 90);
@@ -1590,6 +1590,21 @@ suite('feedbackLoop > resumeAgent helper contracts (gh-1196)', function() {
         assert.equal(
             mod.buildResumeCommand({}, 'k.md', 0),
             'bash agents/scripts/run-agent.sh --continue k.md', 'zero timeout → no wrap');
+        assert.equal(
+            mod.buildResumeCommand({ runAgentScript: '/cache/packs/story_development/scripts/run-agent.sh' }, 'k.md', undefined),
+            'bash /cache/packs/story_development/scripts/run-agent.sh --continue k.md');
+        var globalCliFeedback = loadModule('js/common/feedbackLoop.js', makeRequire({}), {
+            params: { jobParams: { cliCommands: ['/cache/packs/story_development-2.0.0/scripts/run-agent.sh'] } }
+        });
+        assert.equal(
+            globalCliFeedback.buildResumeCommand({}, 'k.md', undefined),
+            'bash /cache/packs/story_development-2.0.0/scripts/run-agent.sh --continue k.md');
+        var packFeedback = loadModule('js/common/feedbackLoop.js', makeRequire({}), {
+            __dirname: '/cache/packs/story_development-1.0.0/js/common'
+        });
+        assert.equal(
+            packFeedback.buildResumeCommand({}, 'k.md', undefined),
+            'bash /cache/packs/story_development-1.0.0/scripts/run-agent.sh --continue k.md');
     });
 
     test('resumeLogLine: the attempt progress line, stage default failure', function() {

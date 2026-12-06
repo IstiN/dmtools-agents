@@ -224,6 +224,7 @@
         "js/unit-tests/test_reworkCustomParams.js",
         "js/unit-tests/test_reworkLatch.js",
         "js/unit-tests/test_reworkLoopGuard.js",
+        "js/unit-tests/test_runAgentPath.js",
         "js/unit-tests/test_scmAdoDiscussions.js",
         "js/unit-tests/test_scmAdoProvider.js",
         "js/unit-tests/test_scmGithubProvider.js",

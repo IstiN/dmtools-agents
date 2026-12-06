@@ -160,7 +160,7 @@ function compiledModuleFactory_(modulePath, code, keys) {
     var sig = modulePath + '|' + keys.join(',');
     var cached = moduleFactoryCache[sig];
     if (cached && cached.code === code) return cached.factory;
-    var preamble = '';
+    var preamble = keys.indexOf('__dirname') === -1 ? 'var __dirname = undefined;\n' : '';
     for (var i = 0; i < keys.length; i++) {
         preamble += 'var ' + keys[i] + ' = _testMocks_["' + keys[i] + '"];\n';
     }
@@ -226,6 +226,7 @@ var REAL_COMMON_MODULES = {
     reviewPoolLegSetup: 'js/common/reviewPoolLegSetup.js',
     reviewPoolPost: 'js/common/reviewPoolPost.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
+    runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the
     // pure PR→linked-issue parse) — pure end-to-end: reviewCarrier → config
     // (static label constants, no requires); suites resolve it for real.

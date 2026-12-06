@@ -93,13 +93,23 @@ function withinGrace(ended, grace, nowMs) {
     return ended !== null && nowMs !== null && nowMs !== undefined && ended + grace >= nowMs;
 }
 
+/** True when a rowless red run died so fast (< minMinutes) that it failed in
+ *  pre-agent infra/install setup before any model could run (FP guard:
+ *  install-fa-cli / pre-agent failures belong to ci-heal, not P4b token burn). */
+function isPreAgentInfraFailure(obs, minMinutes) {
+    var c = obs && obs.run && obs.run.conclusion;
+    return (c === 'failure' || c === 'timed_out') && obs.durationMinutes > 0 && obs.durationMinutes < minMinutes;
+}
+
 /** The trailing run observations since the last landing/reset (a row or the
- *  grace window stops the walk), newest first -> oldest last. */
-function trailingViolations(keyFrame, grace, nowMs) {
+ *  grace window stops the walk), newest first -> oldest last. Pre-agent infra
+ *  failures neither count nor reset the walk. */
+function trailingViolations(keyFrame, grace, nowMs, minMinutes) {
     var violating = [];
     for (var i = keyFrame.runs.length - 1; i >= 0; i--) {
         var obs = keyFrame.runs[i];
         if (obs.row) break; // landing/reset: a row exists for this run
+        if (isPreAgentInfraFailure(obs, minMinutes)) continue;
         if (withinGrace(obs.endedMs, grace, nowMs)) {
             break; // within grace — the row may still be landing
         }
@@ -114,7 +124,8 @@ function trailingViolations(keyFrame, grace, nowMs) {
  *  nothing. */
 function rowlessRunStrike(keyFrame, cfg, nowMs) {
     var grace = ((cfg && cfg.graceMinutes) || 15) * 60000;
-    var violating = trailingViolations(keyFrame, grace, nowMs);
+    var minMin = (cfg && typeof cfg.rowlessMinDurationMinutes === 'number') ? cfg.rowlessMinDurationMinutes : 3;
+    var violating = trailingViolations(keyFrame, grace, nowMs, minMin);
     if (violating.length < strikeThreshold(cfg)) return null;
     return makeStrike(keyFrame, 'P4b', null, violating, cfg);
 }

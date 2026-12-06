@@ -1230,4 +1230,26 @@ suite('postMobileTestAutomationResults — gh-1223 characterization: normalizeRe
         assert.ok(jiraComments.length > 0, 'the Jira comment must still be posted');
     });
 
+    test('attemptResumeIfOutputsMissing resolves run-agent.sh via jobParams.cliCommands[0] (and __dirname fallback) for unpacked packs', function() {
+        var cliCalls = [];
+        var m = loadPostCli({
+            file_read: function(opts) {
+                if (opts.path === 'outputs/test_automation_result.json') {
+                    return cliCalls.some(function(c) { return c.indexOf('run-agent.sh --continue') !== -1; }) ? PASSED_RESULT : null;
+                }
+                return null;
+            },
+            cli_execute_command: function(opts) {
+                cliCalls.push(opts.command);
+                return '';
+            }
+        });
+        var p = makeParams('PROJ-8307');
+        p.jobParams.cliCommands = ['/cache/packs/mobile_test_automation-2.0.0/scripts/run-agent.sh'];
+        var r = m.action(p);
+        assert.equal(r.success, true);
+        assert.ok(cliCalls.some(function(c) {
+            return c === 'bash /cache/packs/mobile_test_automation-2.0.0/scripts/run-agent.sh --continue outputs/.resume-prompt.md';
+        }), 'expected pack-root cliCommands[0] run-agent.sh command, got: ' + JSON.stringify(cliCalls));
+    });
 });

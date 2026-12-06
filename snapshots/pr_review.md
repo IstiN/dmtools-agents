@@ -75,10 +75,16 @@ it changed and verify against requirements.
 
 ## Pool specialist sessions — the pool prompt file
 
-When the run's prompt file is `input/TICKET/pool_specialist-<reviewer>.md`,
-this session is ONE reviewer's focused pass of the reviewer pool — not the
-posting review. The prompt names the reviewer, its lens, the output
-contract and the round head. A specialist session:
+When the session's prompt file (the CLI argument passed to `run-agent.sh`) is
+`input/TICKET/pool_specialist-<reviewer>.md`, this session is ONE reviewer's
+focused pass of the reviewer pool — not the posting review. (Wait — simply seeing
+`input/TICKET/pool_specialist-<reviewer>.md` on disk during the main review run
+whose prompt is `input/TICKET/request.md` does NOT make you a specialist: the
+pre-CLI setup leaves that file behind after running the specialist child session.
+The main review session MUST ignore `pool_specialist-*.md` and produce the
+posting deliverables (`outputs/pr_review.json` + `outputs/pr_review_general.md` +
+`outputs/pr_review_comments/*`).) When this session's actual prompt file IS
+`pool_specialist-<reviewer>.md`:
 
 - hunts ONLY its lens's dimension (the lens file it is pointed at names it)
   — the generalist posting pass owns everything else;
@@ -89,8 +95,11 @@ contract and the round head. A specialist session:
 - posts nothing, labels nothing, changes no status — the aggregation step
   reads the candidates file and the posting session stamps the markers.
 
-A session WITHOUT a pool-specialist prompt is the posting review: the full
-verdict contract below applies unchanged.
+A session whose prompt file is `input/TICKET/request.md` (not a
+`pool_specialist-*.md` file) is ALWAYS the posting review: the full verdict
+contract (`outputs/pr_review.json` + `outputs/pr_review_general.md` +
+`outputs/pr_review_comments/*`) applies unchanged, even if
+`pool_specialist-*.md` files exist in `input/TICKET/`.
 
 <!-- Pack-reachability anchor: the deprecated v1 instruction shims are listed in instructions/pr_review/deprecated-v1.md (frozen; removed in the next major release). -->
 
@@ -144,9 +153,10 @@ flowchart TD
 
 ## The candidates-only contract (pool specialist sessions)
 
-A pool specialist session (its prompt file is
-`input/TICKET/pool_specialist-<reviewer>.md` — see input_context.md) writes
-ONE file and nothing else:
+A pool specialist session (when the session's own prompt file is
+`input/TICKET/pool_specialist-<reviewer>.md` — NOT the main `input/TICKET/request.md`
+posting review session, which must ignore any leftover `pool_specialist-*.md` files
+in `input/TICKET/` and write `outputs/pr_review.json`) writes ONE file and nothing else:
 
 `outputs/pr_review_candidates-<reviewer>.json`
 

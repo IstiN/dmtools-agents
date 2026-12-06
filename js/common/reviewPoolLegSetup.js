@@ -14,21 +14,29 @@
 var branchSetup = require('./branchSetup.js');
 var reviewPoolModule = require('./reviewPool.js');
 var reviewPoolInJob = require('./reviewPoolInJob.js');
+var runAgentPath = require('./runAgentPath.js');
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 
 /**
  * The pool-resolution io: file_list returns entry objects/JSON — normalized
  * through the sessionDelta parse (the same shape reviewPool's nameOf
  * accepts). Read failures are null (no pool → no round).
  */
-function poolResolveIoOf(deps) {
+function poolResolveIoOf(deps, jp, params) {
+    var packPrefix = runAgentPath.resolvePackPrefix(jp || params, MODULE_DIRNAME, '');
     return {
-        readFile: function(path) { try { return deps.file_read({ path: path }); } catch (e) { return null; } },
+        readFile: function(path) {
+            try { var r = deps.file_read({ path: path }); if (r !== null && r !== undefined) return r; } catch (e) {}
+            if (packPrefix) { try { return deps.file_read({ path: packPrefix + path }); } catch (e2) {} }
+            return null;
+        },
         listFiles: function(dir) {
-            try {
-                var raw = deps.file_list({ path: dir });
+            function parseList(raw) {
                 var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
                 return Array.isArray(parsed) ? parsed : (parsed && parsed.entries) ? parsed.entries : [];
-            } catch (eList) { return null; }
+            }
+            try { var list = parseList(deps.file_list({ path: dir })); if (list.length > 0 || !packPrefix) return list; } catch (eList) { if (!packPrefix) return null; }
+            try { return parseList(deps.file_list({ path: packPrefix + dir })); } catch (eList2) { return null; }
         }
     };
 }
@@ -85,11 +93,16 @@ function logInJobRoundOutcome(round) {
 }
 
 /** The round context: head sha + the hunks flags (the diff-of-diff paths). */
+function firstCliCommandOf(ctx) {
+    return runAgentPath.firstCommandString(runAgentPath.cliCommandsOf(ctx)) || undefined;
+}
+
 function roundContextOf(deps, ctx, prDetails, comments) {
     var hunks = roundHunksOf(deps, ctx, prDetails, comments);
     return {
         ticketKey: ctx.ticketKey,
         headSha: prDetails.head && prDetails.head.sha,
+        runAgentScript: firstCliCommandOf(ctx),
         hasNewHunks: hunks.hasNewHunks,
         newHunkPaths: hunks.newHunkPaths,
         // The diff file the specialist prompt points at MUST exist on every
@@ -115,7 +128,7 @@ function roundCommentsOf(deps, ctx, prDetails, prComments) {
  * the round is skipped and the plain single-reviewer floor applies). */
 function resolvePoolOrNull(deps, ctx) {
     var jp = ctx.jp || ctx.params.jobParams || {};
-    var pool = reviewPoolModule.resolvePool(poolResolveIoOf(deps), ctx.config, jp, {});
+    var pool = reviewPoolModule.resolvePool(poolResolveIoOf(deps, jp, ctx.params), ctx.config, jp, {});
     if (!pool || pool.reviewers.length === 0) return null;
     return pool;
 }

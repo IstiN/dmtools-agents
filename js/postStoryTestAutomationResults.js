@@ -32,6 +32,8 @@ var tcAlternation = require('./common/tcAlternation.js');
 // gh-1329 review: the shared "load bug bookkeeping" helper (one getIssue,
 // one machine-author resolution) for both legs that read the markers.
 var bugBookkeeping = require('./common/bugBookkeeping.js');
+var runAgentPath = require('./common/runAgentPath.js');
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 
 // Tracker-agnostic ticket operations (jira / ado / github) — created lazily per action() run.
 var trackersModule = require('./common/trackers.js');
@@ -172,7 +174,7 @@ function buildResumePrompt(storyKey, linkedTestCases, result, missingKeys) {
         'Required JSON schema for outputs/story_test_automation_result.json:\n' + resultSchema + '\n';
 }
 
-function attemptResumeIfOutputsIncomplete(storyKey, result, linkedTestCases, workingDir) {
+function attemptResumeIfOutputsIncomplete(storyKey, result, linkedTestCases, workingDir, params) {
     var missingKeys = getMissingTestCaseKeys(result, linkedTestCases);
     if (missingKeys.length === 0) {
         return { attempted: false, reason: 'complete' };
@@ -197,11 +199,7 @@ function attemptResumeIfOutputsIncomplete(storyKey, result, linkedTestCases, wor
         console.error('Failed to write story test resume prompt:', e);
         return { attempted: false, reason: 'write-failed', missingKeys: missingKeys };
     }
-
-    // `--continue` alone resumes the most recent session in this directory; pairing it
-    // with `--resume` is rejected by the Copilot CLI as mutually exclusive, which made
-    // this recovery run fail deterministically before ever reaching the agent.
-    var command = 'bash agents/scripts/run-agent.sh --continue ' + promptPath;
+    var command = 'bash ' + runAgentPath.resolveRunAgentScript(params, MODULE_DIRNAME) + ' --continue ' + promptPath;
     console.log('Story test output incomplete — resuming agent for missing TCs (attempt ' + attempt + '/' + maxAttempts + '):', missingKeys.join(', '));
     try {
         var output = runInRepo(command, workingDir);
@@ -443,7 +441,7 @@ function loadValidatedResult(ctx, params) {
 
     var result = readResultJson(ctx.workingDir, ctx.storyKey);
     if (linkedTestCases.length > 0) {
-        var resumeInfo = attemptResumeIfOutputsIncomplete(ctx.storyKey, result, linkedTestCases, ctx.workingDir);
+        var resumeInfo = attemptResumeIfOutputsIncomplete(ctx.storyKey, result, linkedTestCases, ctx.workingDir, params);
         if (resumeInfo.attempted) {
             result = readResultJson(ctx.workingDir, ctx.storyKey);
         }

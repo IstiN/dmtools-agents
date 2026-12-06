@@ -35,6 +35,8 @@ var outputFiles = require('./common/outputFiles.js');
 var trackersModule = require('./common/trackers.js');
 var mobileHelpers = require('./postMobileTestAutomationResultsHelpers.js');
 var shared = require('./postStoryTestAutomationShared.js');
+var runAgentPath = require('./common/runAgentPath.js');
+var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 // Tracker-agnostic ticket ops; created inside action() (never at module load).
 var tracker = null;
 
@@ -74,11 +76,9 @@ function createScmCompat(config, owner, repo) {
  * run `run-agent.sh --continue` with a targeted recovery prompt so the agent
  * writes outputs/test_automation_result.json, outputs/response.md, outputs/pr_body.md,
  * and outputs/pr_feature_update.md without rewriting the already-committed flows.
- *
- * Returns true if a resume was executed (caller should re-check outputs afterwards).
- * Returns false if outputs already exist, or a resume was already attempted.
+ * Returns true if a resume was executed; false if outputs exist or resume was already attempted.
  */
-function attemptResumeIfOutputsMissing(ticketKey, workingDir) {
+function attemptResumeIfOutputsMissing(ticketKey, workingDir, params) {
     var resultJson = readOutputFile('test_automation_result.json', workingDir, ticketKey);
     if (resultJson) {
         return false; // outputs present — no resume needed
@@ -137,11 +137,7 @@ function attemptResumeIfOutputsMissing(ticketKey, workingDir) {
 
     try {
         var resumeResult = cli_execute_command({
-            // `--continue` alone resumes the most recent session in this directory;
-            // pairing it with `--resume` is rejected by the Copilot CLI as mutually
-            // exclusive ("cannot be used with option '--continue'"), which made this
-            // recovery run fail deterministically before ever reaching the agent.
-            command: 'bash agents/scripts/run-agent.sh --continue ' + promptFile
+            command: 'bash ' + runAgentPath.resolveRunAgentScript(params, MODULE_DIRNAME) + ' --continue ' + promptFile
         });
         console.log('Resume run output:', (resumeResult || '').substring(0, 500));
         return true;
@@ -710,7 +706,7 @@ function runMobileResultsFlow(params, ctx) {
     // Step 2b: If mandatory outputs are missing, attempt one resume run before committing.
     // This handles the case where the agent ran out of context or was interrupted
     // before writing outputs/test_automation_result.json and friends.
-    var resumed = attemptResumeIfOutputsMissing(ctx.ticketKey, ctx.workingDir);
+    var resumed = attemptResumeIfOutputsMissing(ctx.ticketKey, ctx.workingDir, params);
     if (resumed) {
         console.log('Resume run completed — re-checking outputs before proceeding.');
     }
