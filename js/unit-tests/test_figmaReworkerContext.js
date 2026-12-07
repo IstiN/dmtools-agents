@@ -133,6 +133,16 @@ suite('figmaReworkerContext', function () {
         assert.equal(r.comments.threads.length, 0);
     });
 
+    test('action reads the ticket input folder from jobParams when the engine nests it', function () {
+        var r = runAction({
+            params: { jobParams: { inputFolderPath: 'input/PROJ-1' } },
+            files: { 'input/PROJ-1/comments.md': FILE_URL },
+            fetchResult: '[]'
+        });
+
+        assert.deepEqual(r.calls, ['AbC123xyz']);
+    });
+
     test('action stages no_file without fetching when no target is resolvable', function () {
         var r = runAction({ params: { inputFolderPath: 'input/PROJ-1' } });
 

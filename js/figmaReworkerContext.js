@@ -68,19 +68,29 @@ function buildReworkParams(customParams) {
     };
 }
 
+function tryParse(text) {
+    try { return JSON.parse(text); } catch (e) { return undefined; }
+}
+
+/** Outermost `[...]` embedded in log noise; '' when absent. */
+function embeddedArrayText(text) {
+    var start = text.indexOf('[');
+    var end = text.lastIndexOf(']');
+    return start === -1 || end <= start ? '' : text.slice(start, end + 1);
+}
+
+function commentListOf(parsed) {
+    if (Array.isArray(parsed)) return parsed;
+    return parsed && Array.isArray(parsed.comments) ? parsed.comments : [];
+}
+
 function parseComments(raw) {
     if (Array.isArray(raw)) return raw;
     var s = cleanString(raw);
     if (!s) return [];
-    var parsed;
-    try { parsed = JSON.parse(s); } catch (e) {
-        var start = s.indexOf('[');
-        var end = s.lastIndexOf(']');
-        if (start === -1 || end <= start) return [];
-        try { parsed = JSON.parse(s.slice(start, end + 1)); } catch (e2) { return []; }
-    }
-    if (Array.isArray(parsed)) return parsed;
-    return parsed && Array.isArray(parsed.comments) ? parsed.comments : [];
+    var parsed = tryParse(s);
+    if (parsed === undefined) parsed = tryParse(embeddedArrayText(s));
+    return commentListOf(parsed);
 }
 
 function authorOf(comment) {
@@ -116,6 +126,52 @@ function lastActivity(root, replies) {
     return last;
 }
 
+/** Splits the flat comment list into root comments and replies keyed by parent_id. */
+function groupComments(comments) {
+    var roots = [];
+    var repliesByParent = {};
+    for (var i = 0; i < comments.length; i++) {
+        var c = comments[i];
+        if (!c || !c.id) continue;
+        var parentId = cleanString(c.parent_id);
+        if (!parentId) {
+            roots.push(c);
+        } else {
+            (repliesByParent[parentId] = repliesByParent[parentId] || []).push(c);
+        }
+    }
+    roots.sort(byCreatedAt);
+    return { roots: roots, repliesByParent: repliesByParent };
+}
+
+function isStaged(root, replies, opts) {
+    if (cleanString(root.resolved_at) && !opts.includeResolved) return false;
+    var since = cleanString(opts.commentsSince);
+    return !since || lastActivity(root, replies) >= since;
+}
+
+function toReply(reply) {
+    return { id: String(reply.id), author: authorOf(reply), createdAt: cleanString(reply.created_at), message: cleanString(reply.message) };
+}
+
+function toThread(root, replies) {
+    var anchor = anchorOf(root);
+    var thread = {
+        id: String(root.id),
+        nodeId: anchor.nodeId,
+        author: authorOf(root),
+        createdAt: cleanString(root.created_at),
+        resolved: !!cleanString(root.resolved_at),
+        message: cleanString(root.message),
+        replies: replies.map(toReply)
+    };
+    if (anchor.x !== undefined) {
+        thread.x = anchor.x;
+        thread.y = anchor.y;
+    }
+    return thread;
+}
+
 /**
  * Groups the flat Figma comment list into threads (root comment + replies by
  * parent_id) and applies the includeResolved / commentsSince / maxThreads knobs.
@@ -123,48 +179,14 @@ function lastActivity(root, replies) {
 function buildThreads(comments, options) {
     var opts = options || {};
     var maxThreads = toPositiveInt(opts.maxThreads, DEFAULT_MAX_THREADS);
-    var since = cleanString(opts.commentsSince);
-    var roots = [];
-    var repliesByParent = {};
-    var i;
-    for (i = 0; i < comments.length; i++) {
-        var c = comments[i];
-        if (!c || !c.id) continue;
-        var parentId = cleanString(c.parent_id);
-        if (parentId) {
-            (repliesByParent[parentId] = repliesByParent[parentId] || []).push(c);
-        } else {
-            roots.push(c);
-        }
-    }
-    roots.sort(byCreatedAt);
-
+    var grouped = groupComments(comments);
     var threads = [];
-    for (i = 0; i < roots.length; i++) {
-        var root = roots[i];
-        var replies = (repliesByParent[root.id] || []).slice().sort(byCreatedAt);
-        var resolved = !!cleanString(root.resolved_at);
-        if (resolved && !opts.includeResolved) continue;
-        if (since && lastActivity(root, replies) < since) continue;
-        var anchor = anchorOf(root);
-        var thread = {
-            id: String(root.id),
-            nodeId: anchor.nodeId,
-            author: authorOf(root),
-            createdAt: cleanString(root.created_at),
-            resolved: resolved,
-            message: cleanString(root.message),
-            replies: replies.map(function (r) {
-                return { id: String(r.id), author: authorOf(r), createdAt: cleanString(r.created_at), message: cleanString(r.message) };
-            })
-        };
-        if (anchor.x !== undefined) {
-            thread.x = anchor.x;
-            thread.y = anchor.y;
-        }
-        threads.push(thread);
+    for (var i = 0; i < grouped.roots.length; i++) {
+        var root = grouped.roots[i];
+        var replies = (grouped.repliesByParent[root.id] || []).slice().sort(byCreatedAt);
+        if (isStaged(root, replies, opts)) threads.push(toThread(root, replies));
     }
-    return { total: roots.length, truncated: threads.length > maxThreads, threads: threads.slice(0, maxThreads) };
+    return { total: grouped.roots.length, truncated: threads.length > maxThreads, threads: threads.slice(0, maxThreads) };
 }
 
 function readInputText(inputFolderPath, name) {
@@ -191,26 +213,41 @@ function stageComments(result) {
     file_write({ path: FIGMA_COMMENTS_TARGET, content: JSON.stringify(result, null, 2) + '\n' });
 }
 
+function emptyResult(status, fileKey, extra) {
+    return Object.assign({ status: status, fileKey: fileKey, total: 0, truncated: false, threads: [] }, extra || {});
+}
+
+/** Fetches and groups the file's comments; a failed fetch is staged as `fetch_failed`, never thrown. */
+function fetchResult(fileKey, reworkParams) {
+    try {
+        var built = buildThreads(parseComments(figma_get_file_comments(fileKey)), reworkParams);
+        console.log('figma_reworker: staged ' + built.threads.length + ' comment thread(s) of ' + built.total + ' for file ' + fileKey);
+        return { status: 'ok', fileKey: fileKey, total: built.total, truncated: built.truncated, threads: built.threads };
+    } catch (e) {
+        console.warn('figma_reworker: figma_get_file_comments failed (' + e + ') — agent may retry');
+        return emptyResult('fetch_failed', fileKey, { error: cleanString(e && e.message ? e.message : e) });
+    }
+}
+
+/** Folder with the staged ticket files: params itself, or jobParams when the engine nests them. */
+function inputFolderOf(params) {
+    var p = params || {};
+    var actual = p.jobParams && !p.inputFolderPath ? p.jobParams : p;
+    return actual.inputFolderPath;
+}
+
 function action(params) {
-    var actual = (params && params.jobParams && !params.inputFolderPath) ? params.jobParams : (params || {});
     var custom = ciAnalystParams.resolveCustomParams(params, typeof customParams !== 'undefined' ? customParams : undefined);
     var reworkParams = buildReworkParams(custom);
-    var fileKey = reworkParams.designFileKey || findTicketFileKey(actual.inputFolderPath);
+    var fileKey = reworkParams.designFileKey || findTicketFileKey(inputFolderOf(params));
     reworkParams.fileKey = fileKey;
     file_write({ path: FIGMA_REWORK_PARAMS_TARGET, content: JSON.stringify(reworkParams, null, 2) + '\n' });
 
-    if (!fileKey) {
-        stageComments({ status: 'no_file', fileKey: '', total: 0, truncated: false, threads: [] });
+    if (fileKey) {
+        stageComments(fetchResult(fileKey, reworkParams));
+    } else {
+        stageComments(emptyResult('no_file', ''));
         console.log('figma_reworker: no Figma file resolvable from customParams/ticket — agent must resolve it');
-        return true;
-    }
-    try {
-        var built = buildThreads(parseComments(figma_get_file_comments(fileKey)), reworkParams);
-        stageComments({ status: 'ok', fileKey: fileKey, total: built.total, truncated: built.truncated, threads: built.threads });
-        console.log('figma_reworker: staged ' + built.threads.length + ' comment thread(s) of ' + built.total + ' for file ' + fileKey);
-    } catch (e) {
-        stageComments({ status: 'fetch_failed', fileKey: fileKey, error: cleanString(e && e.message ? e.message : e), total: 0, truncated: false, threads: [] });
-        console.warn('figma_reworker: figma_get_file_comments failed (' + e + ') — agent may retry');
     }
     return true;
 }
