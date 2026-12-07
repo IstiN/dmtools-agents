@@ -315,6 +315,17 @@ suite('rework arm evidence gate (gh-1585)', function () {
         assert.equal(m.sweep([reworkPr()], nullProbe).length, 0, 'null rollup (probe failure/absent)');
         var emptyProbe = gatedDeps(sink, function () { return 0; }, function () { return []; });
         assert.equal(m.sweep([reworkPr()], emptyProbe).length, 0, 'empty rollup (no checks on the head)');
+        // gh-1585 rework lap: an embeder that wires openThreads but NO
+        // headChecks dep degrades to the same threads-only skip — the
+        // headChecks probe is optional (typeof-guarded), missing = absent
+        // gates, never an arm and never a throw.
+        var noChecksDep = nakedDeps({ 3: ['agent:rework'] }, sink);
+        noChecksDep.openThreads = function () { return 0; }; // no headChecks key at all
+        assert.equal(m.sweep([reworkPr()], noChecksDep).length, 0,
+            'missing headChecks dep = absent gates → skip');
+        assert.ok(sink.logs.some(function (l) {
+            return l.indexOf('head gates absent') !== -1;
+        }), 'the skip reason names the absent gate signal');
     });
 
     test('AC6: a closed no-op lap record on the CURRENT head skips despite census disagreement', function () {

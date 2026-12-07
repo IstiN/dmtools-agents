@@ -247,27 +247,43 @@ function isNopLapRecorded(comments, head, authorLogins) {
 // keeps the legacy arm — positive evidence is required to suppress
 // (escalationIsFalsePositive doctrine), and the lap record still bounds
 // any residual burn to one lap per head.
-function reworkArmSkipReason(plan, deps) {
-    var comments = plan.comments;
-    if (comments === undefined && typeof deps.prComments === 'function') {
-        // Direct applyPlan caller (not driven through sweep) — fetch here
-        // and share the list (gh-1392: ONE fetch per plan).
-        comments = deps.prComments(plan.pr);
-        plan.comments = comments;
+//
+// CRAP ratchet: the decision reads as three small predicates (comment
+// fetch, census half, gates half) instead of one 12-CC function — each
+// stays under the per-function complexity budget even at 100% coverage
+// (CRAP = CC when fully covered; the gate fails any function > 8).
+function fetchedPlanComments(plan, deps) {
+    if (plan.comments !== undefined || typeof deps.prComments !== 'function') {
+        return plan.comments;
     }
+    // Direct applyPlan caller (not driven through sweep) — fetch here
+    // and share the list (gh-1392: ONE fetch per plan).
+    var comments = deps.prComments(plan.pr);
+    plan.comments = comments;
+    return comments;
+}
+
+function zeroThreadsSkipReason(plan, deps) {
+    var checks = typeof deps.headChecks === 'function' && plan.head
+        ? deps.headChecks(plan.head) : null;
+    if (hasRedGates(checks)) return null;
+    return 'no rework work signals: unresolved threads 0, head gates ' + gatesWord(checks);
+}
+
+function censusSkipReason(plan, deps) {
+    var threads = typeof deps.openThreads === 'function' ? deps.openThreads(plan.pr) : null;
+    if (typeof threads === 'number' && threads > 0) return null;
+    if (typeof threads === 'number' && threads === 0) return zeroThreadsSkipReason(plan, deps);
+    return null;
+}
+
+function reworkArmSkipReason(plan, deps) {
+    var comments = fetchedPlanComments(plan, deps);
     if (isNopLapRecorded(comments, plan.head, deps.lapAuthorLogins)) {
         return 'no-op lap record on head ' + String(plan.head).substring(0, 7) +
             ' (pushed 0, resolved 0) — same-head rework already audited as converged';
     }
-    var threads = typeof deps.openThreads === 'function' ? deps.openThreads(plan.pr) : null;
-    if (typeof threads === 'number' && threads > 0) return null;
-    if (typeof threads === 'number' && threads === 0) {
-        var checks = typeof deps.headChecks === 'function' && plan.head
-            ? deps.headChecks(plan.head) : null;
-        if (hasRedGates(checks)) return null;
-        return 'no rework work signals: unresolved threads 0, head gates ' + gatesWord(checks);
-    }
-    return null;
+    return censusSkipReason(plan, deps);
 }
 
 function applyPlan(plan, deps) {
