@@ -7,7 +7,7 @@
 - [x] T3 — support wiring: export `isNopLap` from `js/common/reworkLoopGuard.js`; register `reworkLoopGuard` in `REAL_COMMON_MODULES` (`js/unit-tests/testRunner.js`). Verify: `test_packRequirePath.js` + `test_smAgent.js` suites green (sandbox map resolution).
 - [x] T4 — production wiring: `js/sm/verdictAndFailState.js` `runNakedPrSweep` deps gain `openThreads` (via `deps.unresolvedThreadCount`, -1 unknown) and `headChecks` (via `deps.headCheckRunsSafe`); `js/smAgent.js` `buildReworkVerdictsDeps` exposes `unresolvedThreadCount` (reworkAndVerdictsModule — same pattern as prLifecycleActions; no require cycle). Verify: `dmtools run js/unit-tests/run_smAgent.json` green.
 - [x] T5 — docs: gate table in `docs/agents/sm_github.md` naked-PR section; regenerate `docs/agents/generated/sm_github.md` (node `js/agentDocGenerator.js`). Verify: generated page contains the new gate text; `test_agentDocsCoverage.js` green.
-- [ ] T6 — full suite: `dmtools run js/unit-tests/run_all.json` green (292 files). Verify: summary line, no failures.
+- [x] T6 — full suite: `dmtools run js/unit-tests/run_all.json` green (292 files). Verify: summary line, no failures.
 
 ## Decisions
 
