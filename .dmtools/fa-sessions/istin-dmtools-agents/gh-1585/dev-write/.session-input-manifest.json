@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-07T07:48:32.957Z",
+  "ticketKey": "gh-1585",
+  "headSha": "9bf71f221d0f44241932cf3dfb6953a3040f2bff",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:95c3ab69b21952d1",
+      "size": 164
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:f9037dd4c3eda698",
+      "size": 100246
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:9612b861a7d7f01d",
+      "size": 11080076
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:972e7012127872a6",
+      "size": 4438
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:ea0154eb55f0c66b",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:d929c6a5e2ff66a1",
+      "size": 8200
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:2b6047354067283c",
+      "size": 3898
+    },
+    "request.md": {
+      "hash": "fnv1a64:c800a5663c61e7a7",
+      "size": 7421
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:e6a8d361c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:075492d750d919f3",
+      "size": 7553
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:c800a5663c61e7a7",
+      "size": 7421
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:8a5d8a44",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: no-op-lap-record skip trusts non-machine markers — authorship allowlist knob exists but is never wired**\n\n`reworkArmSkipReason` (this line) feeds `deps.lapAuthorLogins` into `isNopLapRecorded`, but no caller ever sets it — `runNakedPrSweep` (`js/sm/verdictAndFailState.js:296-303`) wires only `openThreads`/`headChecks`. `parseLapMarkers` therefore runs with **no author allowlist**, so ANY comment on the PR containing a valid `dmtools:rework-lap` marker with `pushed:0, resolved:0` for the current head suppresses the `agent:rework` arm — and the lap record **outranks the census**, so this holds even when unresolved threads > 0 or head gates are red.\n\nThis deviates from the established pattern for exactly this marker family: every other machine-readable consumer of lap markers parses behind an allowlist, and two of them bail out entirely when the allowlist resolves empty —\n\n- `js/sm/reworkAndVerdicts.js:226-231` (`handleRestoreNopGuard`: `if (!head || !machineLogins.length) return false;` … `parseLapMarkers(comments, { authorLogins: machineLogins })`)\n- `js/sm/prLifecycleActions.js:137-142` (`handleArmReworkNopGuard`: same bail + `parseLapMarkers(noopComments, { authorLogins: noopLogins })`)\n- `js/machineSmAgent.js:944` (`parseLapMarkers(comments, { authorLogins: logins })`)\n\nThe in-file doctrine draws the same line: the author-agnostic reads (`alreadyRearmed` / `isConsumeExplained` / `consumeMarkerHead`) are explicitly documented as cosmetic/dedup-only — \"nothing machine-readable consults this decision … the durable gh-840 sweep re-parses consume markers behind its own allowlist\" (`js/common/nakedPrReconcile.js:148-152`). This new read IS machine-readable: the label never lands and the heal stalls. In a public repo any user who can comment can stall the naked-PR heal for the current head; the code comment justifies author-agnosticism by the cosmetic precedent, which does not cover this case.\n\nBounded blast radius (why this is ⚠️, not 🚨): head-keyed (a new push re-opens the arm), heal-path only, and the skip direction is conservative. Still, the fix is one line at the exact wiring point:\n\n```js\n// js/sm/verdictAndFailState.js — inside the sweep(...) deps object\n// (verdictMachineLogins is module-local, line 139; machineAuthor is already\n// resolved at the top of runNakedPrSweep, so this costs nothing extra)\nlapAuthorLogins: verdictMachineLogins(deps, deps.projectConfig) || [],\n```\n\n…and a test asserting a non-machine-authored lap marker does NOT skip (machine-authored one still does). If an empty allowlist should degrade to author-agnostic instead, say so in the comment — but then the in-file doctrine comment and the doc line \"a `dmtools:rework-lap` **machine** record\" should be reconciled with that choice."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:5a6668d5",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## ⚠️ lapAuthorLogins wiring + allowlist semantics — FIXED\n\n**Fix**: `runNakedPrSweep` (`js/sm/verdictAndFailState.js`) now wires\n`lapAuthorLogins: verdictMachineLogins(deps, deps.projectConfig) || []` — the\nsame module-local machine-identity resolver the `isMachine` filter already\nuses, so the cost is nil.\n\n**Semantics chosen**: suppression requires POSITIVE machine evidence, matching\nthe sibling consumers you cited — an **empty allowlist degrades to NO\nsuppression** (never to author-agnostic), exactly like `handleRestoreNopGuard`\n/ `handleArmReworkNopGuard` bail when `machineLogins` resolves empty. The\nin-file doctrine comment in `isNopLapRecorded` (`js/common/nakedPrReconcile.js`)\nwas rewritten to say this explicitly and to disown the cosmetic precedent\n(`alreadyRearmed` / `isConsumeExplained` stay author-agnostic because they are\ndedup-only; this read gates a label, so it must not ride that precedent). The\ndoc line \"a `dmtools:rework-lap` **machine** record\" in `docs/agents/sm_github.md`\nnow states the enforcement (machine-identity allowlist; other authors and\nunresolvable allowlists never suppress) — no reconciliation was needed since\nthe docs already claimed machine-only, and the code now honors it.\n\n**Tests** (`js/unit-tests/test_nakedPrReconcile.js`):\n- AC6d — a drive-by-authored `pushed:0, resolved:0` marker for the current head\n  does NOT skip (threads 3 + red gates still arm).\n- AC6e — an empty allowlist does NOT suppress; a missing `lapAuthorLogins` knob\n  does NOT suppress.\n- `isNopLapRecorded` unit row — stranger author / empty allowlist / missing\n  allowlist all `false`; machine author + same head stays `true`.\n- AC6/AC6b/AC6c fixtures updated to carry the machine author (parse-layer\n  allowlist now always exercised).\n\nSuite: `dmtools run js/unit-tests/run_nakedPrReconcile.json` → **34 passed, 0\nfailed** (31 → 34); `run_smAgent.json` → 894/894 (production wiring through the\nsandbox); full `run_all.json` re-run — no regressions vs the base-verified\n16 pre-existing failures."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:41bbf4d9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The gh-1585 evidence gate is correctly scoped (rework arm only, review arm untouched, fail-closed census `-1` keeps the legacy arm) and well tested — 16 new tests, 31/31 green; full suite 11728 passed / 16 failed, all byte-identical pre-existing failures. One ⚠️: the no-op-lap-record skip parses lap markers **author-agnostic** while every sibling machine-readable consumer of that marker family parses behind a machine-login allowlist, and the read gates a machine decision (arm suppression, outranking the census).\n\n**Key Issues**:\n- ⚠️ [comment1](pr_review_comments/comment1.md) — `deps.lapAuthorLogins` exists but `runNakedPrSweep` never wires it; any PR comment with a `pushed:0, resolved:0` lap marker for the current head stalls the heal even with open threads / red gates.\n\n**Ranked digest (NITs)**:\n- `js/common/nakedPrReconcile.js:225` — a rollup of only `CANCELED`/`SKIPPED` conclusions logs as \"head gates green\"; skip decision correct, log word misleading.\n- PR description says \"15 new tests\"; the suite adds 16 (15 → 31). Bookkeeping only.\n\n**Next Steps**:\n1. Wire `lapAuthorLogins: verdictMachineLogins(deps, deps.projectConfig)` into the sweep deps + add a non-machine-author negative test (see comment1).\n2. Optionally reword the `gatesWord` \"green\" case for concluded-but-canceled rollups."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-07:cfff9daa",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-07",
+      "updatedAt": "2026-12-07",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE (re-review round 2)\n\n**Summary**: The rework lap closes the open ⚠️ (F1) exactly as specified — the no-op-lap-record skip now parses behind the machine-identity allowlist (`verdictAndFailState.js:308`), an empty/unresolvable allowlist degrades to *no suppression* (sibling `handleRestoreNopGuard`/`handleArmReworkNopGuard` parity), and the frozen `alreadyRearmed`/`isConsumeExplained` reads are explicitly disowned as precedent. Bonus: the round-1 digest NIT is also fixed — a canceled-only gate rollup now logs `not red`, not `green` (tested). No new findings on the new hunks; review path, excluded labels, dry-run and same-head dedup behavior unchanged.\n\n**Verification**: `run_nakedPrReconcile.json` → 34/34 ✅ · `run_smAgent.json` → 894/894 ✅ · full `run_all.json` → 11731 passed / 16 failed, all 16 the known pre-existing `assignForSolutionArchitecture` (11) + `bugFixBatch` (5) workspace-binding failures, none touched by this PR.\n\n**Key Issues**: none — census is 0 🚨 / 0 ⚠️ / 0 💡 / 0 🪶 posted threads.\n\n**CI note**: the red `crap` check on `9bf71f22` is a foreign/infra red (runtime-artifact guard, files this PR does not touch; classification: owned, confirmed by another PR) — not chased here per `ci_failures.md`.\n\n**Next Steps**:\n1. No code changes required — mergeable as is.\n2. Digest (🪶, refresh opportunistically): PR description still reports the pre-lap numbers (\"15 new tests\", \"11728 passed\") — the suite now adds 18 tests and the full run is 11731/16; update the description summary on the next push."
+    }
+  ]
+}
