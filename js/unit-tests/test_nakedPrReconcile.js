@@ -243,6 +243,9 @@ suite('rework arm evidence gate (gh-1585)', function () {
         var d = nakedDeps({ 3: ['agent:rework'] }, sink);
         d.openThreads = openThreads;
         d.headChecks = headChecks;
+        // gh-1585 rework lap: production wires the machine-login allowlist
+        // (verdictMachineLogins) — tests default to the same shape.
+        d.lapAuthorLogins = ['ai-teammate'];
         return d;
     }
 
@@ -328,6 +331,19 @@ suite('rework arm evidence gate (gh-1585)', function () {
         }), 'the skip reason names the absent gate signal');
     });
 
+    test('NIT: a canceled-only rollup logs "not red", not "green" — the word must match the signal', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 0; }, function () {
+            return [{ name: 'ci', status: 'COMPLETED', conclusion: 'CANCELED' }];
+        });
+        assert.equal(m.sweep([reworkPr()], deps).length, 0, 'still not red → still skips');
+        assert.ok(sink.logs.some(function (l) { return l.indexOf('head gates not red') !== -1; }),
+            'nothing concluded SUCCESS — "green" would be a lie in the ops log');
+        assert.ok(!sink.logs.some(function (l) { return l.indexOf('head gates green') !== -1; }),
+            'the misleading word is gone');
+    });
+
     test('AC6: a closed no-op lap record on the CURRENT head skips despite census disagreement', function () {
         var m = nakedMod();
         var sink = { labels: [], comments: [], logs: [] };
@@ -335,24 +351,68 @@ suite('rework arm evidence gate (gh-1585)', function () {
             return [{ conclusion: 'FAILURE' }];
         });
         deps.prComments = function () {
-            return [{ body: lapBody('h10', 0, 0) }];
+            return [{ author: { login: 'ai-teammate' }, body: lapBody('h10', 0, 0) }];
         };
         assert.equal(m.sweep([reworkPr()], deps).length, 0,
             'the lap record outranks the (mocked, disagreeing) census');
         assert.equal(sink.labels.length, 0);
     });
 
+    test('AC6d: a non-machine-authored lap marker does NOT skip — the allowlist gates the read', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 3; }, function () {
+            return [{ conclusion: 'FAILURE' }];
+        });
+        deps.prComments = function () {
+            // drive-by marker: valid shape, wrong author — must be ignored
+            return [{ author: { login: 'drive-by-user' }, body: lapBody('h10', 0, 0) }];
+        };
+        assert.equal(m.sweep([reworkPr()], deps).length, 1,
+            'the lap-record skip is machine-evidence-only — a stranger cannot stall the heal');
+        assert.deepEqual(sink.labels, [[10, 'agent:rework']]);
+    });
+
+    test('AC6e: an empty or missing allowlist never suppresses — positive evidence doctrine', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var emptyAllow = gatedDeps(sink, function () { return 3; }, function () {
+            return [{ conclusion: 'FAILURE' }];
+        });
+        emptyAllow.lapAuthorLogins = [];
+        emptyAllow.prComments = function () {
+            return [{ author: { login: 'ai-teammate' }, body: lapBody('h10', 0, 0) }];
+        };
+        assert.equal(m.sweep([reworkPr()], emptyAllow).length, 1,
+            'empty allowlist = no positive evidence — sibling lap consumers bail the same way');
+
+        var sink2 = { labels: [], comments: [], logs: [] };
+        var noKnob = gatedDeps(sink2, function () { return 3; }, function () {
+            return [{ conclusion: 'FAILURE' }];
+        });
+        delete noKnob.lapAuthorLogins;
+        noKnob.prComments = function () {
+            return [{ author: { login: 'ai-teammate' }, body: lapBody('h10', 0, 0) }];
+        };
+        assert.equal(m.sweep([reworkPr()], noKnob).length, 1,
+            'missing knob = the caller did not vouch for any author — no suppression');
+    });
+
     test('AC6b: a progress lap does not skip by itself — the census decides', function () {
         var m = nakedMod();
         var sink = { labels: [], comments: [], logs: [] };
         var progress = gatedDeps(sink, function () { return 2; }, function () { return greenChecks(); });
-        progress.prComments = function () { return [{ body: lapBody('h10', 1, 0) }]; };
+        progress.prComments = function () {
+            return [{ author: { login: 'ai-teammate' }, body: lapBody('h10', 1, 0) }];
+        };
         assert.equal(m.sweep([reworkPr()], progress).length, 1,
             'pushed:1 = progress lap; the record is not a skip signal — threads > 0 arms');
 
         var sink2 = { labels: [], comments: [], logs: [] };
         var quiet = gatedDeps(sink2, function () { return 0; }, function () { return greenChecks(); });
-        quiet.prComments = function () { return [{ body: lapBody('h10', 1, 0) }]; };
+        quiet.prComments = function () {
+            return [{ author: { login: 'ai-teammate' }, body: lapBody('h10', 1, 0) }];
+        };
         assert.equal(m.sweep([reworkPr()], quiet).length, 0,
             'progress lap + threads 0 + green: the record forces nothing, the gate still skips');
     });
@@ -363,18 +423,27 @@ suite('rework arm evidence gate (gh-1585)', function () {
         var otherHead = gatedDeps(sink, function () { return 3; }, function () {
             return [{ conclusion: 'FAILURE' }];
         });
-        otherHead.prComments = function () { return [{ body: lapBody('older-head', 0, 0) }]; };
+        otherHead.prComments = function () {
+            return [{ author: { login: 'ai-teammate' }, body: lapBody('older-head', 0, 0) }];
+        };
         assert.equal(m.sweep([reworkPr()], otherHead).length, 1,
             'a no-op lap on ANOTHER head is irrelevant — threads > 0 and red gates arm');
     });
 
-    test('isNopLapRecorded: parsed via reworkLoopGuard machinery, head-keyed', function () {
+    test('isNopLapRecorded: machine-allowlisted, head-keyed, parsed via reworkLoopGuard machinery', function () {
         var m = nakedMod();
-        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 0) }], 'h10'), true);
-        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 2) }], 'h10'), false, 'resolved 2 = not a no-op');
-        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 0) }], 'other'), false);
-        assert.equal(m.isNopLapRecorded([], 'h10'), false);
-        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 0) }], null), false);
+        var machine = [{ author: { login: 'ai-teammate' }, body: lapBody('h10', 0, 0) }];
+        var stranger = [{ author: { login: 'drive-by-user' }, body: lapBody('h10', 0, 0) }];
+        assert.equal(m.isNopLapRecorded(machine, 'h10', ['ai-teammate']), true);
+        assert.equal(m.isNopLapRecorded(stranger, 'h10', ['ai-teammate']), false,
+            'non-machine author is filtered by the allowlist');
+        assert.equal(m.isNopLapRecorded(machine, 'h10', []), false, 'empty allowlist never suppresses');
+        assert.equal(m.isNopLapRecorded(machine, 'h10'), false, 'missing allowlist never suppresses');
+        assert.equal(m.isNopLapRecorded([{ author: { login: 'ai-teammate' }, body: lapBody('h10', 0, 2) }], 'h10', ['ai-teammate']),
+            false, 'resolved 2 = not a no-op');
+        assert.equal(m.isNopLapRecorded(machine, 'other', ['ai-teammate']), false);
+        assert.equal(m.isNopLapRecorded([], 'h10', ['ai-teammate']), false);
+        assert.equal(m.isNopLapRecorded(machine, null, ['ai-teammate']), false);
     });
 
     test('AC7: review arm path is UNTOUCHED — arms agent:review with zero threads', function () {

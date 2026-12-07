@@ -215,26 +215,37 @@ function hasRedGates(checks) {
 }
 
 // Ops-log word for the gate signal when skipping: absent (no check data),
-// pending (conclusions not in yet), green (concluded, none red).
+// pending (conclusions not in yet), green (at least one concluded SUCCESS),
+// not red (concluded but nothing succeeded — e.g. a canceled-only rollup;
+// gh-1585 review NIT: calling that "green" lies in the ops log).
 function gatesWord(checks) {
     if (!checks || !checks.length) return 'absent';
     var pending = checks.some(function (c) {
         var st = c && c.status ? String(c.status).toUpperCase() : null;
         return st === 'PENDING' || st === 'IN_PROGRESS' || st === 'QUEUED';
     });
-    return pending ? 'pending' : 'green';
+    if (pending) return 'pending';
+    var green = checks.some(function (c) {
+        var cl = c && c.conclusion ? String(c.conclusion).toUpperCase() : null;
+        return cl === 'SUCCESS';
+    });
+    return green ? 'green' : 'not red';
 }
 
 // True when a dmtools:rework-lap marker with pushed:0 AND resolved:0 exists
 // for THIS head among the PR comments already fetched by the sweep. Parsed
-// through reworkLoopGuard.parseLapMarkers + isNopLap — the marker grammar
-// has exactly one owner; no literal copies live here. Author-agnostic by
-// default (same doctrine as alreadyRearmed / isConsumeExplained in this
-// file); deps.lapAuthorLogins narrows to the machine allowlist when wired.
+// through reworkLoopGuard.parseLapMarkers + isNoopLap — the marker grammar
+// has exactly one owner; no literal copies live here.
+// gh-1585 review: this read gates a MACHINE decision (the arm is withheld),
+// so it parses behind the machine-login allowlist and suppression requires
+// POSITIVE evidence: an empty or missing allowlist never suppresses — the
+// sibling lap consumers bail the same way (handleRestoreNopGuard /
+// handleArmReworkNopGuard). The author-agnostic reads in this file
+// (alreadyRearmed / isConsumeExplained) are cosmetic dedup only and must
+// not be cited as precedent for this one.
 function isNopLapRecorded(comments, head, authorLogins) {
-    if (!head) return false;
-    var laps = reworkLoopGuard.parseLapMarkers(comments || [],
-        (authorLogins && authorLogins.length) ? { authorLogins: authorLogins } : null);
+    if (!head || !authorLogins || !authorLogins.length) return false;
+    var laps = reworkLoopGuard.parseLapMarkers(comments || [], { authorLogins: authorLogins });
     return laps.some(function (m) {
         return !!m && m.head === head && reworkLoopGuard.isNoopLap(m);
     });

@@ -301,6 +301,11 @@ function runNakedPrSweep(deps, repoInfo) {
         return (sha && typeof deps.headCheckRunsSafe === 'function')
           ? deps.headCheckRunsSafe(repoInfo, sha) : null;
       },
+      // gh-1585 review: the lap-record skip is machine-evidence-only — the
+      // same machine-identity allowlist the isMachine filter resolves. An
+      // empty allowlist (unresolvable machine author) degrades to NO
+      // suppression — never to author-agnostic (positive-evidence doctrine).
+      lapAuthorLogins: verdictMachineLogins(deps, deps.projectConfig) || [],
       log: deps.log,
       dry: deps.dry
     });
