@@ -288,6 +288,24 @@ function runNakedPrSweep(deps, repoInfo) {
       comment: function (n, body) {
         tr.postComment(n, body);
       },
+      // gh-1585 evidence census (rework arm only; unit tests inject mocks):
+      // unresolved review threads (-1 unknown → the gate keeps the legacy
+      // arm) and the head's check-run rollup (null = no check data →
+      // gate-neutral). The census is bounded: consulted only for naked PRs
+      // that already passed planFor and map to agent:rework.
+      openThreads: function (n) {
+        return typeof deps.unresolvedThreadCount === 'function'
+          ? deps.unresolvedThreadCount(repoInfo, n) : -1;
+      },
+      headChecks: function (sha) {
+        return (sha && typeof deps.headCheckRunsSafe === 'function')
+          ? deps.headCheckRunsSafe(repoInfo, sha) : null;
+      },
+      // gh-1585 review: the lap-record skip is machine-evidence-only — the
+      // same machine-identity allowlist the isMachine filter resolves. An
+      // empty allowlist (unresolvable machine author) degrades to NO
+      // suppression — never to author-agnostic (positive-evidence doctrine).
+      lapAuthorLogins: verdictMachineLogins(deps, deps.projectConfig) || [],
       log: deps.log,
       dry: deps.dry
     });
