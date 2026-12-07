@@ -900,6 +900,17 @@
       "requests": 20,
       "source": "",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-07T07:11:29Z",
+      "prompt": 602536,
+      "completion": 21666,
+      "total": 624202,
+      "cacheRead": 5889856,
+      "requests": 46,
+      "source": "reported",
+      "model": "glm-5.3-flash"
     }
   ],
   "pr-1586": [
