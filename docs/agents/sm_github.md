@@ -38,3 +38,18 @@ When an armed validation goes red (`fail-validation`, or the stale-arm sweep's f
 ## Naked-PR reconciliation sweep (gh-1097)
 
 After every dispatch lane of the tick, the SM lists OPEN PRs with **zero lifecycle labels** whose linked issue (branch `ai/gh-N`, else a closing keyword in the body) is still in flow, and re-arms the PR-side label: issue `agent:review` / `status:In Review` → `agent:review`; `agent:rework` / `status:In Rework` → `agent:rework`. One audit comment per re-arm (hidden marker `<!-- dmtools:naked-pr-rearm {...} -->`). The marker records the PR head sha; a PR already re-armed on the same head is skipped (no re-arm loop when a lane consumes the label), a new head re-opens it. Only the first page of open PRs is swept. Labels only — the sweep never dispatches; the next tick's lanes pick the PR up. Excluded: `blocked` / `needs-human` / `validation_failed` on the PR or issue, and human-authored PRs (not machine author, not an `ai/` branch). Opt out with `jobParams.nakedPrSweep: false`; honours `dryRun`. Logic: `js/common/nakedPrReconcile.js`.
+
+### Rework-arm evidence gate (gh-1585)
+
+The issue-side lifecycle label is coarse BY DESIGN (it flips only on review verdicts / merge), so there is always a window where the issue says `agent:rework` while the PR has nothing left to rework — re-arming there dispatches a no-op rework lap (audit-only, ~140k tokens), the consume clears the PR label again, and the naked PR loops. The sweep therefore reads PR-side work signals before arming `agent:rework`. The gate runs for `agent:rework` arms ONLY — the review arm path is untouched (for review, a stale issue label usually produces the correct action: re-review the fresh head).
+
+| unresolved review threads | head gates | action |
+|---|---|---|
+| > 0 | any | **arm** `agent:rework` |
+| 0 | at least one `FAILURE` / `TIMED_OUT` check on the current head | **arm** `agent:rework` (gate-fix work) |
+| 0 | green | **skip** (logged, no PR comment) |
+| 0 | pending / in progress | **skip** — the next tick re-evaluates (red → arm, green → skip) |
+| 0 | no check data (no checks on the head / probe failure) | **skip** — threads-only decision |
+| unknown (`-1`: no thread capability / census probe failure) | any | legacy **arm** — unknown evidence never suppresses an arm |
+
+Belt-and-suspenders: a closed no-op lap record on the PR — a `dmtools:rework-lap` machine record with `pushed:0, resolved:0` for the CURRENT head (parsed via `js/common/reworkLoopGuard.js` behind the machine-identity allowlist — the same logins the machine-author filter resolves; a marker by any other author, or an unresolvable allowlist, never suppresses and the census decides; no separate marker grammar) — skips regardless of the census, so a converged PR burns at most one audited lap per head. Skips are silent on the PR (no per-skip comments — the PR stays naked until the state changes) and are counted in the sweep log: one per-skip reason line plus a summary `N naked PR(s) skipped` line. The evidence probes (`unresolvedThreadCount` — the same fail-closed counter the rework-arm rule consults — and the head check-run rollup) run only for naked PRs that already passed the naked/issue/exclusion filters and map to `agent:rework`. Wiring: `runNakedPrSweep` in `js/sm/verdictAndFailState.js`.

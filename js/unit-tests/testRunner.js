@@ -261,6 +261,11 @@ var REAL_COMMON_MODULES = {
     reviewPoolAggregate: 'js/common/reviewPoolAggregate.js',
     reviewPoolLegSetup: 'js/common/reviewPoolLegSetup.js',
     reviewPoolPost: 'js/common/reviewPoolPost.js',
+    // gh-1585: nakedPrReconcile hoisted a sibling require on reworkLoopGuard
+    // (the lap-record read for the rework-arm evidence gate). The chain is
+    // pure end-to-end: reworkLoopGuard → machineAuthor + reviewVerdicts —
+    // both already resolved for real here.
+    reworkLoopGuard: 'js/common/reworkLoopGuard.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
     runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the
