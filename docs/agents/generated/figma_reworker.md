@@ -67,6 +67,10 @@ _Human doc: [`agents/docs/agents/figma_reworker.md`](agents/docs/agents/figma_re
 | outputType | `none` |
 | skipAIProcessing | `true` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/figma_reworker.md`](agents/snapshots/figma_reworker.md)
+
 ## Actions
 
 ### preJSAction: `requireTicket.js`
@@ -90,6 +94,7 @@ _figma_reworker — preCliJSAction: fetch the Figma file's review comments and_
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/figma_reworker.md`
 
 ## Custom params
 

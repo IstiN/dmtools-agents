@@ -91,6 +91,10 @@ suite('figmaReworkerContext', function () {
             { commentsSince: '2025-01-31T00:00:00Z' });
         assert.deepEqual(since.threads.map(function (t) { return t.id; }), ['1']);
 
+        var offset = mod.buildThreads(all, { commentsSince: '2025-01-02T13:00:00+03:00' });
+        assert.deepEqual(offset.threads.map(function (t) { return t.id; }), ['3']);
+        assert.equal(mod.buildThreads(all, { commentsSince: 'garbage' }).threads.length, 2);
+
         var capped = mod.buildThreads(all, { maxThreads: 1 });
         assert.equal(capped.threads.length, 1);
         assert.equal(capped.truncated, true);

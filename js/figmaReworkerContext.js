@@ -116,11 +116,16 @@ function byCreatedAt(a, b) {
     return x < y ? -1 : (x > y ? 1 : 0);
 }
 
-/** Latest activity in a thread (root or any reply) — ISO strings compare lexicographically. */
+/** Epoch millis of an ISO-8601 timestamp (any UTC offset); NaN when unparseable. */
+function toMillis(text) {
+    return Date.parse(cleanString(text));
+}
+
+/** Latest activity in a thread (root or any reply) as epoch millis. */
 function lastActivity(root, replies) {
-    var last = cleanString(root.created_at);
+    var last = toMillis(root.created_at);
     for (var i = 0; i < replies.length; i++) {
-        var t = cleanString(replies[i].created_at);
+        var t = toMillis(replies[i].created_at);
         if (t > last) last = t;
     }
     return last;
@@ -146,8 +151,8 @@ function groupComments(comments) {
 
 function isStaged(root, replies, opts) {
     if (cleanString(root.resolved_at) && !opts.includeResolved) return false;
-    var since = cleanString(opts.commentsSince);
-    return !since || lastActivity(root, replies) >= since;
+    var since = toMillis(opts.commentsSince);
+    return isNaN(since) || lastActivity(root, replies) >= since;
 }
 
 function toReply(reply) {
