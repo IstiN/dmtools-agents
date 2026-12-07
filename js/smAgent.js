@@ -263,6 +263,11 @@ function buildReworkVerdictsDeps() {
     d.headCheckRunsSafe = pDeps.headCheckRunsSafe;
     d.headWorkflowRunsSafe = pDeps.headWorkflowRunsSafe;
     d.headHasRealFailure = function (r, sha) { return validationProbesModule.headHasRealFailure(pDeps, r, sha); };
+    // gh-1585: the naked-PR sweep's thread census — the same
+    // reworkAndVerdicts counter prLifecycleActions consults (fail closed -1).
+    // Exposed here instead of required in verdictAndFailState because
+    // reworkAndVerdicts already requires verdictAndFailState (no cycle).
+    d.unresolvedThreadCount = function (r, n) { return reworkAndVerdictsModule.unresolvedThreadCount(d, r, n); };
     d.hasActiveLegRun = workflowRunTrackingModule.hasActiveLegRun;
     d.bodyLinker = githubSourceModule && typeof githubSourceModule.linkedIssueNumber === 'function' ? githubSourceModule.linkedIssueNumber : function () { return null; };
     return d;
