@@ -272,6 +272,7 @@ if (typeof module !== 'undefined' && module.exports) {
         buildEscalationComment: buildEscalationComment,
         parseLapMarkers: parseLapMarkers,
         parseEscalationMarkers: parseEscalationMarkers,
+        isNoopLap: isNoopLap,
         consecutiveNoopLaps: consecutiveNoopLaps,
         hasEscalationForHead: hasEscalationForHead,
         escalationMovedPastHead: escalationMovedPastHead,

@@ -44,6 +44,12 @@ var REARM_TABLE = [
 
 var MARKER_PREFIX = '<!-- dmtools:naked-pr-rearm ';
 
+// gh-1585: the rework arm's belt-and-suspenders evidence — the closed
+// no-op lap records are read through the existing reworkLoopGuard marker
+// machinery (parseLapMarkers + isNopLap). No marker literals are declared
+// here; the prefix/payload grammar stays owned by reworkLoopGuard.js.
+var reworkLoopGuard = require('./reworkLoopGuard.js');
+
 // gh-1387 comment-reduction (L2): when the label strip that left the PR
 // naked is itself explained by a gh-840 consumption audit marker on the
 // SAME head, the re-arm comment must not repeat the full consumption
@@ -167,17 +173,116 @@ function isConsumeExplained(comments, head) {
 
 function notYetRearmed(plan, deps) {
     // gh-1392 review thread 4: ONE prComments fetch per plan — the same-head
-    // dedup read and applyPlan's consume-explained read share this list.
+    // dedup read, applyPlan's consume-explained read and the gh-1585
+    // lap-record read share this list.
     plan.comments = typeof deps.prComments === 'function' ? deps.prComments(plan.pr) : [];
     if (!alreadyRearmed(plan.comments, plan.head)) return true;
     deps.log('  🩹 naked-PR sweep: pr#' + plan.pr + ' already re-armed on head ' + plan.head + ' — skip');
     return false;
 }
 
+// ── gh-1585: rework-arm evidence gate ─────────────────────────────────────
+// The issue-side lifecycle label is coarse BY DESIGN (it flips only on
+// review verdicts / merge), so there is always a window where the issue is
+// In Rework while the PR has nothing left to rework — arming there
+// dispatches a no-op rework leg (~140k tokens), the consume clears the PR
+// label, and the naked PR loops (live incident: four rearms on heads with
+// 0 open threads and green gates). The gate reads PR-side work signals and
+// applies to the rework arm path ONLY (label === 'agent:rework'); the
+// review arm path stays untouched — for review, a stale issue label
+// usually produces the correct action (re-review the fresh head).
+//
+//   arm   ⇔  unresolvedThreads > 0  OR  headHasRedGates
+//   skip  ⇔  threads == 0 AND gates green / pending / absent
+//
+// Evidence arrives as injected deps (sweep(prs, deps) style):
+//   openThreads(prNumber) → number   (count, or -1/null when unknown)
+//   headChecks(headSha)   → [{conclusion, status}] or null when absent
+// A missing dep degrades that signal; with BOTH missing the gate cannot
+// contradict the legacy arm (backward compat for direct applyPlan callers).
+
+// True when at least one check run on the head concluded FAILURE or
+// TIMED_OUT (noopGuardHeadIsRed parity). Empty/absent rollup is NEUTRAL —
+// deliberately not headHasRealFailure's fail-open-to-red: an unprobed head
+// must not arm on its own (threads-only decides).
+function hasRedGates(checks) {
+    if (!checks || !checks.length) return false;
+    return checks.some(function (c) {
+        var cl = c && c.conclusion !== undefined && c.conclusion !== null
+            ? String(c.conclusion).toUpperCase() : null;
+        return cl === 'FAILURE' || cl === 'TIMED_OUT';
+    });
+}
+
+// Ops-log word for the gate signal when skipping: absent (no check data),
+// pending (conclusions not in yet), green (concluded, none red).
+function gatesWord(checks) {
+    if (!checks || !checks.length) return 'absent';
+    var pending = checks.some(function (c) {
+        var st = c && c.status ? String(c.status).toUpperCase() : null;
+        return st === 'PENDING' || st === 'IN_PROGRESS' || st === 'QUEUED';
+    });
+    return pending ? 'pending' : 'green';
+}
+
+// True when a dmtools:rework-lap marker with pushed:0 AND resolved:0 exists
+// for THIS head among the PR comments already fetched by the sweep. Parsed
+// through reworkLoopGuard.parseLapMarkers + isNopLap — the marker grammar
+// has exactly one owner; no literal copies live here. Author-agnostic by
+// default (same doctrine as alreadyRearmed / isConsumeExplained in this
+// file); deps.lapAuthorLogins narrows to the machine allowlist when wired.
+function isNopLapRecorded(comments, head, authorLogins) {
+    if (!head) return false;
+    var laps = reworkLoopGuard.parseLapMarkers(comments || [],
+        (authorLogins && authorLogins.length) ? { authorLogins: authorLogins } : null);
+    return laps.some(function (m) {
+        return !!m && m.head === head && reworkLoopGuard.isNoopLap(m);
+    });
+}
+
+// The gate decision for one plan: null (arm allowed) or a skip reason.
+// Order matters: the lap record is belt-and-suspenders and outranks the
+// census (a mocked/failed census must not override hard same-head
+// evidence); then threads, then gates. Unknown census (-1 / missing dep)
+// keeps the legacy arm — positive evidence is required to suppress
+// (escalationIsFalsePositive doctrine), and the lap record still bounds
+// any residual burn to one lap per head.
+function reworkArmSkipReason(plan, deps) {
+    var comments = plan.comments;
+    if (comments === undefined && typeof deps.prComments === 'function') {
+        // Direct applyPlan caller (not driven through sweep) — fetch here
+        // and share the list (gh-1392: ONE fetch per plan).
+        comments = deps.prComments(plan.pr);
+        plan.comments = comments;
+    }
+    if (isNopLapRecorded(comments, plan.head, deps.lapAuthorLogins)) {
+        return 'no-op lap record on head ' + String(plan.head).substring(0, 7) +
+            ' (pushed 0, resolved 0) — same-head rework already audited as converged';
+    }
+    var threads = typeof deps.openThreads === 'function' ? deps.openThreads(plan.pr) : null;
+    if (typeof threads === 'number' && threads > 0) return null;
+    if (typeof threads === 'number' && threads === 0) {
+        var checks = typeof deps.headChecks === 'function' && plan.head
+            ? deps.headChecks(plan.head) : null;
+        if (hasRedGates(checks)) return null;
+        return 'no rework work signals: unresolved threads 0, head gates ' + gatesWord(checks);
+    }
+    return null;
+}
+
 function applyPlan(plan, deps) {
+    // gh-1585: the evidence gate runs AFTER the existing filters and BEFORE
+    // any write — the incident rearms all had planFor green-light them.
+    if (plan.label === 'agent:rework') {
+        var skipReason = reworkArmSkipReason(plan, deps);
+        if (skipReason) {
+            deps.log('  🩹 naked-PR sweep: pr#' + plan.pr + ' rework arm skipped — ' + skipReason);
+            return false;
+        }
+    }
     deps.log('  🩹 naked-PR sweep: pr#' + plan.pr + ' (issue #' + plan.issue + ') → ' + plan.label +
         (deps.dry ? ' [DRY]' : ''));
-    if (deps.dry) return;
+    if (deps.dry) return true;
     deps.addLabel(plan.pr, plan.label);
     var comments = plan.comments;
     if (comments === undefined && typeof deps.prComments === 'function') {
@@ -186,15 +291,25 @@ function applyPlan(plan, deps) {
     }
     var explained = isConsumeExplained(comments, plan.head);
     deps.comment(plan.pr, buildAuditComment(plan.pr, plan.issue, plan.label, plan.head, explained));
+    return true;
 }
 
 // deps: { bodyLinker, prComments(n), issueLabels(n), isMachine(pr), addLabel(n,l),
-//         comment(n,body), log, dry }. Returns the applied plans.
+//         comment(n,body), log, dry, openThreads(n)?, headChecks(sha)? }.
+// Returns the applied plans; skipped rework arms are logged, not returned.
 function sweep(prs, deps) {
     var plans = (prs || []).map(function (pr) { return planFor(pr, deps); })
         .filter(function (p) { return p && notYetRearmed(p, deps); });
-    plans.forEach(function (p) { applyPlan(p, deps); });
-    return plans;
+    var applied = [];
+    var skipped = 0;
+    plans.forEach(function (p) {
+        if (applyPlan(p, deps)) applied.push(p);
+        else skipped++;
+    });
+    if (skipped) {
+        deps.log('  🩹 naked-PR sweep: ' + skipped + ' naked PR(s) skipped — rework arm withheld (no work signals)');
+    }
+    return applied;
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -203,6 +318,8 @@ if (typeof module !== 'undefined' && module.exports) {
         rearmLabelFor: rearmLabelFor, buildAuditComment: buildAuditComment,
         linkedIssueOf: linkedIssueOf, markerHead: markerHead, alreadyRearmed: alreadyRearmed,
         consumeMarkerHead: consumeMarkerHead, isConsumeExplained: isConsumeExplained,
+        hasRedGates: hasRedGates, isNopLapRecorded: isNopLapRecorded,
+        reworkArmSkipReason: reworkArmSkipReason,
         planFor: planFor, applyPlan: applyPlan, sweep: sweep
     };
 }

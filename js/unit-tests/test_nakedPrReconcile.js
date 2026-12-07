@@ -5,7 +5,10 @@
  */
 
 function nakedMod() {
-    return loadModule('js/common/nakedPrReconcile.js');
+    // gh-1585: the module now hoists require('./reworkLoopGuard.js') for the
+    // lap-record read — the shim resolves the real pure chain (reworkLoopGuard
+    // → machineAuthor/reviewVerdicts) via REAL_COMMON_MODULES.
+    return loadModule('js/common/nakedPrReconcile.js', makeRequire({}));
 }
 
 function nakedPr(n, labels, ref, body) {
@@ -213,5 +216,214 @@ suite('consume-explained re-arm (gh-1387 L2)', function () {
         assert.ok(sink.comments[0][1].indexOf('gh-840') !== -1, 'explained tail still derived from the same list');
         assert.equal(fetches, 1,
             'two identical API reads per re-arm is the finding — the dedup read and the explained-tail read must share one fetch');
+    });
+});
+
+// ── gh-1585: the rework arm carries a PR-side work-signal gate ────────────
+// The incident: four consecutive sweep rearms of agent:rework on heads with
+// ZERO open review threads and green gates — each arm dispatched a no-op
+// rework leg (~140k tokens). The gate: arm ⇔ unresolvedThreads > 0 OR
+// headHasRedGates; skip ⇔ threads 0 AND gates green/pending/absent; plus a
+// belt-and-suspenders same-head no-op-lap-record skip. The REVIEW arm path
+// is untouched (a stale issue label usually produces the correct action).
+suite('rework arm evidence gate (gh-1585)', function () {
+    var guardReal = loadModule('js/common/reworkLoopGuard.js', makeRequire({}));
+
+    // Markers built through the real machinery — the test declares no
+    // marker-literal copies either.
+    function lapBody(head, pushed, resolved) {
+        return guardReal.buildLapMarker(head, pushed, resolved, null, '2026-12-05T01:56:00.000Z');
+    }
+
+    function reworkPr() {
+        return nakedPr(10, [], 'ai/gh-3'); // head sha 'h10'
+    }
+
+    function gatedDeps(sink, openThreads, headChecks) {
+        var d = nakedDeps({ 3: ['agent:rework'] }, sink);
+        d.openThreads = openThreads;
+        d.headChecks = headChecks;
+        return d;
+    }
+
+    function greenChecks() {
+        return [{ name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' }];
+    }
+
+    test('AC1 incident shape: threads 0, gates success → the sweep does NOT arm', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 0; }, function () { return greenChecks(); });
+        var plans = m.sweep([reworkPr()], deps);
+        assert.equal(plans.length, 0, 'a converged PR is not re-armed');
+        assert.equal(sink.labels.length, 0, 'no label lands');
+        assert.equal(sink.comments.length, 0, 'skips are silent — no PR comment');
+        assert.ok(sink.logs.some(function (l) { return l.indexOf('rework arm skipped') !== -1; }),
+            'the skip is logged (log-only, never a PR comment)');
+        assert.ok(sink.logs.some(function (l) { return l.indexOf('1 naked PR(s) skipped') !== -1; }),
+            'the sweep summary counts the skip');
+    });
+
+    test('AC2: threads > 0, gates success → arms agent:rework', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 2; }, function () { return greenChecks(); });
+        var plans = m.sweep([reworkPr()], deps);
+        assert.equal(plans.length, 1);
+        assert.deepEqual(sink.labels, [[10, 'agent:rework']]);
+        assert.equal(sink.comments.length, 1);
+    });
+
+    test('AC3: threads 0, one failed check on the current head → arms', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 0; }, function () {
+            return [{ name: 'ci', status: 'COMPLETED', conclusion: 'SUCCESS' },
+                    { name: 'gate', status: 'COMPLETED', conclusion: 'FAILURE' }];
+        });
+        var plans = m.sweep([reworkPr()], deps);
+        assert.equal(plans.length, 1, 'red gates are gate-fix work even with no threads');
+        assert.deepEqual(sink.labels, [[10, 'agent:rework']]);
+    });
+
+    test('AC3b: TIMED_OUT counts as red; lowercase conclusions normalize', function () {
+        var m = nakedMod();
+        assert.equal(m.hasRedGates([{ conclusion: 'timed_out' }]), true);
+        assert.equal(m.hasRedGates([{ conclusion: 'failure' }]), true);
+        assert.equal(m.hasRedGates([{ conclusion: 'SUCCESS' }]), false);
+        assert.equal(m.hasRedGates([{ conclusion: 'SKIPPED' }]), false);
+        assert.equal(m.hasRedGates([{ conclusion: null, status: 'IN_PROGRESS' }]), false);
+        assert.equal(m.hasRedGates([]), false, 'empty rollup = neutral, not red');
+        assert.equal(m.hasRedGates(null), false, 'no check data = neutral, not red');
+        assert.equal(m.hasRedGates(undefined), false);
+    });
+
+    test('AC4: threads 0, checks pending → does not arm (wait for conclusions)', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 0; }, function () {
+            return [{ name: 'ci', status: 'IN_PROGRESS', conclusion: null }];
+        });
+        assert.equal(m.sweep([reworkPr()], deps).length, 0);
+        assert.equal(sink.labels.length, 0);
+    });
+
+    test('AC5: threads 0, no check data at all → threads-only decision → no arm', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var nullProbe = gatedDeps(sink, function () { return 0; }, function () { return null; });
+        assert.equal(m.sweep([reworkPr()], nullProbe).length, 0, 'null rollup (probe failure/absent)');
+        var emptyProbe = gatedDeps(sink, function () { return 0; }, function () { return []; });
+        assert.equal(m.sweep([reworkPr()], emptyProbe).length, 0, 'empty rollup (no checks on the head)');
+    });
+
+    test('AC6: a closed no-op lap record on the CURRENT head skips despite census disagreement', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 3; }, function () {
+            return [{ conclusion: 'FAILURE' }];
+        });
+        deps.prComments = function () {
+            return [{ body: lapBody('h10', 0, 0) }];
+        };
+        assert.equal(m.sweep([reworkPr()], deps).length, 0,
+            'the lap record outranks the (mocked, disagreeing) census');
+        assert.equal(sink.labels.length, 0);
+    });
+
+    test('AC6b: a progress lap does not skip by itself — the census decides', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var progress = gatedDeps(sink, function () { return 2; }, function () { return greenChecks(); });
+        progress.prComments = function () { return [{ body: lapBody('h10', 1, 0) }]; };
+        assert.equal(m.sweep([reworkPr()], progress).length, 1,
+            'pushed:1 = progress lap; the record is not a skip signal — threads > 0 arms');
+
+        var sink2 = { labels: [], comments: [], logs: [] };
+        var quiet = gatedDeps(sink2, function () { return 0; }, function () { return greenChecks(); });
+        quiet.prComments = function () { return [{ body: lapBody('h10', 1, 0) }]; };
+        assert.equal(m.sweep([reworkPr()], quiet).length, 0,
+            'progress lap + threads 0 + green: the record forces nothing, the gate still skips');
+    });
+
+    test('AC6c: a different-head no-op lap does NOT skip — the gate signal is head-keyed', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var otherHead = gatedDeps(sink, function () { return 3; }, function () {
+            return [{ conclusion: 'FAILURE' }];
+        });
+        otherHead.prComments = function () { return [{ body: lapBody('older-head', 0, 0) }]; };
+        assert.equal(m.sweep([reworkPr()], otherHead).length, 1,
+            'a no-op lap on ANOTHER head is irrelevant — threads > 0 and red gates arm');
+    });
+
+    test('isNopLapRecorded: parsed via reworkLoopGuard machinery, head-keyed', function () {
+        var m = nakedMod();
+        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 0) }], 'h10'), true);
+        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 2) }], 'h10'), false, 'resolved 2 = not a no-op');
+        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 0) }], 'other'), false);
+        assert.equal(m.isNopLapRecorded([], 'h10'), false);
+        assert.equal(m.isNopLapRecorded([{ body: lapBody('h10', 0, 0) }], null), false);
+    });
+
+    test('AC7: review arm path is UNTOUCHED — arms agent:review with zero threads', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var d = nakedDeps({ 1: ['status:In Review'] }, sink);
+        d.openThreads = function () { return 0; };
+        d.headChecks = function () { return greenChecks(); };
+        var plans = m.sweep([nakedPr(10, [], 'ai/gh-1')], d);
+        assert.equal(plans.length, 1, 'the gate applies to the rework arm only');
+        assert.deepEqual(sink.labels, [[10, 'agent:review']]);
+    });
+
+    test('unknown census (-1) + green gates → legacy arm; positive-evidence doctrine', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return -1; }, function () { return greenChecks(); });
+        assert.equal(m.sweep([reworkPr()], deps).length, 1,
+            'unknown evidence never suppresses the legacy arm (escalationIsFalsePositive parity)');
+    });
+
+    test('backward compat: no evidence deps at all → arms (legacy behavior)', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = nakedDeps({ 3: ['status:In Rework'] }, sink); // no openThreads/headChecks
+        var plans = m.sweep([reworkPr()], deps);
+        assert.equal(plans.length, 1);
+        assert.deepEqual(sink.labels, [[10, 'agent:rework']]);
+    });
+
+    test('direct applyPlan is gated too: rework + no work signals → false, no label', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = nakedDeps({ 3: ['agent:rework'] }, sink);
+        deps.openThreads = function () { return 0; };
+        deps.headChecks = function () { return greenChecks(); };
+        deps.prComments = function () { return []; };
+        var applied = m.applyPlan({ pr: 10, issue: 3, label: 'agent:rework', head: 'h10' }, deps);
+        assert.equal(applied, false, 'skipped plans report not-applied');
+        assert.equal(sink.labels.length, 0);
+        assert.equal(sink.comments.length, 0);
+        assert.ok(sink.logs.some(function (l) { return l.indexOf('rework arm skipped') !== -1; }));
+    });
+
+    test('applyPlan returns true for an applied plan and for legacy rework arms', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = nakedDeps({ 3: ['agent:rework'] }, sink);
+        deps.prComments = function () { return []; };
+        assert.equal(m.applyPlan({ pr: 10, issue: 3, label: 'agent:rework', head: 'h10' }, deps), true);
+        assert.deepEqual(sink.labels, [[10, 'agent:rework']]);
+    });
+
+    test('the skipped plan still shares ONE prComments fetch (dedup read reuse)', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var deps = gatedDeps(sink, function () { return 0; }, function () { return greenChecks(); });
+        var fetches = 0;
+        deps.prComments = function () { fetches++; return []; };
+        m.sweep([reworkPr()], deps);
+        assert.equal(fetches, 1, 'the lap-record read reuses the dedup fetch — no extra API read');
     });
 });
