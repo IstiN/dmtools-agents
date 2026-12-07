@@ -59,7 +59,7 @@ GitHub-only and runs from a cron kicker workflow.
 |---|---|---|
 | P1 | success ∧ leg=dev ∧ no PR on `ai/gh-<n>` ∧ no branch commit in window ∧ no `ai_developed` | strikeThreshold |
 | P2 | success ∧ leg=review ∧ no review object (ANY state incl. COMMENTED) ∧ no verdict comment | strikeThreshold |
-| P3 | success ∧ leg=rework ∧ no head-branch commit ∧ not merged ∧ no cycle-closing comment | strikeThreshold |
+| P3 | success ∧ leg=rework ∧ no head-branch commit ∧ not merged ∧ no cycle-closing comment (rework set — review verdicts ∪ rework close markers) | strikeThreshold |
 | P4a | latest `strikeThreshold` rows of (key, leg) all `source:""` (`estimated`/`reported` are legitimate) | strikeThreshold |
 | P4b | latest `strikeThreshold` concluded runs of the key all rowless, older than grace | strikeThreshold |
 | P5 | row.requests ≥ caps[leg], or short run at half-cap, ∧ no landing; storms (≥ caps × `stormMultiplier`) fire on one row; capped legs only | strikeThreshold / 1 |
@@ -68,6 +68,15 @@ GitHub-only and runs from a cron kicker workflow.
 P1–P3 and P5/P6 run only for keys whose landing evidence was actually probed
 this tick (`evidence.coveredKeys`; keys beyond `maxKeysPerTick` are skipped
 and reported in the verdict). P4a/P4b always run — they walk tick-wide data.
+
+**Leg-scoped verdict markers (gh-1583):** the cycle-closing comment check is
+per-leg. A REVIEW leg (P2) counts only the `verdictCommentMarkers` bodies
+(review verdict comments). A REWORK leg (P3) counts a superset — those same
+review markers ∪ the rework leg's OWN closing records: the visible
+`Rework Complete` completion heading and the `dmtools:rework-lap` machine
+lap record — so a properly closed no-op lap never reads as "no
+cycle-closing verdict comment". `reworkVerdictCommentMarkers` replaces the
+whole rework set when set.
 
 **Post-merge landing-history anchor (drill night):** a MERGED PR is the
 strongest landing evidence a review/rework leg can have — it resets the whole
@@ -145,7 +154,8 @@ wholesale; plain objects deep-merge knob by knob.
 | `rowWindowBeforeMinutes` | `2` | P4b row-join window before run end. |
 | `dataBranch` | `factory-data` | Branch carrying the token-row asset. |
 | `tokensAsset` | `agents-tokens.json` | Row map asset (never the legacy fa-tokens asset). |
-| `verdictCommentMarkers` | `['Automated PR Review Completed', 'Automated Code Review']` | Comment bodies that count as landing evidence (both verified live machine-verdict comments). |
+| `verdictCommentMarkers` | `['Automated PR Review Completed', 'Automated Code Review']` | The REVIEW verdict-comment bodies that count as landing evidence (both verified live machine-verdict comments). Rework legs (P3) count these ∪ the rework closing markers below. |
+| `reworkVerdictCommentMarkers` | `null` (derive: review markers ∪ `['Rework Complete', 'dmtools:rework-lap']`) | The REWORK cycle-closing comment bodies (gh-1583). A non-null list REPLACES the whole rework set; `null` derives the union above. |
 | `devBranchPrefix` | `ai/gh-` | Dev-branch shape: the P1 branch probe head AND the D2 family-join rule (`pr-<m>` with head `ai/gh-<n>` joins family `gh-<n>`). |
 | `devLandedLabel` | `ai_developed` | Dev-landing label evidence. |
 | `titlePrefix` | `[token-burn]` | Issue title prefix. |
@@ -248,6 +258,7 @@ Full prompt / instruction set: [`agents/snapshots/token_burn_defender.md`](agent
       "Automated PR Review Completed",
       "Automated Code Review"
     ],
+    "reworkVerdictCommentMarkers": null,
     "devBranchPrefix": "ai/gh-",
     "devLandedLabel": "ai_developed",
     "labelAnchor": true,

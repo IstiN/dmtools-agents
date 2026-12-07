@@ -62,6 +62,10 @@ var tokenBurnEval = require('./common/tokenBurnEval.js');
 var tokenBurnPredicates = require('./common/tokenBurnPredicates.js');
 var tokenBurnReaction = require('./common/tokenBurnReaction.js');
 var tokenBurnIo = require('./common/tokenBurnIo.js');
+// gh-1583: the verdict-comment marker defaults live ONLY in
+// js/common/tokenBurnLandingEvidence.js — DEFAULT_CONFIG below re-uses the
+// shared constant so the duplicated lists cannot drift (pinned by tests).
+var tokenBurnLandingEvidence = require('./common/tokenBurnLandingEvidence.js');
 
 var AGENT_ID = 'token_burn_defender';
 var VERDICT_PATH = 'outputs/token_burn_defender_result.json';
@@ -82,10 +86,18 @@ var DEFAULT_CONFIG = {
     rowWindowBeforeMinutes: 2,
     dataBranch: 'factory-data',
     tokensAsset: 'agents-tokens.json',
-    // Both marker strings are the factory's own machine review verdict
-    // comments (verified live); a merged PR needs no marker at all — the
-    // landing-history anchor covers post-merge keys.
-    verdictCommentMarkers: ['Automated PR Review Completed', 'Automated Code Review'],
+    // The review marker strings are the factory's own machine review verdict
+    // comments (verified live) — single-sourced from tokenBurnLandingEvidence
+    // (gh-1583). Rework legs count a superset: these ∪ the rework leg's own
+    // closing records (Rework Complete heading + dmtools:rework-lap machine
+    // record; optional cfg.reworkVerdictCommentMarkers replaces that set). A
+    // merged PR needs no marker at all — the landing-history anchor covers
+    // post-merge keys.
+    verdictCommentMarkers: tokenBurnLandingEvidence.DEFAULT_VERDICT_COMMENT_MARKERS,
+    // The rework leg's cycle-closing marker override (gh-1583). null derives
+    // the set: verdictCommentMarkers ∪ {Rework Complete, dmtools:rework-lap}.
+    // A non-null list REPLACES the whole rework set.
+    reworkVerdictCommentMarkers: null,
     devBranchPrefix: 'ai/gh-',
     devLandedLabel: 'ai_developed',
     // Stamp agent:skip on the ANCHOR ticket when filing (the factory's

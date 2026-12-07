@@ -46,6 +46,7 @@
           "Automated PR Review Completed",
           "Automated Code Review"
         ],
+        "reworkVerdictCommentMarkers": null,
         "devBranchPrefix": "ai/gh-",
         "devLandedLabel": "ai_developed",
         "labelAnchor": true,
