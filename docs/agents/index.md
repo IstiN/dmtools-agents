@@ -142,6 +142,16 @@ This document describes every agent in the `agents/` directory: what ticket it h
 - **Status moves**: —
 - **Next**: —
 
+#### `figma_reworker.json` — Rework Figma design from review comments
+- **ContextId**: `figma_reworker`
+- **Ticket type**: any ticket linking a Figma file (not in default `sm.json` — dispatch via a project rule, `localExecution: true`)
+- **Pre-actions**: `requireTicket.js`, `figmaReworkerContext.js` (stages Figma comment threads)
+- **Post-action**: none (comment only)
+- **Outputs**: `outputs/figma_rework.json` (manifest), `outputs/response.md` (per-comment outcomes with Figma deep links)
+- **Conditional prompts**: `figmaBridge` (`isFigmaPluginBridgeAvailable.js`) injects the canvas-editing contract only when the Figma plugin bridge is connected; otherwise changes are proposed in read-only mode
+- **Status moves**: —
+- **Next**: —
+
 ### Development
 
 #### `story_development.json` — Implement Story

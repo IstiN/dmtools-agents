@@ -1,0 +1,68 @@
+{
+  "name": "Teammate",
+  "params": {
+    "metadata": {
+      "contextId": "figma_reworker",
+      "descriptionPath": "agents/docs/agents/figma_reworker.md"
+    },
+    "cliCommands": [
+      "./agents/scripts/run-agent.sh"
+    ],
+    "outputType": "none",
+    "ticketContextDepth": 1,
+    "attachResponseAsFile": false,
+    "skipAIProcessing": true,
+    "alwaysPostComments": true,
+    "preJSAction": "agents/js/requireTicket.js",
+    "preCliJSAction": "agents/js/figmaReworkerContext.js",
+    "customParams": {
+      "figma": {
+        "designFileKey": "",
+        "includeResolved": false,
+        "commentsSince": "",
+        "maxThreads": 50
+      }
+    },
+    "inputJql": "key = PROJ-123",
+    "cliPrompts": [
+      "Senior Product Designer",
+      "./agents/instructions/common/agent_task_preamble.md",
+      "./agents/instructions/figma_reworker/workflow.md",
+      "./agents/instructions/figma_reworker/rework_rules.md",
+      "./agents/instructions/figma_reworker/output_rules.md",
+      "./agents/instructions/figma_designer/design_quality_rules.md",
+      "./agents/instructions/common/input_context_reading.md",
+      "./agents/instructions/common/media_handling.md",
+      "./agents/instructions/common/error_handling.md",
+      "./agents/instructions/common/blocked_output_contract.md",
+      "./agents/instructions/common/dmtools_cli.md",
+      "./agents/prompts/figma_reworker_prompt.md",
+      "./agents/prompts/bash_tools.md",
+      {
+        "id": "figmaBridge",
+        "prompt": "./agents/instructions/figma_designer/figma_bridge_actions.md",
+        "condition": "agents/js/conditions/isFigmaPluginBridgeAvailable.js"
+      },
+      {
+        "id": "codegraph",
+        "prompt": "./agents/prompts/codegraph_tools.md",
+        "condition": "agents/js/conditions/isCodeGraphAvailable.js"
+      }
+    ],
+    "cliPromptsByTracker": {
+      "jira": [
+        "./agents/instructions/tracker/jira_comment_format.md",
+        "./agents/instructions/common/jira_context.md"
+      ],
+      "ado": [
+        "./agents/instructions/tracker/gfm_markup_table.md",
+        "./agents/instructions/tracker/ado_markup_transform.md"
+      ],
+      "confluence": [
+        "./agents/instructions/tracker/gfm_markup_table.md",
+        "./agents/instructions/tracker/confluence_markup_transform.md",
+        "./agents/instructions/common/confluence_comments.md"
+      ]
+    }
+  }
+}
