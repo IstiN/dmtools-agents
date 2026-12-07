@@ -81,6 +81,7 @@
         "js/unit-tests/test_fetchParentContextToInput.js",
         "js/unit-tests/test_fetchQuestionsToInput.js",
         "js/unit-tests/test_figmaDesignerContext.js",
+        "js/unit-tests/test_figmaReworkerContext.js",
         "js/unit-tests/test_findingRegistry.js",
         "js/unit-tests/test_finishTestCasesGeneration.js",
         "js/unit-tests/test_forkCheckout.js",
