@@ -218,18 +218,32 @@ function hasRedGates(checks) {
 // pending (conclusions not in yet), green (at least one concluded SUCCESS),
 // not red (concluded but nothing succeeded — e.g. a canceled-only rollup;
 // gh-1585 review NIT: calling that "green" lies in the ops log).
+// CRAP ratchet: the word is three tiny predicates (per-check normalizers +
+// pending/success classifiers) instead of one 11-CC function — same doctrine
+// as reworkArmSkipReason above (CRAP = CC when fully covered; gate fails > 8).
+function checkStatusOf(c) {
+    return c && c.status !== undefined && c.status !== null
+        ? String(c.status).toUpperCase() : null;
+}
+
+function checkConclusionOf(c) {
+    return c && c.conclusion !== undefined && c.conclusion !== null
+        ? String(c.conclusion).toUpperCase() : null;
+}
+
+function isPendingCheck(c) {
+    var st = checkStatusOf(c);
+    return st === 'PENDING' || st === 'IN_PROGRESS' || st === 'QUEUED';
+}
+
+function isSuccessCheck(c) {
+    return checkConclusionOf(c) === 'SUCCESS';
+}
+
 function gatesWord(checks) {
     if (!checks || !checks.length) return 'absent';
-    var pending = checks.some(function (c) {
-        var st = c && c.status ? String(c.status).toUpperCase() : null;
-        return st === 'PENDING' || st === 'IN_PROGRESS' || st === 'QUEUED';
-    });
-    if (pending) return 'pending';
-    var green = checks.some(function (c) {
-        var cl = c && c.conclusion ? String(c.conclusion).toUpperCase() : null;
-        return cl === 'SUCCESS';
-    });
-    return green ? 'green' : 'not red';
+    if (checks.some(isPendingCheck)) return 'pending';
+    return checks.some(isSuccessCheck) ? 'green' : 'not red';
 }
 
 // True when a dmtools:rework-lap marker with pushed:0 AND resolved:0 exists
