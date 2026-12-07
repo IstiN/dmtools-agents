@@ -319,6 +319,162 @@ suite('P3 — rework green but no head movement', function() {
     });
 });
 
+// ── P3 gh-1583 — leg-scoped cycle-closing markers ───────────────────────────
+
+suite('P3 — leg-scoped cycle-closing markers (gh-1583)', function() {
+
+    function reworkTick(extraEvidence) {
+        return strikesOf([
+            run(1, 'pr-45', 'rework', 'success', -120, -110),
+            run(2, 'pr-45', 'rework', 'success', -60, -50)
+        ], { 'pr-45': [row('rework', -109), row('rework', -49)] }, extraEvidence || {}, {});
+    }
+
+    test('does not fire: machine rework-lap record closes the cycle (no-op lap)', function() {
+        assert.equal(predicateIds(reworkTick({
+            comments: { '45': [comment('<!-- dmtools:rework-lap {"head":"b22c2e3","pushed":0,"resolved":0} -->', -45)] }
+        })).P3, undefined);
+    });
+
+    test('does not fire: visible Rework Complete heading closes the cycle', function() {
+        assert.equal(predicateIds(reworkTick({
+            comments: { '45': [comment('## 🔧 Rework Complete — pr-45\n\naudit-only lap: nothing to fix', -45)] }
+        })).P3, undefined);
+    });
+
+    test('missing reason names the markers that count for the rework leg', function() {
+        var strikes = reworkTick({}).filter(function (s) { return s.predicate === 'P3'; });
+        assert.equal(strikes.length, 1, 'P3 strike expected');
+        var text = strikes[0].missingPostconditions.join(' | ');
+        assert.ok(text.indexOf('no cycle-closing verdict comment') !== -1, 'P3 reason present');
+        assert.ok(text.indexOf('dmtools:rework-lap') !== -1, 'reason names the lap marker');
+        assert.ok(text.indexOf('Rework Complete') !== -1, 'reason names the completion heading');
+        assert.ok(text.indexOf('Automated PR Review Completed') !== -1, 'reason names the review markers too');
+    });
+});
+
+// ── P2 gh-1583 — review markers stay review-only ────────────────────────────
+
+suite('P2 — review markers stay review-only (gh-1583)', function() {
+
+    function reviewTick(extraEvidence) {
+        return strikesOf([
+            run(1, 'gh-123', 'review', 'success', -120, -110),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], { 'issue-123': [row('review', -109), row('review', -49)] }, extraEvidence || {}, {});
+    }
+
+    test('fires: rework markers alone never satisfy the review verdict comment', function() {
+        var ids = predicateIds(reviewTick({
+            comments: { '123': [
+                comment('<!-- dmtools:rework-lap {"head":"abc","pushed":0,"resolved":0} -->', -45),
+                comment('## 🔧 Rework Complete — gh-123', -44)
+            ] }
+        }));
+        assert.ok(ids.P2, 'a rework lap record must not count as review landing');
+    });
+
+    test('does not fire: a body carrying a review marker counts regardless of rework markers', function() {
+        assert.equal(predicateIds(reviewTick({
+            comments: { '123': [comment('## 🔍 Automated PR Review Completed\n<!-- dmtools:rework-lap {} -->', -45)] }
+        })).P2, undefined);
+    });
+});
+
+// ── gh-1583 — verdict marker overrides ──────────────────────────────────────
+
+suite('verdict marker overrides (gh-1583)', function() {
+
+    function reviewTickCfg(evidence, cfgOverrides) {
+        return strikesOf([
+            run(1, 'gh-123', 'review', 'success', -120, -110),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], { 'issue-123': [row('review', -109), row('review', -49)] }, evidence, cfgOverrides);
+    }
+
+    function reworkTickCfg(evidence, cfgOverrides) {
+        return strikesOf([
+            run(1, 'pr-45', 'rework', 'success', -120, -110),
+            run(2, 'pr-45', 'rework', 'success', -60, -50)
+        ], { 'pr-45': [row('rework', -109), row('rework', -49)] }, evidence, cfgOverrides);
+    }
+
+    test('verdictCommentMarkers override still honored on the review leg', function() {
+        assert.equal(predicateIds(reviewTickCfg({
+            comments: { '123': [comment('Custom Verdict Close', -45)] }
+        }, { verdictCommentMarkers: ['Custom Verdict Close'] })).P2, undefined,
+        'configured override marker counts for P2');
+        assert.ok(predicateIds(reviewTickCfg({
+            comments: { '123': [comment('## 🔍 Automated PR Review Completed', -45)] }
+        }, { verdictCommentMarkers: ['Custom Verdict Close'] })).P2,
+        'default review marker is out of scope once the override replaces it');
+    });
+
+    test('rework set derives from the verdictCommentMarkers override ∪ rework markers', function() {
+        assert.equal(predicateIds(reworkTickCfg({
+            comments: { '45': [comment('<!-- dmtools:rework-lap {"head":"abc","pushed":0,"resolved":0} -->', -45)] }
+        }, { verdictCommentMarkers: ['Custom Verdict Close'] })).P3, undefined,
+        'lap record counts even with a review-marker override active');
+    });
+
+    test('reworkVerdictCommentMarkers replaces the whole rework set', function() {
+        assert.ok(predicateIds(reworkTickCfg({
+            comments: { '45': [comment('<!-- dmtools:rework-lap {"head":"abc","pushed":0,"resolved":0} -->', -45)] }
+        }, { reworkVerdictCommentMarkers: ['Custom Rework Close'] })).P3,
+        'lap record is out of scope once the rework override replaces the set');
+        assert.equal(predicateIds(reworkTickCfg({
+            comments: { '45': [comment('Custom Rework Close', -45)] }
+        }, { reworkVerdictCommentMarkers: ['Custom Rework Close'] })).P3, undefined,
+        'configured rework override marker counts');
+    });
+});
+
+// ── gh-1583 — verdict marker defaults cannot drift ──────────────────────────
+
+suite('verdict marker defaults cannot drift (gh-1583)', function() {
+
+    function realLandingEvidence() {
+        return loadModule('js/common/tokenBurnLandingEvidence.js',
+            makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js',
+                makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js',
+                    makeRequire({}), {}) }), {}) }), {});
+    }
+
+    function realReworkLoopGuard() {
+        return loadModule('js/common/reworkLoopGuard.js', makeRequire({
+            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+            './reviewVerdicts.js': loadModule('js/common/reviewVerdicts.js', makeRequire({}), {})
+        }), {});
+    }
+
+    test('the review default list stays the verified machine-verdict pair', function() {
+        var le = realLandingEvidence();
+        assert.equal(le.DEFAULT_VERDICT_COMMENT_MARKERS.length, 2);
+        assert.equal(le.DEFAULT_VERDICT_COMMENT_MARKERS[0], 'Automated PR Review Completed');
+        assert.equal(le.DEFAULT_VERDICT_COMMENT_MARKERS[1], 'Automated Code Review');
+    });
+
+    test('markersOf honors the cfg override; reworkMarkersOf unions it with the rework markers', function() {
+        var le = realLandingEvidence();
+        assert.deepEqual(le.markersOf({ verdictCommentMarkers: ['X'] }), ['X']);
+        assert.deepEqual(le.markersOf({}), ['Automated PR Review Completed', 'Automated Code Review']);
+        assert.deepEqual(le.reworkMarkersOf({ verdictCommentMarkers: ['X'] }),
+            ['X', 'Rework Complete', 'dmtools:rework-lap']);
+        // A rework marker already in the override must not be duplicated.
+        assert.deepEqual(le.reworkMarkersOf({ verdictCommentMarkers: ['Rework Complete'] }),
+            ['Rework Complete', 'dmtools:rework-lap']);
+    });
+
+    test('the machine lap marker string matches reworkLoopGuard.LAP_MARKER_PREFIX', function() {
+        var le = realLandingEvidence();
+        var guard = realReworkLoopGuard();
+        assert.ok(guard.LAP_MARKER_PREFIX.indexOf(le.REWORK_LAP_MARKER) !== -1,
+            'token-burn lap marker must stay a substring of the rework lap marker format');
+        var body = guard.buildLapMarker('abc123', 0, 0, 'https://example.com/r/actions/runs/1');
+        assert.ok(body.indexOf(le.REWORK_LAP_MARKER) !== -1, 'built lap markers carry the marker');
+    });
+});
+
 // ── P4 token-row integrity ──────────────────────────────────────────────────
 
 suite('P4a — rows with empty source', function() {

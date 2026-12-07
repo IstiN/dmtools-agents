@@ -15,6 +15,18 @@
 
 var evalFrame = require('./tokenBurnEval.js');
 
+// ── gh-1583: the verdict-comment marker lists, single-sourced here ───────────
+// The review list is the factory's machine review-verdict comments (verified
+// live). The rework extras are the rework leg's OWN cycle-closing records:
+// the visible completion heading (js/pushReworkChanges.js postPRComment) and
+// the machine lap record (js/common/reworkLoopGuard.js LAP_MARKER_PREFIX).
+// js/tokenBurnDefender.js DEFAULT_CONFIG re-uses DEFAULT_VERDICT_COMMENT_MARKERS
+// so the duplicated defaults cannot drift (pinned by unit tests).
+var DEFAULT_VERDICT_COMMENT_MARKERS = ['Automated PR Review Completed', 'Automated Code Review'];
+var REWORK_COMPLETE_MARKER = 'Rework Complete';
+var REWORK_LAP_MARKER = 'dmtools:rework-lap';
+var REWORK_ONLY_MARKERS = [REWORK_COMPLETE_MARKER, REWORK_LAP_MARKER];
+
 // ── evidence probes (pure reads of the evidence map) ─────────────────────────
 
 function evidenceList(evidence, section, id) {
@@ -246,8 +258,28 @@ function graceMsOf(cfg) {
 
 /** The machine review verdict markers (cfg override, the verified defaults). */
 function markersOf(cfg) {
-    return (cfg && cfg.verdictCommentMarkers) ||
-        ['Automated PR Review Completed', 'Automated Code Review'];
+    return (cfg && cfg.verdictCommentMarkers) || DEFAULT_VERDICT_COMMENT_MARKERS;
+}
+
+/** Union of marker lists, first occurrence order kept, duplicates dropped. */
+function unionMarkers(a, b) {
+    var out = [];
+    for (var i = 0; i < a.length; i++) {
+        if (out.indexOf(a[i]) === -1) out.push(a[i]);
+    }
+    for (var j = 0; j < b.length; j++) {
+        if (out.indexOf(b[j]) === -1) out.push(b[j]);
+    }
+    return out;
+}
+
+/** The cycle-closing markers a REWORK leg counts (gh-1583): the review
+ *  markers ∪ the rework leg's own closing records — the visible completion
+ *  heading and the machine lap record (a no-op lap must count as landed).
+ *  cfg.reworkVerdictCommentMarkers replaces the whole set when set. */
+function reworkMarkersOf(cfg) {
+    if (cfg && cfg.reworkVerdictCommentMarkers) return cfg.reworkVerdictCommentMarkers;
+    return unionMarkers(markersOf(cfg), REWORK_ONLY_MARKERS);
 }
 
 /** The landing-evidence context: run window (+grace), markers, no landing yet. */
@@ -268,6 +300,7 @@ function landingContext(obs, cfg) {
  */
 function landingEvidence(legType, keyFrame, obs, evidence, cfg) {
     var ctx = landingContext(obs, cfg);
+    if (legType === 'rework') ctx.markers = reworkMarkersOf(cfg);
     if (legType === 'dev') return devLanding(ctx, keyFrame, evidence, cfg);
     if (legType === 'review') return reviewLanding(ctx, keyFrame, evidence, cfg);
     if (legType === 'rework') return reworkLanding(ctx, keyFrame, evidence, cfg);
@@ -358,7 +391,7 @@ function reworkLanding(ctx, keyFrame, evidence, cfg) {
     if (landedViaMarkerComment(keyFrame, evidence, ctx)) {
         ctx.landed = true;
     } else {
-        ctx.missing.push('no cycle-closing verdict comment since run start');
+        ctx.missing.push('no cycle-closing verdict comment (' + ctx.markers.join(' / ') + ') since run start');
     }
     return { landed: ctx.landed, missing: ctx.missing };
 }
@@ -370,6 +403,11 @@ if (typeof module !== 'undefined' && module.exports) {
         hasReviewSince: hasReviewSince,
         hasCommitInWindow: hasCommitInWindow,
         keyPrMerged: keyPrMerged,
-        headBranchFor: headBranchFor
+        headBranchFor: headBranchFor,
+        markersOf: markersOf,
+        reworkMarkersOf: reworkMarkersOf,
+        DEFAULT_VERDICT_COMMENT_MARKERS: DEFAULT_VERDICT_COMMENT_MARKERS,
+        REWORK_COMPLETE_MARKER: REWORK_COMPLETE_MARKER,
+        REWORK_LAP_MARKER: REWORK_LAP_MARKER
     };
 }

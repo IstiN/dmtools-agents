@@ -51,6 +51,7 @@ function makeEntry(projectConfig, configLoaderOverrides) {
         './common/tokenBurnPredicates.js': realPredicates,
         './common/tokenBurnReaction.js': realReaction,
         './common/tokenBurnIo.js': realIo,
+        './common/tokenBurnLandingEvidence.js': realLandingEvidence,
         './common/mergeObjects.js': loadModule('js/common/mergeObjects.js', makeRequire({}), {})
     }), { file_write: function (args) { written.push(args); return null; } });
     return { entry: entry, written: written };
@@ -1160,5 +1161,28 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(Object.keys(evidence.coveredKeys).length, 25, '25 keys probed');
         assert.equal(evidence.coveredKeys['gh-124'], true, 'the last covered key');
         assert.notOk(evidence.coveredKeys['gh-125'], 'key #26 is NOT covered');
+    });
+});
+
+// ── gh-1583 — the verdict-marker defaults are single-sourced ────────────────
+
+suite('verdict marker defaults single-sourced (gh-1583)', function() {
+
+    test('DEFAULT_CONFIG re-uses the landing-evidence constant (no drift)', function() {
+        var built = makeEntry({});
+        assert.deepEqual(built.entry.DEFAULT_CONFIG.verdictCommentMarkers,
+            realLandingEvidence.DEFAULT_VERDICT_COMMENT_MARKERS,
+            'the defender defaults and the landing probe must share one list');
+    });
+
+    test('resolved config carries the shared defaults (override route still wins)', function() {
+        var built = makeEntry({});
+        var overridden = built.entry.resolveConfig({}, { tokenBurnDefender: { verdictCommentMarkers: ['Project Verdict'] } });
+        assert.deepEqual(overridden.verdictCommentMarkers, ['Project Verdict'],
+            'project override replaces the shared defaults');
+        var def = built.entry.resolveConfig({}, {});
+        assert.deepEqual(def.verdictCommentMarkers,
+            realLandingEvidence.DEFAULT_VERDICT_COMMENT_MARKERS,
+            'without an override the shared default list applies');
     });
 });
