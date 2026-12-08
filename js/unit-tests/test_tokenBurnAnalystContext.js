@@ -33,13 +33,13 @@ function realCommon() {
     return {
         'mcpParse': mcpParse,                       // tokenBurnIo's ./mcpParse.js (basename match)
         './common/mcpParse.js': mcpParse,
-        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse })),
+        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse, './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) })),
         './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({})),
         './common/tokenBurnAnalystFiling.js': loadModule('js/common/tokenBurnAnalystFiling.js', makeRequire({})),
         './common/tokenBurnAnalystDossier.js': loadModule('js/common/tokenBurnAnalystDossier.js',
             makeRequire({
                 './tokenBurnAnalystFiling.js': loadModule('js/common/tokenBurnAnalystFiling.js', makeRequire({})),
-                './tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse }))
+                './tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse, './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) }))
             }))
     };
 }

@@ -28,7 +28,7 @@ var realPredicates = loadModule('js/common/tokenBurnPredicates.js',
     }), {});
 var realReaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
 var realIo = loadModule('js/common/tokenBurnIo.js', makeRequire({ './mcpParse.js':
-    loadModule('js/common/mcpParse.js', makeRequire({}), {}) }), {});
+    loadModule('js/common/mcpParse.js', makeRequire({}), {}), './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) }), {});
 
 var NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -707,7 +707,7 @@ suite('tokenBurnIo — bridge payload normalization', function() {
 
     function ioWith(globals) {
         return loadModule('js/common/tokenBurnIo.js', makeRequire({ './mcpParse.js':
-            loadModule('js/common/mcpParse.js', makeRequire({}), {}) }), globals);
+            loadModule('js/common/mcpParse.js', makeRequire({}), {}), './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) }), globals);
     }
 
     function cfg() {

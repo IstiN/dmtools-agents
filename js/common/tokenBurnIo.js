@@ -29,6 +29,10 @@
 'use strict';
 
 var mcpParse = require('./mcpParse.js');
+// labelNames: the live-proven REST `{name}`/string label-shape normalizer
+// (tokenBurnLandingEvidence) — shared verbatim so the duplication gate sees
+// ONE implementation, not a parity copy.
+var labelNames = require('./tokenBurnLandingEvidence.js').labelNames;
 
 var DEFAULT_DATA_BRANCH = 'factory-data';
 var DEFAULT_TOKENS_ASSET = 'agents-tokens.json';
@@ -472,13 +476,9 @@ function labelAnchor(cfg, anchorNumber, labels) {
  *  label shapes ({name} objects and plain strings) — normalized to names
  *  (tokenBurnLandingEvidence labelNames parity). */
 function fetchAnchorLabels(cfg, number) {
-    var labels = fetchIssueLabels(cfg, number);
-    var names = [];
-    for (var i = 0; i < labels.length; i++) {
-        var label = labels[i];
-        names.push(typeof label === 'string' ? label : String((label && label.name) || ''));
-    }
-    return names;
+    var bucket = {};
+    bucket[String(number)] = fetchIssueLabels(cfg, number);
+    return labelNames({ labels: bucket }, number);
 }
 
 /** Comment the ANCHOR ticket once per fresh `agent:skip` stamp (2026-12-08):

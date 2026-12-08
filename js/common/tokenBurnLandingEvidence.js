@@ -406,6 +406,7 @@ if (typeof module !== 'undefined' && module.exports) {
         headBranchFor: headBranchFor,
         markersOf: markersOf,
         reworkMarkersOf: reworkMarkersOf,
+        labelNames: labelNames,
         DEFAULT_VERDICT_COMMENT_MARKERS: DEFAULT_VERDICT_COMMENT_MARKERS,
         REWORK_COMPLETE_MARKER: REWORK_COMPLETE_MARKER,
         REWORK_LAP_MARKER: REWORK_LAP_MARKER
