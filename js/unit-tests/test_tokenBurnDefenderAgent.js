@@ -1011,6 +1011,48 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(hits[0].number, 8);
     });
 
+    test('searchClosedIssuesByLabel normalizes GitHub REST items: closed_at → closedAt (live polygon bug)', function() {
+        var io = ioWith({
+            github_search_issues: function (args) {
+                assert.equal(args.query, 'is:closed is:issue label:"tb:gh-123"');
+                assert.equal(args.workspace, 'acme');
+                return { total_count: 1, items: [{
+                    number: 171, state: 'closed', closed_at: iso(-90), created_at: iso(-95),
+                    updated_at: iso(-89), html_url: 'https://example.com/issues/171' }] };
+            }
+        });
+        assert.deepEqual(io.searchClosedIssuesByLabel(cfg(), 'tb:gh-123'),
+            [{ number: 171, state: 'closed', closedAt: iso(-90) }],
+            'the adapter owns the REST-snake_case → module-shape translation (the 3 keys the epoch module consumes)');
+    });
+
+    test('searchClosedIssuesByLabel unwraps items nested under .data.items', function() {
+        var io = ioWith({
+            github_search_issues: function () {
+                return { data: { total_count: 1, items: [{ number: 8, state: 'closed', closedAt: iso(-40) }] } };
+            }
+        });
+        assert.deepEqual(io.searchClosedIssuesByLabel(cfg(), 'tb:pr-9'),
+            [{ number: 8, state: 'closed', closedAt: iso(-40) }]);
+    });
+
+    test('searchClosedIssuesByLabel is shape-tolerant: bare list, junk items, empty envelopes never throw', function() {
+        assert.deepEqual(
+            ioWith({ github_search_issues: function () { return [{ number: 3, closed_at: iso(-20) }]; } })
+                .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'),
+            [{ number: 3, closedAt: iso(-20) }],
+            'a bare-list payload still normalizes (state stays missing — the module accepts it)');
+        assert.deepEqual(
+            ioWith({ github_search_issues: function () { return { items: [null, 'junk', { number: 4, closed_at: iso(-10) }] }; } })
+                .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'),
+            [null, 'junk', { number: 4, closedAt: iso(-10) }],
+            'non-object items pass through as-is — never throw (the epoch guards handle them)');
+        assert.deepEqual(ioWith({ github_search_issues: function () { return {}; } })
+            .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'), []);
+        assert.deepEqual(ioWith({ github_search_issues: function () { return null; } })
+            .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'), []);
+    });
+
     test('createIssue creates THEN labels, never assigns', function() {
         var recorded = { labeled: [], assigned: 0 };
         var io = ioWith({
@@ -1424,6 +1466,46 @@ suite('tokenBurnDefender — closed-issue epoch mute (action level)', function()
         assert.equal(result.filed.length, 1);
         assert.equal(recorded.closedSearches.indexOf('tb:gh-123') !== -1, true,
             'the probe searched the entity\'s dedup label');
+    });
+
+    test('(e2) the live-bug regression: a snake_case closed_at hit (GitHub REST shape, no closedAt) engages the epoch at action level', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [
+                    { number: 171, state: 'closed', closed_at: iso(-40), created_at: iso(-50) }] }
+            })
+        }));
+        assert.deepEqual(result.epoch.muted, ['gh-123'],
+            'closed_at (REST snake_case) is a valid closedAt source — the epoch is NOT silently empty');
+        assert.deepEqual(result.epoch.sources['gh-123'], { issue: 171, closedAt: iso(-40) });
+        assert.deepEqual(result.strikes, [], 'the pre-epoch runs are not evidence');
+        assert.deepEqual(result.filed, []);
+    });
+
+    test('(e3) a stateless REST hit (server-side is:closed is the authority) still engages; an explicit open one does not', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var engaged = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [{ number: 171, closed_at: iso(-40) }] }
+            })
+        }));
+        assert.deepEqual(engaged.epoch.muted, ['gh-123'], 'a MISSING state accepts');
+        assert.deepEqual(engaged.epoch.sources['gh-123'], { issue: 171, closedAt: iso(-40) });
+        var revoked = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [{ number: 171, state: 'open', closed_at: iso(-40) }] }
+            })
+        }));
+        assert.deepEqual(revoked.epoch.muted, [], 'an EXPLICIT open state still revokes (reopen revokes)');
     });
 
     test('(f) P4a safety — per-entity slicing manufactures no orphan strikes for the muted or any other entity', function() {

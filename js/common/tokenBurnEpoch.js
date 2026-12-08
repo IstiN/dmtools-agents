@@ -27,10 +27,16 @@
  *
  * Reopen revokes: the epoch applies ONLY while the issue's state is closed.
  * The search filters `is:closed` server-side AND strongestEpochFrom
- * re-checks `state` on every hit — a stale payload for a reopened issue
- * must not resurrect an epoch (state=open → the full history window
- * returns). A hit without a parseable closedAt cannot set the boundary and
- * never contributes.
+ * re-checks the state on every hit — but the server filter is the
+ * AUTHORITY on closedness (trust boundary, live polygon drill
+ * 2026-12-08): a hit WITHOUT a state field accepts (it is a closed search
+ * result by construction), and only an EXPLICIT non-closed state
+ * ('open', 'reopened', any case) rejects — a stale payload for a reopened
+ * issue must not resurrect an epoch (state=open → the full history window
+ * returns). The closedAt source accepts BOTH spellings (closedAt ||
+ * closed_at — the io adapter normalizes GitHub REST snake_case items, but
+ * this module stays defensive against either shape). A hit without a
+ * parseable closedAt cannot set the boundary and never contributes.
  *
  * Revival: strikes derive ONLY from post-epoch concluded runs (the slicing
  * happens in buildFrame; the streak machinery then starts from zero);
@@ -73,18 +79,26 @@ function dedupeLabelsForKeys(key, sourceKeys) {
 // ── closed-issue candidates ──────────────────────────────────────────────────
 
 /** One usable epoch candidate { issue, closedAt, epochMs } from a search
- *  hit, or null: the hit must carry state 'closed' (REOPEN REVOKES — the
- *  epoch applies only while the issue is closed; a stale payload for a
- *  reopened issue must not resurrect an epoch) and a parseable closedAt
- *  (without it the boundary is unsettable — the hit never contributes). */
+ *  hit, or null. TRUST BOUNDARY (live polygon drill 2026-12-08): the
+ *  search bridge filters `is:closed` SERVER-SIDE and is the authority on
+ *  closedness, so a MISSING state ACCEPTS (a hit without a state field is
+ *  still a closed search result) and ONLY an EXPLICIT non-closed state
+ *  rejects (state 'open'/'OPEN'/'reopened' = stale/reopened payload —
+ *  REOPEN REVOKES: the epoch applies only while the issue is closed). The
+ *  closedAt source accepts BOTH spellings — closedAt || closed_at (the
+ *  io adapter normalizes REST snake_case items, but the module stays
+ *  defensive); a hit without a parseable closedAt in EITHER spelling
+ *  cannot set the boundary and never contributes. */
 function closedIssueCandidateOf(issue) {
     if (!issue || typeof issue !== 'object') return null;
-    if (String(issue.state || '').toLowerCase() !== 'closed') return null;
-    var ms = parseMs(issue.closedAt);
+    var state = String(issue.state || '').toLowerCase();
+    if (state !== '' && state !== 'closed') return null;
+    var closedAt = issue.closedAt || issue.closed_at;
+    var ms = parseMs(closedAt);
     if (ms === null) return null;
     return {
         issue: issue.number !== undefined && issue.number !== null ? issue.number : null,
-        closedAt: String(issue.closedAt),
+        closedAt: String(closedAt),
         epochMs: ms
     };
 }

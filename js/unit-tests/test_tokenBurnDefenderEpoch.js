@@ -4,8 +4,13 @@
  *
  * Pins: the tb: dedup-label set shape (dedupeLabelsForKeys — the reaction's
  * dedupeLabelsFor delegates here, ONE implementation); the epoch candidate
- * guards (state MUST be 'closed' — reopen revokes; a hit without a
- * parseable closedAt never contributes); max(closedAt) over multiple closed
+ * guards (the TRUST BOUNDARY — ONLY an EXPLICIT non-closed state rejects:
+ * reopen revokes, but a MISSING state ACCEPTS because the server-side
+ * `is:closed` filter is the authority; closedAt accepts BOTH spellings —
+ * closedAt || closed_at, GitHub REST search items are snake_case, the live
+ * polygon drill 2026-12-08 caught the camelCase-only read silently
+ * rejecting every hit; a hit without a parseable closedAt in either
+ * spelling never contributes); max(closedAt) over multiple closed
  * issues (the LATEST close is the epoch); the label-only probe
  * (probeEntityEpoch over the entity's tb: label set — io failures are loud
  * and non-fatal, that label yields nothing); the revival linkage line
@@ -25,11 +30,26 @@ function iso(minuteOffsetFromNow) {
     return new Date(NOW + minuteOffsetFromNow * 60000).toISOString();
 }
 
-/** A closed reaction issue hit (the github_search_issues shape). */
+/** A search hit for the module tests (github_search_issues shape, camelCase
+ *  module shape — closedIssue's state defaults closed). */
 function closedIssue(number, closedAtMinute, state) {
     return { number: number, state: state || 'closed', closedAt: iso(closedAtMinute),
         title: '[token-burn] gh-123 dev: green but no landing (needs-human)',
         labels: [{ name: 'tb:gh-123' }] };
+}
+
+/** A workflow run for the frame fixtures (the eval-test fixture shape). */
+function run(id, key, conclusion, startIso, endIso) {
+    return {
+        id: id,
+        displayTitle: key + ' leg',
+        conclusion: conclusion,
+        status: 'completed',
+        createdAt: startIso,
+        updatedAt: endIso,
+        url: 'https://example.com/acme/acme-org/actions/runs/' + id,
+        workflowName: 'ai-teammate.yml'
+    };
 }
 
 /** The io mock: closedByLabel maps label → [issue]; a label's throwing
@@ -190,5 +210,172 @@ suite('tokenBurnEpoch — revivalLinkLine', function() {
     test('a source without an issue number → null', function() {
         assert.equal(tokenBurnEpoch.revivalLinkLine(
             { epochSources: { 'gh-123': { closedAt: iso(-90) } } }, 'gh-123'), null);
+    });
+});
+
+// ── GitHub REST snake_case hits — the live polygon drill regression ──────────
+// The REAL github_search_issues bridge passes GitHub REST search items
+// through VERBATIM: snake_case closed_at/created_at, extra REST fields,
+// envelopes that vary. The camelCase-only mocks hid that closedAt lookups
+// silently rejected every hit (parseMs(undefined) → null → the epoch stayed
+// empty with no error). These pins: the module accepts BOTH spellings, and
+// a MISSING state ACCEPTS (the server-side `is:closed` filter is the
+// authority) while an EXPLICIT non-closed state still rejects (reopen
+// revokes).
+
+/** A GitHub REST search item (snake_case timestamps + extra REST fields —
+ *  the live polygon run 48078094004 shape). */
+function restIssue(number, closedAtMinute, state) {
+    return { number: number, state: state, closed_at: iso(closedAtMinute),
+        created_at: iso(closedAtMinute - 10), updated_at: iso(closedAtMinute + 1),
+        html_url: 'https://example.com/acme/acme-org/issues/' + number,
+        labels: [{ name: 'tb:gh-123' }],
+        title: '[token-burn] gh-123 dev: green but no landing (needs-human)' };
+}
+
+suite('tokenBurnEpoch — closedIssueCandidateOf accepts BOTH closedAt spellings + the state trust boundary', function() {
+
+    test('a REST snake_case hit (closed_at, no closedAt) sets the epoch', function() {
+        var c = tokenBurnEpoch.closedIssueCandidateOf(restIssue(171, -90, 'closed'));
+        assert.equal(c.issue, 171);
+        assert.equal(c.closedAt, iso(-90));
+        assert.equal(c.epochMs, Date.parse(iso(-90)));
+    });
+
+    test('closedAt wins when BOTH spellings are present', function() {
+        var c = tokenBurnEpoch.closedIssueCandidateOf({
+            number: 171, state: 'closed', closedAt: iso(-40), closed_at: iso(-90) });
+        assert.equal(c.closedAt, iso(-40), 'the camelCase field is the module shape');
+        assert.equal(c.epochMs, Date.parse(iso(-40)));
+    });
+
+    test('a MISSING state accepts — the server-side is:closed filter is the authority', function() {
+        var c = tokenBurnEpoch.closedIssueCandidateOf({ number: 171, closed_at: iso(-90) });
+        assert.ok(c && c.issue === 171, 'a stateless closed-search hit still engages');
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 5, closedAt: iso(-30) }).epochMs, Date.parse(iso(-30)));
+    });
+
+    test('an EXPLICIT non-closed state rejects in any casing/spelling (reopen revokes)', function() {
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            restIssue(171, -90, 'open')), null);
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 171, state: 'OPEN', closedAt: iso(-90) }), null);
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 171, state: 'reopened', closed_at: iso(-90) }), null);
+    });
+
+    test('junk closed_at cannot set the boundary (either spelling)', function() {
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 171, state: 'closed', closed_at: 'not-a-date' }), null);
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 171, state: 'closed', closed_at: null, closedAt: null }), null);
+    });
+
+    test('strongestEpochFrom works on raw REST items', function() {
+        var best = tokenBurnEpoch.strongestEpochFrom([restIssue(40, -120, 'closed'), restIssue(42, -30, 'closed')]);
+        assert.equal(best.issue, 42, 'the LATEST snake_case close is the epoch');
+        assert.equal(best.epochMs, Date.parse(iso(-30)));
+    });
+});
+
+// ── snake_case end-to-end through buildFrame via the REAL io bridge ──────────
+// Loads the REAL tokenBurnIo (github_search_issues global mocked to return
+// the live REST shapes) and wires probeEntityEpoch the way the defender does
+// (epochProbeOf parity): the entity's tb: dedup label set → probeEntityEpoch
+// → buildFrame slicing. THE live-bug regression: pre-d2c14a69ac the
+// snake_case payload produced verdict.epoch = { muted: [], sources: {} }.
+
+var searchPayload = null;
+var searchCalls = [];
+var epochBridgeIo = loadModule('js/common/tokenBurnIo.js',
+    makeRequire({
+        './mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
+        './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js',
+            makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js',
+                makeRequire({ './tokenBurnEvalRows.js': realEvalRows }), {}) }), {})
+    }),
+    { github_search_issues: function (args) {
+        searchCalls.push(args);
+        return searchPayload;
+    } });
+
+var realEval = loadModule('js/common/tokenBurnEval.js',
+    makeRequire({ './tokenBurnEvalRows.js': realEvalRows }), {});
+
+/** The probe wiring the defender uses (epochProbeOf parity): the entity's
+ *  tb: dedup label set over the REAL io bridge. */
+function realEpochProbe(entityKey, sourceKeys) {
+    return tokenBurnEpoch.probeEntityEpoch(epochBridgeIo, { owner: 'acme', name: 'acme-org' },
+        tokenBurnEpoch.dedupeLabelsForKeys(entityKey, sourceKeys));
+}
+
+/** The eval frame config (the eval-test fixture shape, inline). */
+function frameCfg() {
+    return {
+        graceMinutes: 15, strikeThreshold: 2, evalWindowRuns: 10,
+        caps: { dev: 60, review: 40, rework: 50 }, stormMultiplier: 2,
+        volumeShortRunMinutes: 20, observeOnly: {},
+        excludeWorkflows: ['token-burn.yml'], workflowFile: 'ai-teammate.yml',
+        maxKeysPerTick: 25, perPage: 100, rowWindowBeforeMinutes: 2,
+        verdictCommentMarkers: [], devBranchPrefix: 'ai/gh-', devLandedLabel: 'ai_developed'
+    };
+}
+
+/** A frame over two failure runs: run 1 concluded pre-epoch (-110), run 2
+ *  post (-50) — the slicing probe shows which evidence survived. */
+function slicedFrame() {
+    searchCalls.length = 0;
+    return realEval.buildFrame({
+        runs: [
+            run(1, 'gh-123', 'failure', iso(-120), iso(-110)),
+            run(2, 'gh-123', 'failure', iso(-60), iso(-50))
+        ],
+        rowsMap: {}, cfg: frameCfg(), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+        epochProbe: realEpochProbe
+    });
+}
+
+suite('tokenBurnEpoch — snake_case REST items end-to-end: pre-epoch runs are sliced out of the frame', function() {
+
+    test('the live-bug regression: a REAL bridge over REST items mutes the entity', function() {
+        searchPayload = { total_count: 1, items: [restIssue(171, -90, 'closed')] };
+        var frame = slicedFrame();
+        assert.equal(searchCalls.length, 1, 'the REAL bridge was queried — label-only');
+        assert.equal(searchCalls[0].query, 'is:closed is:issue label:"tb:gh-123"');
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [2],
+            'the snake_case closed_at sets the epoch — run 1 (concluded pre-epoch) is NOT evidence');
+        assert.deepEqual(frame.epoch.muted, ['gh-123']);
+        assert.deepEqual(frame.epoch.sources['gh-123'], { issue: 171, closedAt: iso(-90) });
+    });
+
+    test('the camelCase module shape still works through the same chain', function() {
+        searchPayload = { items: [closedIssue(171, -90)] };
+        var frame = slicedFrame();
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [2]);
+        assert.deepEqual(frame.epoch.sources['gh-123'], { issue: 171, closedAt: iso(-90) });
+    });
+
+    test('items nested under .data.items unwrap through the REAL bridge', function() {
+        searchPayload = { data: { total_count: 1, items: [restIssue(171, -90, 'closed')] } };
+        var frame = slicedFrame();
+        assert.deepEqual(frame.epoch.muted, ['gh-123'],
+            'the .data.items envelope reaches the epoch computation');
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [2]);
+    });
+
+    test('a stateless REST item (server filter is the authority) still engages the epoch', function() {
+        searchPayload = { items: [{ number: 171, closed_at: iso(-90), title: 'x' }] };
+        var frame = slicedFrame();
+        assert.deepEqual(frame.epoch.muted, ['gh-123'], 'a MISSING state accepts');
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [2]);
+    });
+
+    test('an explicit state=open in the payload revokes — the full history window returns', function() {
+        searchPayload = { items: [restIssue(171, -90, 'open')] };
+        var frame = slicedFrame();
+        assert.deepEqual(frame.epoch.muted, []);
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [1, 2],
+            'reopened issue — both runs count again');
     });
 });
