@@ -397,7 +397,8 @@ suite('tokenBurnDefender — action flow', function() {
             ioOverrides: ioOverrides(recorded)
         }));
         assert.equal(result.filed.length, 1);
-        assert.deepEqual(recorded.anchors, [{ number: 123, labels: ['agent:skip'] }]);
+        assert.deepEqual(recorded.anchors, [{ number: 123, labels: ['agent:skip', 'needs-human'] }],
+            'the P1 human class stamps the full target set');
         assert.equal(result.filed[0].anchorLabeled, true);
         assert.equal(result.filed[0].anchorNumber, 123);
         assert.deepEqual(recorded.labelProbes, [123], 'the anchor is probed before the stamp');
@@ -690,8 +691,8 @@ suite('tokenBurnDefender — family entities + lifecycle (D2/D4/D5)', function()
         });
         assert.equal(result.filed.length, 1);
         assert.deepEqual(recorded.labelProbes, [600], 'the PR\'s labels are probed first');
-        assert.deepEqual(recorded.anchors, [{ number: 600, labels: ['agent:skip'] }],
-            'PRs are issues — the PR-side leg gate reads the PR\'s labels');
+        assert.deepEqual(recorded.anchors, [{ number: 600, labels: ['agent:skip', 'needs-human'] }],
+            'PRs are issues — the PR-side leg gate reads the PR\'s labels (P2 human set)');
         assert.equal(result.filed[0].anchorNumber, 600);
         assert.equal(result.filed[0].anchorLabeled, true);
         assert.equal(result.filed[0].anchorNote, null);

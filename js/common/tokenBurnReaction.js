@@ -9,8 +9,13 @@
  *     observe-only strikes never steer the title), the body
  *     lists every strike of that entity with per-section source keys, run
  *     urls, token-row JSON and the missing-postcondition list;
- *   - labels exactly `token-burn`, `needs-human`, `agent:skip`, `tb:<entityKey>`
- *     (the tb: label mirrors ci-heal's wf:<name> dedup label);
+ *   - labels DECISION-BASED (defender v2): `token-burn`, `agent:skip`,
+ *     `tb:<entityKey>` (the tb: label mirrors ci-heal's wf:<name> dedup label)
+ *     PLUS `needs-human` only when the fixability class is human — a
+ *     separable burn files WITHOUT needs-human (the health-observer queue);
+ *     the title keeps its `(needs-human)` suffix regardless of class (the
+ *     exact-title dedupe and the anchor reason parse key on the shape — the
+ *     LABEL set is what carries the decision);
  *   - NO assignee: dev-on-assignment arms on nothing, `agent:skip` guards a
  *     manual assignment (ciAnalystPost's deliberately-unassigned shape) —
  *     `github_assign_issue` is never part of this reaction, and no `Closes`
@@ -23,22 +28,50 @@
  *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
  *     is ci-heal's (FP guard 'ci-heal-owned reds');
  *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
- *   - anchor labeling (D5, restored 2026-12-08): the ANCHOR ticket is
- *     stamped `agent:skip` — family gh-N stamps the anchor ISSUE (its
+ *   - fixability classes (defender v2, 2026-12-08): the defender CLASSIFIES
+ *     each burn instead of blind-stamping (owner health-observer vision — a
+ *     future ci-heal-cousin observer will attempt to FIX burns).
+ *     fixabilityForStrike(cfg, primary) → { klass, reason } (module
+ *     ./tokenBurnFixability.js): P1/P2/P3 green-no-artifact → `human`;
+ *     P5/P6 red-after-spend → `separable`, refined to `human` when the
+ *     strike carries failure text matching the auth/quota/billing
+ *     signatures (cfg.fixability.quotaPatterns — the factory-data row
+ *     contract exposes NO failure text today, so the refinement is WIRED
+ *     but INERT until the reporter adds the field); cfg.fixability
+ *     .forceHuman / forceSeparable override the mapping (forceHuman wins
+ *     when a predicate is in both); P4a/P4b and unknown predicates default
+ *     to `human` (conservative). The PRIMARY strike's class (same record
+ *     the title is built from) drives the family: `human` ⇒ reaction issue
+ *     AND anchor carry `needs-human` + `agent:skip`; `separable` ⇒
+ *     `agent:skip` ONLY on BOTH surfaces. The observer queue is
+ *     machine-readable: reaction issues labeled `token-burn` + `agent:skip`
+ *     WITHOUT `needs-human` — needs-human presence means "human required",
+ *     consistently on the anchor and the issue. The defender NEVER removes
+ *     labels (a needs-human anchor re-classifying as separable KEEPS it —
+ *     the future health observer is the only remover).
+ *   - anchor ensure-target-set (D5, restored 2026-12-08; two-class rework):
+ *     the ANCHOR ticket carries `agent:skip` (+ `needs-human` when the
+ *     class is human) — family gh-N stamps the anchor ISSUE (its
  *     linked-issue hold covers the member PRs), standalone pr-N stamps the
  *     PR itself (PRs are issues; labels ride the issues API, and the SM
  *     engine's PR-side gate — fa #939 `_prSideBlockedLabel` in
  *     js/sm/sources/githubSource.js — skips an item ENTIRELY while its PR
  *     carries `agent:skip`, so the PR label IS the leg gate). A successful
- *     filing AND a duplicate hit (standing burns heal on the next tick)
- *     run the same ensure-anchor routine: probe the anchor's current
- *     labels (io.fetchAnchorLabels) — an anchor already carrying
- *     `agent:skip` is left untouched (no stamp, no comment — tick
- *     idempotent); a fresh stamp posts ONE explanation comment
- *     (io.commentAnchor) linking the reaction issue, with the strike
- *     reason and the human resume instruction (remove the label; the
- *     defender never removes it). A failed stamp is non-fatal
- *     (`anchorLabelError`), a failed comment is non-fatal
+ *     filing AND a duplicate hit (standing burns heal on the next tick) run
+ *     the same ensure routine: probe the anchor's full label-name list
+ *     (io.fetchAnchorLabels), compute missing = target − present — nothing
+ *     missing ⇒ quiet no-op (`anchorAlreadyLabeled`, note 'already labeled',
+ *     tick idempotent); ONLY `needs-human` missing ⇒ quiet drift-heal (add
+ *     it, NO comment, note 'needs-human drift-healed'); `agent:skip`
+ *     missing (fresh stamp) ⇒ add the missing set in ONE labelAnchor call +
+ *     ONE explanation comment (io.commentAnchor) naming the ACTUAL set —
+ *     'agent:skip' (separable: health observer queue) or 'agent:skip +
+ *     needs-human' (human triage required) — with the strike reason, the
+ *     reaction-issue link and the remove-label resume instruction. The
+ *     ensure NEVER SUBTRACTS. A failed probe stamps the full missing set
+ *     WITHOUT commenting (state unknown — the stamp is idempotent, a
+ *     duplicate explanation comment would not be); a failed stamp is
+ *     non-fatal (`anchorLabelError`, loud), a failed comment is non-fatal
  *     (`anchorCommentError` — the stamp holds). Gated by `labelAnchor`
  *     (default true; false disables stamping AND commenting);
  *     observeOnly-only entities file nothing and thus label nothing;
@@ -110,9 +143,24 @@ function buildTitle(strike, cfg) {
         (REASONS[strike.predicate] || strike.predicate) + ' (needs-human)';
 }
 
-function buildLabels(strike) {
-    return [LABEL_TOKEN_BURN, LABEL_NEEDS_HUMAN, LABEL_AGENT_SKIP, 'tb:' + strike.key];
+/** The reaction-issue label set for ONE family — decision-based (defender
+ *  v2): the human class keeps the full four-label contract; the separable
+ *  class files WITHOUT needs-human (the health-observer queue is the open
+ *  tb:<key> + agent:skip issues that do NOT carry it). Titles are untouched
+ *  by the class — the label set is the decision carrier. */
+function buildLabels(strike, fixability) {
+    var labels = [LABEL_TOKEN_BURN, LABEL_AGENT_SKIP, 'tb:' + strike.key];
+    if (!fixability || fixability.klass !== 'separable') {
+        labels.splice(1, 0, LABEL_NEEDS_HUMAN);
+    }
+    return labels;
 }
+
+/** The fixability classifier (defender v2) lives in its own module (the
+ *  module-size ratchet); this alias keeps every call site + the exported
+ *  surface unchanged. */
+var tokenBurnFixability = require('./tokenBurnFixability.js');
+var fixabilityForStrike = tokenBurnFixability.fixabilityForStrike;
 
 /** The `###` section header (reason gloss when known). */
 function strikeHeaderLine(strike) {
@@ -351,83 +399,140 @@ function suppressedByCiHeal(io, cfg, keyStrikes) {
     return wfCoveredLabel(io, cfg);
 }
 
-/** Anchor ensure routine (fix round 5; D5 restored 2026-12-08): resolve the
- *  anchor ticket for the key, skip cleanly when it already carries
- *  `agent:skip` (tick idempotent — no stamp, no comment), else stamp
- *  `agent:skip` and post ONE explanation comment linking the reaction
- *  issue. `filedIssue` is the reaction issue this tick is accountable for
- *  (the fresh creation, or the existing duplicate — standing burns heal on
- *  the next tick through the duplicate path). Stamp failures are non-fatal
- *  (`anchorLabelError`, loud) and attempt no comment; comment failures are
- *  non-fatal (`anchorCommentError` — the stamp holds); a FAILED LABEL PROBE
- *  stamps WITHOUT commenting (state unknown — the stamp is idempotent, a
- *  duplicate explanation comment would not be). Probe/stamp/comment helpers
- *  are inner functions (single caller — module-size ratchet); the exported
- *  surface is unchanged. */
-function stampAnchor(cfg, io, key, filedIssue) {
-    /** The `agent:skip` label probe: {labeled, failed}. A throwing
-     *  io.fetchAnchorLabels is loud, never fatal — fail open to a re-stamp
-     *  (re-adding the label is a server-side no-op). */
+/** Anchor ensure-target-set routine (fix round 5; D5 restored 2026-12-08;
+ *  two-class rework 2026-12-08): resolve the anchor ticket for the key and
+ *  ensure the class's TARGET LABEL SET — `agent:skip` plus `needs-human`
+ *  when the fixability class is human — WITHOUT ever subtracting (the
+ *  defender never removes labels; the future health observer is the only
+ *  remover). Probe the anchor's full label-name list (io.fetchAnchorLabels)
+ *  and compute missing = target − present (missing empty ⇒ quiet no-op
+ *  'already labeled'; only needs-human missing ⇒ quiet drift-heal, NO
+ *  comment; agent:skip missing ⇒ fresh stamp + ONE comment naming the
+ *  ACTUAL set — separable 'agent:skip' health-observer queue, human
+ *  'agent:skip + needs-human' human triage). `filedIssue` is the reaction
+ *  issue this tick is accountable for (the fresh creation, or the existing
+ *  duplicate — standing burns heal on the next tick through the duplicate
+ *  path); `fixability` is the classifier verdict {klass, reason} computed
+ *  BEFORE filing for the same record (missing/unreadable ⇒ the
+ *  conservative human target). Stamp failures
+ *  are non-fatal (`anchorLabelError`, loud) and attempt no comment;
+ *  comment failures are non-fatal (`anchorCommentError` — the stamp
+ *  holds); a FAILED LABEL PROBE reads as fully-unlabeled and stamps the
+ *  full target WITHOUT commenting (state unknown — the stamp is
+ *  idempotent, a duplicate explanation comment would not be). Probe/target
+ *  helpers are inner functions (single caller — module-size ratchet); the
+ *  exported surface is unchanged. */
+function stampAnchor(cfg, io, key, filedIssue, fixability) {
+    /** The anchor label probe: {names, failed} — the FULL name list, the
+     *  ensure-target-set diff needs it. A throwing io.fetchAnchorLabels is
+     *  loud, never fatal — fail open to a full re-stamp (re-adding a label
+     *  is a server-side no-op). */
     function probeAnchorLabels(cfg, io, anchorNumber) {
         try {
             var labels = io.fetchAnchorLabels ? io.fetchAnchorLabels(cfg, anchorNumber) : [];
-            return { labeled: Array.isArray(labels) &&
-                labels.indexOf(LABEL_AGENT_SKIP) !== -1, failed: false };
+            return { names: Array.isArray(labels) ? labels : [], failed: false };
         } catch (eProbe) {
             console.error('token-burn: anchor label probe failed for #' + anchorNumber +
                 ' (' + eProbe + ') — stamping without comment (label state unknown)');
-            return { labeled: false, failed: true };
+            return { names: [], failed: true };
         }
+    }
+
+    /** The class's target label set (conservative human default when the
+     *  classifier verdict is missing — the fuller set stamps needs-human,
+     *  never silently drops it). */
+    function targetLabelsFor(fixability) {
+        return fixability && fixability.klass === 'separable'
+            ? [LABEL_AGENT_SKIP]
+            : [LABEL_AGENT_SKIP, LABEL_NEEDS_HUMAN];
+    }
+
+    /** target − present (order kept; ONE labelAnchor call carries the set). */
+    function missingLabelsOf(target, present) {
+        var missing = [];
+        for (var i = 0; i < target.length; i++) {
+            if (present.indexOf(target[i]) === -1) missing.push(target[i]);
+        }
+        return missing;
+    }
+
+    /** needs-human drift-heal: a successful probe, the agent:skip gate
+     *  present, nothing missing but needs-human (quiet add — no comment;
+     *  the anchor already carries the leg gate). */
+    function isNeedsHumanDriftHeal(probe, missing) {
+        return probe.failed === false &&
+            missing.length === 1 && missing[0] === LABEL_NEEDS_HUMAN;
     }
 
     var anchorNumber = anchorNumberFromKey(key);
     if (anchorNumber === null) {
         return { anchorNumber: null, anchorLabeled: false, anchorAlreadyLabeled: false,
-            anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
-            anchorNote: 'key has no gh-N/pr-N anchor ticket' };
+            anchorLabels: [], anchorLabelError: null, anchorCommentError: null,
+            anchorHealed: false, anchorNote: 'key has no gh-N/pr-N anchor ticket' };
     }
     if (cfg.labelAnchor === false) {
         return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: false,
-            anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
-            anchorNote: null };
+            anchorLabels: [], anchorLabelError: null, anchorCommentError: null,
+            anchorHealed: false, anchorNote: null };
     }
     var probe = probeAnchorLabels(cfg, io, anchorNumber);
-    if (probe.labeled) {
+    var missing = missingLabelsOf(targetLabelsFor(fixability), probe.names);
+    if (missing.length === 0) {
         return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: true,
-            anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
-            anchorNote: 'already labeled' };
+            anchorLabels: [], anchorLabelError: null, anchorCommentError: null,
+            anchorHealed: false, anchorNote: 'already labeled' };
     }
+    var driftHeal = isNeedsHumanDriftHeal(probe, missing);
     try {
         if (io.labelAnchor) {
-            io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
+            io.labelAnchor(cfg, anchorNumber, missing);
         }
     } catch (eAnchor) {
         var anchorLabelError = String(eAnchor);
-        console.error('token-burn: agent:skip on anchor #' + anchorNumber +
-            ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
-        return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: false,
-            anchorLabelError: anchorLabelError, anchorCommentError: null, anchorHealed: false,
-            anchorNote: null };
+        console.error('token-burn: anchor labels ' + missing.join('+') + ' on #' +
+            anchorNumber + ' failed (' + eAnchor +
+            ') — the gate may keep arming until a human stamps it');
+        return { anchorNumber: anchorNumber, anchorLabeled: false,
+            anchorAlreadyLabeled: driftHeal, anchorLabels: [],
+            anchorLabelError: anchorLabelError, anchorCommentError: null,
+            anchorHealed: false, anchorNote: null };
+    }
+    if (driftHeal) {
+        return { anchorNumber: anchorNumber, anchorLabeled: true, anchorAlreadyLabeled: true,
+            anchorLabels: missing, anchorLabelError: null, anchorCommentError: null,
+            anchorHealed: false, anchorNote: 'needs-human drift-healed' };
     }
     var anchorCommentError = probe.failed
         ? null
-        : postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue);
+        : postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue, fixability);
     return { anchorNumber: anchorNumber, anchorLabeled: true, anchorAlreadyLabeled: false,
-        anchorLabelError: null, anchorCommentError: anchorCommentError, anchorHealed: true,
+        anchorLabels: missing, anchorLabelError: null,
+        anchorCommentError: anchorCommentError, anchorHealed: true,
         anchorNote: null };
 }
 
 /** The ONE explanation comment for a fresh stamp; never throws (a failure
- *  is the caller's `anchorCommentError`, the stamp itself holds). The body
- *  builders are inner functions (single caller — module-size ratchet). */
-function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
-    /** The comment body: the stamp callout, the reason line (top strike
+ *  is the caller's `anchorCommentError`, the stamp itself holds). The
+ *  callout names the ACTUAL set the anchor now carries (separable:
+ *  `agent:skip` alone — health observer queue; human: `agent:skip +
+ *  needs-human` — human triage required) and the resume instruction
+ *  follows the class (the observer works separable burns off the reaction
+ *  issue). The body builders are inner functions (single caller —
+ *  module-size ratchet). */
+function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue, fixability) {
+    /** The comment body: the class callout, the reason line (top strike
      *  predicate + leg), the reaction-issue link (GitHub auto-crosslinks
-     *  it), and the human resume instruction. No @mentions, no `Closes`. */
-    function buildAnchorCommentBody(cfg, key, filedIssue) {
+     *  it), and the remove-label resume instruction. No @mentions, no
+     *  `Closes`. */
+    function buildAnchorCommentBody(cfg, key, filedIssue, fixability) {
+        var separable = !!(fixability && fixability.klass === 'separable');
         var reason = anchorReasonFromIssue(cfg, filedIssue);
         var lines = [];
-        lines.push('**agent:skip** stamped by the token-burn defender');
+        lines.push(separable
+            ? '**agent:skip** stamped by the token-burn defender (separately ' +
+                'fixable — health observer queue)'
+            : '**agent:skip + needs-human** stamped by the token-burn defender ' +
+                '(human triage required)');
         lines.push('');
         lines.push('Reason: ' + (reason
             ? reason.predicate + ' ' + reason.leg + ': ' + reason.gloss +
@@ -438,7 +543,11 @@ function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
             lines.push('Reaction issue: #' + filedIssue.number + ' — triage there.');
         }
         lines.push('');
-        lines.push('A human must triage this ticket: fix the producer defect or verify the ' +
+        lines.push(separable
+            ? 'This burn is separately fixable: the health-observer queue picks the fix ' +
+                'up from the reaction issue, and removing `agent:skip` from THIS ticket ' +
+                'resumes the factory legs. The defender never removes labels.'
+            : 'A human must triage this ticket: fix the producer defect or verify the ' +
             'landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. ' +
             'The defender never removes it.');
         return lines.join('\n');
@@ -485,7 +594,7 @@ function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
     if (!io.commentAnchor) return null;
     try {
         var posted = io.commentAnchor(cfg, anchorNumber,
-            buildAnchorCommentBody(cfg, key, filedIssue));
+            buildAnchorCommentBody(cfg, key, filedIssue, fixability));
         if (posted && posted.error) {
             console.error('token-burn: anchor comment on #' + anchorNumber +
                 ' failed (' + posted.error + ') — the agent:skip stamp holds');
@@ -524,17 +633,20 @@ function planDryRun(result, key, primary, title, labels) {
  *  standing burn's anchor is stamped on the next tick even though no new
  *  issue is created. `anchorHealed` is true when THIS tick stamped a
  *  previously-unstamped anchor. */
-function recordDuplicate(result, key, primary, dup, anchor) {
+function recordDuplicate(result, key, primary, dup, anchor, fixability) {
     result.duplicates.push(record('duplicate', key, primary, {
         existingIssue: dup.issue.number !== undefined && dup.issue.number !== null
             ? dup.issue.number : null,
         existingTitle: dup.issue.title || null,
         matchedBy: dup.via,
+        fixability: fixability || null,
         anchorNumber: anchor.anchorNumber,
         anchorAlreadyLabeled: anchor.anchorAlreadyLabeled,
         anchorHealed: anchor.anchorHealed,
+        anchorLabels: anchor.anchorLabels || [],
         anchorLabelError: anchor.anchorLabelError,
-        anchorCommentError: anchor.anchorCommentError
+        anchorCommentError: anchor.anchorCommentError,
+        anchorNote: anchor.anchorNote || null
     }));
     return true;
 }
@@ -563,14 +675,17 @@ function recordCreateFailure(result, key, primary, title, createError) {
     return true;
 }
 
-function recordFiled(result, key, primary, title, created, anchor) {
+function recordFiled(result, key, primary, title, created, anchor, fixability) {
     result.filed.push(record('filed', key, primary, {
         title: title,
         issueNumber: created.number !== undefined && created.number !== null ? created.number : null,
         url: created.url || null,
+        fixability: fixability || null,
         anchorNumber: anchor.anchorNumber,
         anchorLabeled: anchor.anchorLabeled,
         anchorAlreadyLabeled: anchor.anchorAlreadyLabeled,
+        anchorLabels: anchor.anchorLabels || [],
+        anchorHealed: anchor.anchorHealed,
         anchorLabelError: anchor.anchorLabelError,
         anchorCommentError: anchor.anchorCommentError,
         anchorNote: anchor.anchorNote || null
@@ -585,16 +700,18 @@ function recordFiled(result, key, primary, title, created, anchor) {
  * duplicate-heal path and the fresh-filing path. */
 function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
     /** The heal path (2026-12-08): a standing burn with an open reaction
-     *  issue still gets its anchor ensured — probe → stamp → comment —
-     *  with the EXISTING issue as the link target. */
-    function healDuplicateAnchor(result, cfg, io, key, primary, dup) {
+     *  issue still gets its anchor ensured — probe → ensure-target-set →
+     *  comment (fresh stamps only) — with the EXISTING issue as the link
+     *  target. */
+    function healDuplicateAnchor(result, cfg, io, key, primary, dup, fixability) {
         return recordDuplicate(result, key, primary, dup,
-            stampAnchor(cfg, io, key, dup.issue));
+            stampAnchor(cfg, io, key, dup.issue, fixability), fixability);
     }
 
     /** The fresh-filing tail: ci-heal suppression check, create, anchor
      *  ensure, filed record. */
-    function fileFreshReaction(result, cfg, io, key, primary, title, body, labels) {
+    function fileFreshReaction(result, cfg, io, key, primary, title, body, labels,
+                               fixability) {
         var wf = suppressedByCiHeal(io, cfg, keyStrikes);
         if (wf) return recordSuppressedCiHeal(result, key, primary, wf);
 
@@ -607,8 +724,9 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
             number: attempt.created.number,
             url: attempt.created.url || null,
             title: title
-        });
-        return recordFiled(result, key, primary, title, attempt.created, anchor);
+        }, fixability);
+        return recordFiled(result, key, primary, title, attempt.created, anchor,
+            fixability);
     }
 
     var filing = classifyStrikes(result, cfg, key, keyStrikes);
@@ -620,16 +738,21 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
     // above. Behavior is identical when observeOnly is empty.
     var primary = primaryStrike(filing);
 
+    // The fixability verdict is computed BEFORE filing, from the SAME record
+    // the title is built from (spec: one classifier input, two consumers —
+    // the reaction-issue label set and the anchor target set).
+    var fixability = fixabilityForStrike(cfg, primary);
     var title = buildTitle(primary, cfg);
     var body = buildBody(filing, cfg);
-    var labels = buildLabels(primary);
+    var labels = buildLabels(primary, fixability);
 
     if (cfg && cfg.dryRun === true) return planDryRun(result, key, primary, title, labels);
 
     var dup = findDuplicate(io, cfg, key, title, keyStrikes);
-    if (dup) return healDuplicateAnchor(result, cfg, io, key, primary, dup);
+    if (dup) return healDuplicateAnchor(result, cfg, io, key, primary, dup, fixability);
 
-    return fileFreshReaction(result, cfg, io, key, primary, title, body, labels);
+    return fileFreshReaction(result, cfg, io, key, primary, title, body, labels,
+        fixability);
 }
 
 function fileIssues(strikes, cfg, io, nowMs) {
@@ -663,6 +786,7 @@ if (typeof module !== 'undefined' && module.exports) {
         REASONS: REASONS,
         PREDICATE_ORDER: PREDICATE_ORDER,
         primaryStrike: primaryStrike,
+        fixabilityForStrike: fixabilityForStrike,
         buildTitle: buildTitle,
         buildLabels: buildLabels,
         buildBody: buildBody,
