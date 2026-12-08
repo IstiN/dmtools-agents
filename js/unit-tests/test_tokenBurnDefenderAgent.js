@@ -1093,10 +1093,13 @@ suite('tokenBurnIo — bridge payload normalization', function() {
                 assert.equal(args.workspace, 'acme');
                 assert.equal(args.repository, 'acme-org');
                 assert.equal(args.issueNumber, 154);
-                return { state: 'open', labels: [{ name: 'agent:skip' }, 'needs-human'] };
+                return { state: 'open',
+                    labels: [{ name: 'agent:skip' }, 'needs-human', null, {}] };
             }
         });
-        assert.deepEqual(io.fetchAnchorLabels(cfg(), 154), ['agent:skip', 'needs-human']);
+        assert.deepEqual(io.fetchAnchorLabels(cfg(), 154),
+            ['agent:skip', 'needs-human', '', ''],
+            'REST shapes normalize to names; junk entries degrade to ""');
     });
 
     test('fetchAnchorLabels fails open to [] (miss / junk / unmocked bridge)', function() {
@@ -1132,6 +1135,16 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         var posted = io.commentAnchor(cfg(), 154, 'body');
         assert.equal(posted.via, 'github_add_issue_comment');
         assert.equal(posted.error, null);
+    });
+
+    test('commentAnchor uses the LAST candidate when only it exists', function() {
+        var captured = null;
+        var io = ioWith({
+            github_add_pr_comment: function (args) { captured = args; return null; }
+        });
+        var posted = io.commentAnchor(cfg(), 154, 'body');
+        assert.equal(posted.via, 'github_add_pr_comment');
+        assert.equal(captured.pullRequestId, '154');
     });
 
     test('commentAnchor with no available bridge records the error, never throws', function() {

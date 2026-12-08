@@ -359,8 +359,27 @@ function suppressedByCiHeal(io, cfg, keyStrikes) {
  *  (the fresh creation, or the existing duplicate — standing burns heal on
  *  the next tick through the duplicate path). Stamp failures are non-fatal
  *  (`anchorLabelError`, loud) and attempt no comment; comment failures are
- *  non-fatal (`anchorCommentError` — the stamp holds). */
+ *  non-fatal (`anchorCommentError` — the stamp holds); a FAILED LABEL PROBE
+ *  stamps WITHOUT commenting (state unknown — the stamp is idempotent, a
+ *  duplicate explanation comment would not be). Probe/stamp/comment helpers
+ *  are inner functions (single caller — module-size ratchet); the exported
+ *  surface is unchanged. */
 function stampAnchor(cfg, io, key, filedIssue) {
+    /** The `agent:skip` label probe: {labeled, failed}. A throwing
+     *  io.fetchAnchorLabels is loud, never fatal — fail open to a re-stamp
+     *  (re-adding the label is a server-side no-op). */
+    function probeAnchorLabels(cfg, io, anchorNumber) {
+        try {
+            var labels = io.fetchAnchorLabels ? io.fetchAnchorLabels(cfg, anchorNumber) : [];
+            return { labeled: Array.isArray(labels) &&
+                labels.indexOf(LABEL_AGENT_SKIP) !== -1, failed: false };
+        } catch (eProbe) {
+            console.error('token-burn: anchor label probe failed for #' + anchorNumber +
+                ' (' + eProbe + ') — stamping without comment (label state unknown)');
+            return { labeled: false, failed: true };
+        }
+    }
+
     var anchorNumber = anchorNumberFromKey(key);
     if (anchorNumber === null) {
         return { anchorNumber: null, anchorLabeled: false, anchorAlreadyLabeled: false,
@@ -372,16 +391,8 @@ function stampAnchor(cfg, io, key, filedIssue) {
             anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
             anchorNote: null };
     }
-    var alreadyLabeled = false;
-    try {
-        alreadyLabeled = anchorHasSkipLabel(io, cfg, anchorNumber);
-    } catch (eProbe) {
-        // Fail open: a re-stamp is idempotent downstream; a transient read
-        // error must never leave the gate unstamped.
-        console.error('token-burn: anchor label probe failed for #' + anchorNumber +
-            ' (' + eProbe + ') — proceeding to stamp');
-    }
-    if (alreadyLabeled) {
+    var probe = probeAnchorLabels(cfg, io, anchorNumber);
+    if (probe.labeled) {
         return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: true,
             anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
             anchorNote: 'already labeled' };
@@ -398,26 +409,68 @@ function stampAnchor(cfg, io, key, filedIssue) {
             anchorLabelError: anchorLabelError, anchorCommentError: null, anchorHealed: false,
             anchorNote: null };
     }
-    var anchorCommentError = postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue);
+    var anchorCommentError = probe.failed
+        ? null
+        : postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue);
     return { anchorNumber: anchorNumber, anchorLabeled: true, anchorAlreadyLabeled: false,
         anchorLabelError: null, anchorCommentError: anchorCommentError, anchorHealed: true,
         anchorNote: null };
 }
 
-/** True when the anchor's current labels already carry `agent:skip`
- *  (probe via io.fetchAnchorLabels; absent bridge reads as unlabeled). */
-function anchorHasSkipLabel(io, cfg, anchorNumber) {
-    var labels = io.fetchAnchorLabels ? io.fetchAnchorLabels(cfg, anchorNumber) : [];
-    return Array.isArray(labels) && labels.indexOf(LABEL_AGENT_SKIP) !== -1;
-}
-
 /** The ONE explanation comment for a fresh stamp; never throws (a failure
- *  is the caller's `anchorCommentError`, the stamp itself holds). */
+ *  is the caller's `anchorCommentError`, the stamp itself holds). The body
+ *  builders are inner functions (single caller — module-size ratchet). */
 function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
+    /** The comment body: the stamp callout, the reason line (top strike
+     *  predicate + leg), the reaction-issue link (GitHub auto-crosslinks
+     *  it), and the human resume instruction. No @mentions, no `Closes`. */
+    function buildAnchorCommentBody(cfg, key, filedIssue) {
+        var reason = anchorReasonFromIssue(cfg, filedIssue);
+        var lines = [];
+        lines.push('**agent:skip** stamped by the token-burn defender');
+        lines.push('');
+        lines.push('Reason: ' + (reason
+            ? reason.predicate + ' ' + reason.leg + ': ' + reason.gloss +
+                ' — tokens burned, result never lands'
+            : 'token-burn strike on `' + key + '` — see the linked reaction issue'));
+        if (filedIssue && filedIssue.number !== undefined && filedIssue.number !== null) {
+            lines.push('');
+            lines.push('Reaction issue: #' + filedIssue.number + ' — triage there.');
+        }
+        lines.push('');
+        lines.push('A human must triage this ticket: fix the producer defect or verify the ' +
+            'landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. ' +
+            'The defender never removes it.');
+        return lines.join('\n');
+    }
+
+    /** The strike reason out of the filed issue's TITLE (both the fresh
+     *  creation and the duplicate were titled by buildTitle from the primary
+     *  strike): `[<prefix>] <key> <leg>: <gloss> (needs-human)`. The
+     *  predicate code is recovered by reverse REASONS lookup of the gloss;
+     *  null when the title does not parse (hand-built fixtures, prefix
+     *  drift). */
+    function anchorReasonFromIssue(cfg, filedIssue) {
+        var title = filedIssue && filedIssue.title ? String(filedIssue.title) : '';
+        var prefix = String((cfg && cfg.titlePrefix) || DEFAULT_TITLE_PREFIX);
+        var text = title.indexOf(prefix) === 0 ? title.slice(prefix.length).trim() : title.trim();
+        var m = /^(?:gh|pr)-\d+\s+(.+?)\s*:\s*(.+?)\s+\(needs-human\)$/.exec(text);
+        if (!m) return null;
+        var gloss = m[2];
+        var predicate = gloss;
+        for (var p in REASONS) {
+            if (REASONS.hasOwnProperty(p) && REASONS[p] === gloss) {
+                predicate = p;
+                break;
+            }
+        }
+        return { predicate: predicate, leg: m[1], gloss: gloss };
+    }
+
     if (!io.commentAnchor) return null;
-    var body = buildAnchorCommentBody(cfg, key, filedIssue);
     try {
-        var posted = io.commentAnchor(cfg, anchorNumber, body);
+        var posted = io.commentAnchor(cfg, anchorNumber,
+            buildAnchorCommentBody(cfg, key, filedIssue));
         if (posted && posted.error) {
             console.error('token-burn: anchor comment on #' + anchorNumber +
                 ' failed (' + posted.error + ') — the agent:skip stamp holds');
@@ -429,51 +482,6 @@ function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
             ' failed (' + eComment + ') — the agent:skip stamp holds');
         return String(eComment);
     }
-}
-
-/** The strike reason out of the filed issue's TITLE (both the fresh
- *  creation and the duplicate were titled by buildTitle from the primary
- *  strike): `[<prefix>] <key> <leg>: <gloss> (needs-human)`. The predicate
- *  code is recovered by reverse REASONS lookup of the gloss; null when the
- *  title does not parse (hand-built fixtures, prefix drift). */
-function anchorReasonFromIssue(cfg, filedIssue) {
-    var title = filedIssue && filedIssue.title ? String(filedIssue.title) : '';
-    var prefix = String((cfg && cfg.titlePrefix) || DEFAULT_TITLE_PREFIX);
-    var text = title.indexOf(prefix) === 0 ? title.slice(prefix.length).trim() : title.trim();
-    var m = /^(?:gh|pr)-\d+\s+(.+?)\s*:\s*(.+?)\s+\(needs-human\)$/.exec(text);
-    if (!m) return null;
-    var gloss = m[2];
-    var predicate = gloss;
-    for (var p in REASONS) {
-        if (REASONS.hasOwnProperty(p) && REASONS[p] === gloss) {
-            predicate = p;
-            break;
-        }
-    }
-    return { predicate: predicate, leg: m[1], gloss: gloss };
-}
-
-/** The comment body: the stamp callout, the reason line (top strike
- *  predicate + leg), the reaction-issue link (GitHub auto-crosslinks it),
- *  and the human resume instruction. No @mentions, no `Closes`. */
-function buildAnchorCommentBody(cfg, key, filedIssue) {
-    var reason = anchorReasonFromIssue(cfg, filedIssue);
-    var lines = [];
-    lines.push('**agent:skip** stamped by the token-burn defender');
-    lines.push('');
-    lines.push('Reason: ' + (reason
-        ? reason.predicate + ' ' + reason.leg + ': ' + reason.gloss +
-            ' — tokens burned, result never lands'
-        : 'token-burn strike on `' + key + '` — see the linked reaction issue'));
-    if (filedIssue && filedIssue.number !== undefined && filedIssue.number !== null) {
-        lines.push('');
-        lines.push('Reaction issue: #' + filedIssue.number + ' — triage there.');
-    }
-    lines.push('');
-    lines.push('A human must triage this ticket: fix the producer defect or verify the ' +
-        'landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. ' +
-        'The defender never removes it.');
-    return lines.join('\n');
 }
 
 /** Strikes split by the observe-only knob: fileable list into `filing`,

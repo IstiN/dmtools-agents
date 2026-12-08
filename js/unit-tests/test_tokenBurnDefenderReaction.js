@@ -590,6 +590,70 @@ suite('tokenBurnReaction — anchor skip stamp + explanation comment (2026-12-08
         assert.deepEqual(h.calls.creates, []);
     });
 
+    test('a THROWING label probe stamps WITHOUT commenting (label state unknown)', function() {
+        var capturedErrors = [];
+        var origError = console.error;
+        console.error = function () {
+            capturedErrors.push(Array.prototype.slice.call(arguments).join(' '));
+        };
+        var h = ioOf({});
+        h.io.fetchAnchorLabels = function () {
+            h.calls.labelProbes.push(154);
+            throw new Error('acme probe down');
+        };
+        var result;
+        try {
+            result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        } finally {
+            console.error = origError;
+        }
+        assert.equal(result.filed.length, 1);
+        assert.deepEqual(h.calls.labelProbes, [154], 'the probe ran');
+        assert.deepEqual(h.calls.anchors, [{ number: 154, labels: ['agent:skip'] }],
+            'the idempotent stamp still lands (fail open)');
+        assert.deepEqual(h.calls.comments, [], 'NO comment while the label state is unknown');
+        assert.equal(result.filed[0].anchorLabeled, true);
+        assert.equal(result.filed[0].anchorCommentError, null);
+        assert.ok(capturedErrors.length > 0, 'the probe failure is LOUD');
+        assert.contains(capturedErrors.join('\n'), 'anchor label probe failed');
+    });
+
+    test('an io WITHOUT the new bridges still stamps (older adapter shape)', function() {
+        var h = ioOf({}, null, { fetchAnchorLabels: undefined, commentAnchor: undefined });
+        var result = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(result.filed.length, 1);
+        assert.deepEqual(h.calls.anchors, [{ number: 154, labels: ['agent:skip'] }],
+            'an absent probe bridge reads as unlabeled — stamp proceeds');
+        assert.deepEqual(h.calls.comments, []);
+        assert.equal(result.filed[0].anchorCommentError, null,
+            'an absent comment bridge is a no-op, not an error');
+    });
+
+    test('io-shape guard variants stay non-fatal (junk probe, null comment, no label bridge)', function() {
+        // a NON-ARRAY probe result reads as unlabeled: stamp + comment proceed
+        var h1 = ioOf({}, null, { fetchAnchorLabels: function () { return 'garbage'; } });
+        var r1 = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h1.io, NOW);
+        assert.deepEqual(h1.calls.anchors, [{ number: 154, labels: ['agent:skip'] }]);
+        assert.equal(h1.calls.comments.length, 1);
+        assert.equal(r1.filed[0].anchorAlreadyLabeled, false);
+        // a comment bridge returning null (no via/error shape) is a success
+        var h2 = ioOf({});
+        h2.io.commentAnchor = function (cfg, n, body) {
+            h2.calls.comments.push({ number: n, body: body });
+            return null;
+        };
+        var r2 = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h2.io, NOW);
+        assert.equal(r2.filed[0].anchorCommentError, null);
+        assert.deepEqual(h2.calls.comments.length, 1);
+        // an io without labelAnchor: the guard skips the call, the routine succeeds
+        var h3 = ioOf({}, null, { labelAnchor: undefined });
+        var r3 = reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h3.io, NOW);
+        assert.equal(r3.filed.length, 1);
+        assert.deepEqual(h3.calls.anchors, [], 'no labelAnchor bridge → no stamp call');
+        assert.equal(r3.filed[0].anchorLabeled, true);
+        assert.equal(h3.calls.comments.length, 1);
+    });
+
     test('labelAnchor:false + garbage key still resolves anchorNumber null (note recorded)', function() {
         var h = ioOf({});
         var result = reaction.fileIssues([strike('weird-9', 'P1', 'dev')], cfgOf({}), h.io, NOW);
