@@ -23,15 +23,20 @@ function searchClosedIssuesByLabel(cfg, label) {
 }
 
 function collectTbLabels(key, keyStrikes) {
-    var labels = ['tb:' + key];
-    for (var s = 0; s < keyStrikes.length; s++) {
-        var keys = (keyStrikes[s] && keyStrikes[s].sourceKeys) || [];
-        for (var k = 0; k < keys.length; k++) {
-            var label = 'tb:' + keys[k];
-            if (labels.indexOf(label) === -1) labels.push(label);
+    var seen = {};
+    var out = [];
+    function add(raw) {
+        var label = 'tb:' + raw;
+        if (!seen[label]) {
+            seen[label] = true;
+            out.push(label);
         }
     }
-    return labels;
+    add(key);
+    keyStrikes.forEach(function (st) {
+        ((st && st.sourceKeys) || []).forEach(add);
+    });
+    return out;
 }
 
 function queryClosedIssues(io, cfg, label) {
@@ -45,9 +50,7 @@ function queryClosedIssues(io, cfg, label) {
     return [];
 }
 
-function parseIssueClosedMs(item) {
-    if (!item) return null;
-    var raw = item.closed_at || item.closedAt || item.updated_at || item.updatedAt;
+function parseIsoMs(raw) {
     var ms = raw ? Date.parse(raw) : NaN;
     return isNaN(ms) ? null : ms;
 }
@@ -58,32 +61,23 @@ function maxTimestampMs(current, candidate) {
 }
 
 function latestClosedAtMs(io, cfg, key, keyStrikes) {
-    var labels = collectTbLabels(key, keyStrikes);
     var latest = null;
-    for (var i = 0; i < labels.length; i++) {
-        var closed = queryClosedIssues(io, cfg, labels[i]);
-        for (var j = 0; j < closed.length; j++) {
-            latest = maxTimestampMs(latest, parseIssueClosedMs(closed[j]));
-        }
-    }
+    collectTbLabels(key, keyStrikes).forEach(function (label) {
+        queryClosedIssues(io, cfg, label).forEach(function (item) {
+            var raw = item && (item.closed_at || item.closedAt || item.updated_at || item.updatedAt);
+            latest = maxTimestampMs(latest, parseIsoMs(raw));
+        });
+    });
     return latest;
-}
-
-function parseRunEndedMs(run) {
-    if (!run) return null;
-    var raw = run.endedAt || run.startedAt;
-    var ms = raw ? Date.parse(raw) : NaN;
-    return isNaN(ms) ? null : ms;
 }
 
 function latestStrikeRunMs(filing) {
     var latest = null;
-    for (var s = 0; s < filing.length; s++) {
-        var runs = (filing[s] && filing[s].runs) || [];
-        for (var r = 0; r < runs.length; r++) {
-            latest = maxTimestampMs(latest, parseRunEndedMs(runs[r]));
-        }
-    }
+    filing.forEach(function (st) {
+        ((st && st.runs) || []).forEach(function (run) {
+            latest = maxTimestampMs(latest, parseIsoMs(run && (run.endedAt || run.startedAt)));
+        });
+    });
     return latest;
 }
 
