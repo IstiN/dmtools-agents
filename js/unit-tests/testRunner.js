@@ -266,6 +266,11 @@ var REAL_COMMON_MODULES = {
     // pure end-to-end: reworkLoopGuard → machineAuthor + reviewVerdicts —
     // both already resolved for real here.
     reworkLoopGuard: 'js/common/reworkLoopGuard.js',
+    // gh-1588 defender v2: tokenBurnReaction hoisted a sibling require on
+    // tokenBurnFixability (the two-class classifier, extracted for the
+    // module-size ratchet). The chain is pure: tokenBurnFixability has no
+    // requires of its own — suites resolve it for real.
+    tokenBurnFixability: 'js/common/tokenBurnFixability.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
     runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the

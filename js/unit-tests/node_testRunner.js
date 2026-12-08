@@ -232,6 +232,11 @@ var REAL_COMMON_MODULES = {
     // mapping (same failure class as pr #1514's probeCache: a testRunner.js
     // -only entry left the node mirror with ~1300 'module not found' reds).
     reworkLoopGuard: 'js/common/reworkLoopGuard.js',
+    // gh-1588 defender v2: tokenBurnReaction hoisted a sibling require on
+    // tokenBurnFixability (the two-class classifier, extracted for the
+    // module-size ratchet). Pure chain — mirror of the testRunner.js entry
+    // (same failure class the comment above warns about).
+    tokenBurnFixability: 'js/common/tokenBurnFixability.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
     runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the
