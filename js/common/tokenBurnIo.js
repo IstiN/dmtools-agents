@@ -349,12 +349,13 @@ function parseCommitList(parsed, branch) {
     return commits;
 }
 
-// ── reaction io (dedup search + creation) ────────────────────────────────────
+// ── reaction io (dedup search + creation + anchor ensure) ────────────────────
 // Arg-naming split (live-tick fix): the READ bridges above tolerate
 // `workspace`/`repository` and stay as-is; the WRITE bridges below
-// (github_create_issue / github_add_labels) validate `owner`/`repo` and
-// MUST NOT be renamed back. No other write bridge is used (no
-// add-issue-comment, no label ensure beyond add_labels).
+// (github_create_issue / github_add_labels / issue-comment candidates)
+// validate `owner`/`repo` and MUST NOT be renamed back. Write bridges:
+// createIssue, labelAnchor, commentAnchor (no assignee anywhere — the
+// reaction files deliberately unassigned issues).
 
 /** Open issues carrying one label — the tb:/wf: dedup probe. */
 function searchOpenIssuesByLabel(cfg, label) {
@@ -457,6 +458,59 @@ function labelAnchor(cfg, anchorNumber, labels) {
         number: anchorNumber,
         labels: labels
     });
+}
+
+/** The anchor ticket's current LABEL NAMES (2026-12-08 ensure-anchor probe):
+ *  the reaction skips the stamp when `agent:skip` is already present
+ *  (tick idempotent). Read bridge — github_get_issue (workspace/repository
+ *  naming tolerated); fails open to [] so a transient read error never
+ *  blocks the stamp (re-adding the label is idempotent). REST payloads mix
+ *  label shapes ({name} objects and plain strings) — normalized to names
+ *  (tokenBurnLandingEvidence labelNames parity). */
+function fetchAnchorLabels(cfg, number) {
+    var labels = fetchIssueLabels(cfg, number);
+    var names = [];
+    for (var i = 0; i < labels.length; i++) {
+        var label = labels[i];
+        names.push(typeof label === 'string' ? label : String((label && label.name) || ''));
+    }
+    return names;
+}
+
+/** The comment-candidate args (OWNER/REPO naming — write bridges validate
+ *  owner/repo; pullRequestId is the bridge's ticket arg, ciAnalystPost
+ *  commentArgs parity: it posts onto issue numbers the same way). */
+function commentArgs(cfg, number, body) {
+    return {
+        owner: repoOwner(cfg),
+        repo: repoName(cfg),
+        pullRequestId: String(number),
+        body: String(body)
+    };
+}
+
+/** Comment the ANCHOR ticket once per fresh `agent:skip` stamp (2026-12-08):
+ *  the explanation block linking the reaction issue, with the reason and
+ *  the human resume instruction. Candidates tried in order (ciAnalystPost
+ *  postIssueComment parity); returns {via, error} — exactly one is set —
+ *  and never throws (a failed comment is non-fatal: the stamp holds). */
+function commentAnchor(cfg, number, body) {
+    var candidates = [];
+    if (typeof github_create_comment === 'function') candidates.push(['github_create_comment', github_create_comment]);
+    if (typeof github_add_issue_comment === 'function') candidates.push(['github_add_issue_comment', github_add_issue_comment]);
+    if (typeof github_add_pr_comment === 'function') candidates.push(['github_add_pr_comment', github_add_pr_comment]);
+    var lastError = null;
+    for (var cand = 0; cand < candidates.length; cand++) {
+        try {
+            candidates[cand][1](commentArgs(cfg, number, body));
+            return { via: candidates[cand][0], error: null };
+        } catch (candErr) {
+            lastError = candidates[cand][0] + ': ' + candErr;
+            console.error('token-burn: anchor comment via ' + candidates[cand][0] +
+                ' failed (' + candErr + ') — trying next candidate');
+        }
+    }
+    return { via: null, error: lastError || 'no issue-comment bridge available' };
 }
 
 // ── evidence orchestration ───────────────────────────────────────────────────
@@ -588,6 +642,8 @@ function defaultIo() {
         searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
         labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
+        fetchAnchorLabels: function (cfg, n) { return fetchAnchorLabels(cfg, n); },
+        commentAnchor: function (cfg, n, body) { return commentAnchor(cfg, n, body); },
         gatherEvidence: function (cfg, keyList, prIndex) { return gatherEvidence(cfg, keyList, prIndex); }
     };
 }
@@ -609,6 +665,8 @@ if (typeof module !== 'undefined' && module.exports) {
         searchOpenIssuesByTitle: searchOpenIssuesByTitle,
         createIssue: createIssue,
         labelAnchor: labelAnchor,
+        fetchAnchorLabels: fetchAnchorLabels,
+        commentAnchor: commentAnchor,
         gatherEvidence: gatherEvidence,
         prHeadRefOf: prHeadRefOf
     };

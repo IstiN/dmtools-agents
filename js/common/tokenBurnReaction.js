@@ -23,15 +23,26 @@
  *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
  *     is ci-heal's (FP guard 'ci-heal-owned reds');
  *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
- *   - anchor labeling (fix round 5, D5-adjusted): stamping
- *     `agent:skip` on the FILED issue alone does not stop the factory's
- *     leg gate, which reads the ANCHOR ISSUE's labels — so a successful
- *     filing also stamps `agent:skip` on the family's anchor issue (gh-N).
- *     A standalone pr-M entity has NO issue to stamp → the stamp is skipped
- *     and the skip is recorded in the verdict (`anchorNote`). Gated by
- *     `labelAnchor` (default true); observeOnly-only entities file nothing
- *     and thus label nothing; dryRun touches neither surface; a failed
- *     anchor label is recorded, non-fatal (the reaction issue already exists).
+ *   - anchor labeling (D5, restored 2026-12-08): the ANCHOR ticket is
+ *     stamped `agent:skip` — family gh-N stamps the anchor ISSUE (its
+ *     linked-issue hold covers the member PRs), standalone pr-N stamps the
+ *     PR itself (PRs are issues; labels ride the issues API, and the SM
+ *     engine's PR-side gate — fa #939 `_prSideBlockedLabel` in
+ *     js/sm/sources/githubSource.js — skips an item ENTIRELY while its PR
+ *     carries `agent:skip`, so the PR label IS the leg gate). A successful
+ *     filing AND a duplicate hit (standing burns heal on the next tick)
+ *     run the same ensure-anchor routine: probe the anchor's current
+ *     labels (io.fetchAnchorLabels) — an anchor already carrying
+ *     `agent:skip` is left untouched (no stamp, no comment — tick
+ *     idempotent); a fresh stamp posts ONE explanation comment
+ *     (io.commentAnchor) linking the reaction issue, with the strike
+ *     reason and the human resume instruction (remove the label; the
+ *     defender never removes it). A failed stamp is non-fatal
+ *     (`anchorLabelError`), a failed comment is non-fatal
+ *     (`anchorCommentError` — the stamp holds). Gated by `labelAnchor`
+ *     (default true; false disables stamping AND commenting);
+ *     observeOnly-only entities file nothing and thus label nothing;
+ *     dryRun touches no surface at all.
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
  *
@@ -39,8 +50,10 @@
  * shape): { searchOpenIssuesByLabel(cfg, label) → [issue],
  * searchOpenIssuesByTitle(cfg, title) → [issue],
  * createIssue(cfg, {title, body, labels}) → {number, url},
- * labelAnchor(cfg, anchorNumber, labels) → null }. The dmtools-globals
- * adapter lives in tokenBurnIo.js; tests pass mocks.
+ * labelAnchor(cfg, anchorNumber, labels) → null,
+ * fetchAnchorLabels(cfg, anchorNumber) → [label],
+ * commentAnchor(cfg, anchorNumber, body) → {via, error} }. The
+ * dmtools-globals adapter lives in tokenBurnIo.js; tests pass mocks.
  *
  * GraalJS-compatible: var/plain functions, JSON-safe, no template literals.
  */
@@ -195,13 +208,16 @@ function buildBody(strikes, cfg) {
     return lines.join('\n');
 }
 
-/** Anchor ticket number for a run-name key (D5): ONLY the family anchor
- *  issue 'gh-N' has a ticket to stamp (→ N). A standalone 'pr-M' entity has
- *  no issue of its own — stamping the PR-as-issue would label a pull
- *  request the factory's leg gate does not read — so pr-N → null and the
- *  caller records the skip in the verdict. */
+/** Anchor ticket number for a run-name key (D5, restored 2026-12-08):
+ *  the family anchor 'gh-N' → the anchor ISSUE N (its linked-issue hold
+ *  covers the member PRs), a standalone 'pr-N' → the PR itself (PRs are
+ *  issues — labels ride the issues API — and the SM PR-side gate fa #939
+ *  `_prSideBlockedLabel` in js/sm/sources/githubSource.js skips the item
+ *  ENTIRELY while the PR carries `agent:skip`, so stamping the PR is what
+ *  stops the legs). Anything else → null (the caller records the skip in
+ *  the verdict — never silently). */
 function anchorNumberFromKey(key) {
-    var m = /^gh-(\d+)$/.exec(String(key || ''));
+    var m = /^(?:gh|pr)-(\d+)$/.exec(String(key || ''));
     return m ? parseInt(m[1], 10) : null;
 }
 
@@ -335,33 +351,129 @@ function suppressedByCiHeal(io, cfg, keyStrikes) {
     return wfCoveredLabel(io, cfg);
 }
 
-/** Anchor labeling (fix round 5, D5-adjusted): the factory's leg gate reads
- *  the ANCHOR ISSUE's labels — gh-N stamps `agent:skip` on issue N. A
- *  standalone pr-M entity has no anchor issue (see anchorNumberFromKey):
- *  the stamp is skipped and the skip is noted in the filed record — never
- *  silently. Non-fatal: the reaction issue already exists. */
-function stampAnchor(cfg, io, key) {
+/** Anchor ensure routine (fix round 5; D5 restored 2026-12-08): resolve the
+ *  anchor ticket for the key, skip cleanly when it already carries
+ *  `agent:skip` (tick idempotent — no stamp, no comment), else stamp
+ *  `agent:skip` and post ONE explanation comment linking the reaction
+ *  issue. `filedIssue` is the reaction issue this tick is accountable for
+ *  (the fresh creation, or the existing duplicate — standing burns heal on
+ *  the next tick through the duplicate path). Stamp failures are non-fatal
+ *  (`anchorLabelError`, loud) and attempt no comment; comment failures are
+ *  non-fatal (`anchorCommentError` — the stamp holds). */
+function stampAnchor(cfg, io, key, filedIssue) {
     var anchorNumber = anchorNumberFromKey(key);
-    var anchorLabeled = false;
-    var anchorLabelError = null;
     if (anchorNumber === null) {
-        return { anchorNumber: null, anchorLabeled: false, anchorLabelError: null,
-            anchorNote: 'standalone pr entity: no anchor issue to stamp' };
+        return { anchorNumber: null, anchorLabeled: false, anchorAlreadyLabeled: false,
+            anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
+            anchorNote: 'key has no gh-N/pr-N anchor ticket' };
     }
-    if (cfg.labelAnchor !== false) {
-        try {
-            if (io.labelAnchor) {
-                io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
-            }
-            anchorLabeled = true;
-        } catch (eAnchor) {
-            anchorLabelError = String(eAnchor);
-            console.error('token-burn: agent:skip on anchor #' + anchorNumber +
-                ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
+    if (cfg.labelAnchor === false) {
+        return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: false,
+            anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
+            anchorNote: null };
+    }
+    var alreadyLabeled = false;
+    try {
+        alreadyLabeled = anchorHasSkipLabel(io, cfg, anchorNumber);
+    } catch (eProbe) {
+        // Fail open: a re-stamp is idempotent downstream; a transient read
+        // error must never leave the gate unstamped.
+        console.error('token-burn: anchor label probe failed for #' + anchorNumber +
+            ' (' + eProbe + ') — proceeding to stamp');
+    }
+    if (alreadyLabeled) {
+        return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: true,
+            anchorLabelError: null, anchorCommentError: null, anchorHealed: false,
+            anchorNote: 'already labeled' };
+    }
+    try {
+        if (io.labelAnchor) {
+            io.labelAnchor(cfg, anchorNumber, [LABEL_AGENT_SKIP]);
+        }
+    } catch (eAnchor) {
+        var anchorLabelError = String(eAnchor);
+        console.error('token-burn: agent:skip on anchor #' + anchorNumber +
+            ' failed (' + eAnchor + ') — the gate may keep arming until a human stamps it');
+        return { anchorNumber: anchorNumber, anchorLabeled: false, anchorAlreadyLabeled: false,
+            anchorLabelError: anchorLabelError, anchorCommentError: null, anchorHealed: false,
+            anchorNote: null };
+    }
+    var anchorCommentError = postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue);
+    return { anchorNumber: anchorNumber, anchorLabeled: true, anchorAlreadyLabeled: false,
+        anchorLabelError: null, anchorCommentError: anchorCommentError, anchorHealed: true,
+        anchorNote: null };
+}
+
+/** True when the anchor's current labels already carry `agent:skip`
+ *  (probe via io.fetchAnchorLabels; absent bridge reads as unlabeled). */
+function anchorHasSkipLabel(io, cfg, anchorNumber) {
+    var labels = io.fetchAnchorLabels ? io.fetchAnchorLabels(cfg, anchorNumber) : [];
+    return Array.isArray(labels) && labels.indexOf(LABEL_AGENT_SKIP) !== -1;
+}
+
+/** The ONE explanation comment for a fresh stamp; never throws (a failure
+ *  is the caller's `anchorCommentError`, the stamp itself holds). */
+function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
+    if (!io.commentAnchor) return null;
+    var body = buildAnchorCommentBody(cfg, key, filedIssue);
+    try {
+        var posted = io.commentAnchor(cfg, anchorNumber, body);
+        if (posted && posted.error) {
+            console.error('token-burn: anchor comment on #' + anchorNumber +
+                ' failed (' + posted.error + ') — the agent:skip stamp holds');
+            return String(posted.error);
+        }
+        return null;
+    } catch (eComment) {
+        console.error('token-burn: anchor comment on #' + anchorNumber +
+            ' failed (' + eComment + ') — the agent:skip stamp holds');
+        return String(eComment);
+    }
+}
+
+/** The strike reason out of the filed issue's TITLE (both the fresh
+ *  creation and the duplicate were titled by buildTitle from the primary
+ *  strike): `[<prefix>] <key> <leg>: <gloss> (needs-human)`. The predicate
+ *  code is recovered by reverse REASONS lookup of the gloss; null when the
+ *  title does not parse (hand-built fixtures, prefix drift). */
+function anchorReasonFromIssue(cfg, filedIssue) {
+    var title = filedIssue && filedIssue.title ? String(filedIssue.title) : '';
+    var prefix = String((cfg && cfg.titlePrefix) || DEFAULT_TITLE_PREFIX);
+    var text = title.indexOf(prefix) === 0 ? title.slice(prefix.length).trim() : title.trim();
+    var m = /^(?:gh|pr)-\d+\s+(.+?)\s*:\s*(.+?)\s+\(needs-human\)$/.exec(text);
+    if (!m) return null;
+    var gloss = m[2];
+    var predicate = gloss;
+    for (var p in REASONS) {
+        if (REASONS.hasOwnProperty(p) && REASONS[p] === gloss) {
+            predicate = p;
+            break;
         }
     }
-    return { anchorNumber: anchorNumber, anchorLabeled: anchorLabeled,
-        anchorLabelError: anchorLabelError, anchorNote: null };
+    return { predicate: predicate, leg: m[1], gloss: gloss };
+}
+
+/** The comment body: the stamp callout, the reason line (top strike
+ *  predicate + leg), the reaction-issue link (GitHub auto-crosslinks it),
+ *  and the human resume instruction. No @mentions, no `Closes`. */
+function buildAnchorCommentBody(cfg, key, filedIssue) {
+    var reason = anchorReasonFromIssue(cfg, filedIssue);
+    var lines = [];
+    lines.push('**agent:skip** stamped by the token-burn defender');
+    lines.push('');
+    lines.push('Reason: ' + (reason
+        ? reason.predicate + ' ' + reason.leg + ': ' + reason.gloss +
+            ' — tokens burned, result never lands'
+        : 'token-burn strike on `' + key + '` — see the linked reaction issue'));
+    if (filedIssue && filedIssue.number !== undefined && filedIssue.number !== null) {
+        lines.push('');
+        lines.push('Reaction issue: #' + filedIssue.number + ' — triage there.');
+    }
+    lines.push('');
+    lines.push('A human must triage this ticket: fix the producer defect or verify the ' +
+        'landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. ' +
+        'The defender never removes it.');
+    return lines.join('\n');
 }
 
 /** Strikes split by the observe-only knob: fileable list into `filing`,
@@ -384,12 +496,22 @@ function planDryRun(result, key, primary, title, labels) {
     return true;
 }
 
-function recordDuplicate(result, key, primary, dup) {
+/** The duplicate record WITH the anchor fields (2026-12-08 heal): the dup
+ *  branch runs the same ensure-anchor routine as a fresh filing, so a
+ *  standing burn's anchor is stamped on the next tick even though no new
+ *  issue is created. `anchorHealed` is true when THIS tick stamped a
+ *  previously-unstamped anchor. */
+function recordDuplicate(result, key, primary, dup, anchor) {
     result.duplicates.push(record('duplicate', key, primary, {
         existingIssue: dup.issue.number !== undefined && dup.issue.number !== null
             ? dup.issue.number : null,
         existingTitle: dup.issue.title || null,
-        matchedBy: dup.via
+        matchedBy: dup.via,
+        anchorNumber: anchor.anchorNumber,
+        anchorAlreadyLabeled: anchor.anchorAlreadyLabeled,
+        anchorHealed: anchor.anchorHealed,
+        anchorLabelError: anchor.anchorLabelError,
+        anchorCommentError: anchor.anchorCommentError
     }));
     return true;
 }
@@ -425,7 +547,9 @@ function recordFiled(result, key, primary, title, created, anchor) {
         url: created.url || null,
         anchorNumber: anchor.anchorNumber,
         anchorLabeled: anchor.anchorLabeled,
+        anchorAlreadyLabeled: anchor.anchorAlreadyLabeled,
         anchorLabelError: anchor.anchorLabelError,
+        anchorCommentError: anchor.anchorCommentError,
         anchorNote: anchor.anchorNote || null
     }));
     return true;
@@ -451,7 +575,13 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
     if (cfg && cfg.dryRun === true) return planDryRun(result, key, primary, title, labels);
 
     var dup = findDuplicate(io, cfg, key, title, keyStrikes);
-    if (dup) return recordDuplicate(result, key, primary, dup);
+    if (dup) {
+        // The heal path (2026-12-08): a standing burn with an open reaction
+        // issue still gets its anchor ensured — probe → stamp → comment —
+        // with the EXISTING issue as the link target.
+        return recordDuplicate(result, key, primary, dup,
+            stampAnchor(cfg, io, key, dup.issue));
+    }
 
     var wf = suppressedByCiHeal(io, cfg, keyStrikes);
     if (wf) return recordSuppressedCiHeal(result, key, primary, wf);
@@ -461,7 +591,11 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
         return recordCreateFailure(result, key, primary, title, attempt.error);
     }
 
-    var anchor = stampAnchor(cfg, io, key);
+    var anchor = stampAnchor(cfg, io, key, {
+        number: attempt.created.number,
+        url: attempt.created.url || null,
+        title: title
+    });
     return recordFiled(result, key, primary, title, attempt.created, anchor);
 }
 

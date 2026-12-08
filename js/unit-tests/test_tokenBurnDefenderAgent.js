@@ -134,6 +134,14 @@ function ioOverrides(recorded, overrides) {
         labelAnchor: function (cfg, anchorNumber, labels) {
             recorded.anchors.push({ number: anchorNumber, labels: labels });
             return null;
+        },
+        fetchAnchorLabels: function (cfg, anchorNumber) {
+            recorded.labelProbes.push(anchorNumber);
+            return ((recorded.anchorLabelsByNumber || {})[anchorNumber]) || [];
+        },
+        commentAnchor: function (cfg, anchorNumber, body) {
+            recorded.comments.push({ number: anchorNumber, body: body });
+            return { via: 'github_add_issue_comment', error: null };
         }
     };
     for (var k in (overrides || {})) {
@@ -380,7 +388,8 @@ suite('tokenBurnDefender — action flow', function() {
     });
 
     test('action stamps the anchor in the real file path (ioOverrides chain)', function() {
-        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [] };
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [],
+            labelProbes: [], comments: [] };
         var e = makeEntry({});
         var result = e.entry.action(paramsOf({
             repo: 'acme/acme-org',
@@ -391,6 +400,10 @@ suite('tokenBurnDefender — action flow', function() {
         assert.deepEqual(recorded.anchors, [{ number: 123, labels: ['agent:skip'] }]);
         assert.equal(result.filed[0].anchorLabeled, true);
         assert.equal(result.filed[0].anchorNumber, 123);
+        assert.deepEqual(recorded.labelProbes, [123], 'the anchor is probed before the stamp');
+        assert.equal(recorded.comments.length, 1, 'ONE explanation comment on a fresh stamp');
+        assert.equal(recorded.comments[0].number, 123);
+        assert.contains(recorded.comments[0].body, '#42', 'links the reaction issue');
     });
 });
 
@@ -437,6 +450,16 @@ suite('tokenBurnDefender — family entities + lifecycle (D2/D4/D5)', function()
             labelAnchor: function (cfg, anchorNumber, labels) {
                 recorded.anchors.push({ number: anchorNumber, labels: labels });
                 return null;
+            },
+            fetchAnchorLabels: function (cfg, anchorNumber) {
+                recorded.labelProbes = recorded.labelProbes || [];
+                recorded.labelProbes.push(anchorNumber);
+                return ((data.anchorLabelsByNumber || {})[anchorNumber]) || [];
+            },
+            commentAnchor: function (cfg, anchorNumber, body) {
+                recorded.comments = recorded.comments || [];
+                recorded.comments.push({ number: anchorNumber, body: body });
+                return { via: 'github_add_issue_comment', error: null };
             }
         };
         for (var k in (overrides || {})) {
@@ -655,8 +678,9 @@ suite('tokenBurnDefender — family entities + lifecycle (D2/D4/D5)', function()
         assert.equal(result.filed.length, 1, 'flagging stays possible on a failed probe');
     });
 
-    test('(D5) a standalone pr entity files WITHOUT an anchor stamp (noted)', function() {
-        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [] };
+    test('(D5, restored) a standalone pr entity stamps the PR ITSELF (fa #939 PR-side gate)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [],
+            labelProbes: [], comments: [] };
         var result = tickWith(recorded, {
             runs: [leg(1, 'pr-600', 'review', -120, -110, 'acme/manual'),
                 leg(2, 'pr-600', 'review', -60, -50, 'acme/manual')],
@@ -665,9 +689,15 @@ suite('tokenBurnDefender — family entities + lifecycle (D2/D4/D5)', function()
                 byHead: { 'acme/manual': [{ number: 600, headRefName: 'acme/manual', state: 'OPEN' }] } }
         });
         assert.equal(result.filed.length, 1);
-        assert.deepEqual(recorded.anchors, [], 'no anchor issue exists for a standalone PR');
-        assert.equal(result.filed[0].anchorNumber, null);
-        assert.contains(result.filed[0].anchorNote, 'standalone pr entity');
+        assert.deepEqual(recorded.labelProbes, [600], 'the PR\'s labels are probed first');
+        assert.deepEqual(recorded.anchors, [{ number: 600, labels: ['agent:skip'] }],
+            'PRs are issues — the PR-side leg gate reads the PR\'s labels');
+        assert.equal(result.filed[0].anchorNumber, 600);
+        assert.equal(result.filed[0].anchorLabeled, true);
+        assert.equal(result.filed[0].anchorNote, null);
+        assert.equal(recorded.comments.length, 1, 'the PR conversation gets the explanation');
+        assert.equal(recorded.comments[0].number, 600);
+        assert.contains(recorded.comments[0].body, '#42');
     });
 });
 
@@ -1055,6 +1085,60 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         }
         assert.ok(message !== null, 'an unmocked write bridge must fail loudly, never silently');
         assert.contains(message, 'github_add_labels');
+    });
+
+    test('fetchAnchorLabels reads the anchor labels through github_get_issue', function() {
+        var io = ioWith({
+            github_get_issue: function (args) {
+                assert.equal(args.workspace, 'acme');
+                assert.equal(args.repository, 'acme-org');
+                assert.equal(args.issueNumber, 154);
+                return { state: 'open', labels: [{ name: 'agent:skip' }, 'needs-human'] };
+            }
+        });
+        assert.deepEqual(io.fetchAnchorLabels(cfg(), 154), ['agent:skip', 'needs-human']);
+    });
+
+    test('fetchAnchorLabels fails open to [] (miss / junk / unmocked bridge)', function() {
+        assert.deepEqual(ioWith({ github_get_issue: function () { return { message: 'Not Found' }; } })
+            .fetchAnchorLabels(cfg(), 154), []);
+        assert.deepEqual(ioWith({ github_get_issue: function () { return 'garbage'; } })
+            .fetchAnchorLabels(cfg(), 154), []);
+        assert.deepEqual(ioWith({}).fetchAnchorLabels(cfg(), 154), [],
+            'read bridge: an unmocked global fails open, never throws');
+    });
+
+    test('commentAnchor posts via the candidate chain with OWNER/REPO naming', function() {
+        var captured = null;
+        var io = ioWith({
+            github_create_comment: function (args) { captured = args; return null; }
+        });
+        var posted = io.commentAnchor(cfg(), 154, 'body text');
+        assert.equal(posted.via, 'github_create_comment');
+        assert.equal(posted.error, null);
+        assert.equal(captured.owner, 'acme', 'write bridge: owner naming');
+        assert.equal(captured.repo, 'acme-org', 'write bridge: repo naming');
+        assert.equal(captured.pullRequestId, '154', 'the ticket arg is pullRequestId (analyst parity)');
+        assert.equal(captured.body, 'body text');
+        assert.equal(captured.workspace, undefined);
+        assert.equal(captured.repository, undefined);
+    });
+
+    test('commentAnchor falls through a failing candidate to the next one', function() {
+        var io = ioWith({
+            github_create_comment: function () { throw new Error('down'); },
+            github_add_issue_comment: function () { return null; }
+        });
+        var posted = io.commentAnchor(cfg(), 154, 'body');
+        assert.equal(posted.via, 'github_add_issue_comment');
+        assert.equal(posted.error, null);
+    });
+
+    test('commentAnchor with no available bridge records the error, never throws', function() {
+        var posted = ioWith({}).commentAnchor(cfg(), 154, 'body');
+        assert.equal(posted.via, null);
+        assert.ok(posted.error !== null && posted.error !== undefined,
+            'the error is recorded for the reaction record (non-fatal)');
     });
 
     test('createIssue still returns the issue when labeling fails', function() {

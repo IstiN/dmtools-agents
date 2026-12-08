@@ -35,7 +35,8 @@
  *   configPath   — optional explicit .dmtools/config.js path
  *   ioOverrides  — TEST SEAM (machineSm ghRunner parity): object whose members
  *                  replace the io adapter's methods (listRuns, fetchTokenRows,
- *                  gatherEvidence, searchOpenIssuesByLabel, createIssue, ...).
+ *                  gatherEvidence, searchOpenIssuesByLabel, createIssue,
+ *                  labelAnchor, fetchAnchorLabels, commentAnchor, ...).
  *
  * customParams.tokenBurnDefender defaults (every value patchable on every
  * route — deep-merged knob by knob):
@@ -100,9 +101,13 @@ var DEFAULT_CONFIG = {
     reworkVerdictCommentMarkers: null,
     devBranchPrefix: 'ai/gh-',
     devLandedLabel: 'ai_developed',
-    // Stamp agent:skip on the ANCHOR ticket when filing (the factory's
-    // leg gate reads the anchor's labels — the filed issue alone does not
-    // suppress legs; live enforcing proof needed a manual stamp).
+    // Ensure `agent:skip` on the ANCHOR ticket when filing (and on the
+    // duplicate path — standing burns heal on the next tick). The gate
+    // reads the anchor's labels: family gh-N stamps the anchor ISSUE,
+    // standalone pr-N stamps the PR itself (PRs are issues; the SM PR-side
+    // gate fa #939 `_prSideBlockedLabel` skips the item while the PR
+    // carries agent:skip). A fresh stamp posts ONE explanation comment
+    // linking the reaction issue. false disables stamping AND commenting.
     labelAnchor: true,
     titlePrefix: '[token-burn]',
     commitsPerPage: 10
