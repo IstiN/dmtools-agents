@@ -28,7 +28,7 @@ function realCommon() {
     return {
         'mcpParse': mcpParse,
         './common/mcpParse.js': mcpParse,
-        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse })),
+        './common/tokenBurnIo.js': loadModule('js/common/tokenBurnIo.js', makeRequire({ 'mcpParse': mcpParse, './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) })),
         './common/tokenBurnAnalystResolve.js': loadModule('js/common/tokenBurnAnalystResolve.js', makeRequire({})),
         './common/tokenBurnAnalystVerdict.js': loadModule('js/common/tokenBurnAnalystVerdict.js', makeRequire({}))
     };

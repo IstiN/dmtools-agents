@@ -29,6 +29,10 @@
 'use strict';
 
 var mcpParse = require('./mcpParse.js');
+// labelNames: the live-proven REST `{name}`/string label-shape normalizer
+// (tokenBurnLandingEvidence) — shared verbatim so the duplication gate sees
+// ONE implementation, not a parity copy.
+var labelNames = require('./tokenBurnLandingEvidence.js').labelNames;
 
 var DEFAULT_DATA_BRANCH = 'factory-data';
 var DEFAULT_TOKENS_ASSET = 'agents-tokens.json';
@@ -84,14 +88,15 @@ function tokensFetchCommand(cfg) {
 }
 
 /** The parsed rows map (null on empty/garbage — the skip-the-tick contract). */
-function parsedTokensMap(raw) {
-    if (!raw || !raw.trim()) return null;
-    var parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
-    return parsed;
-}
-
 function fetchTokenRows(cfg) {
+    /** null on empty/garbage/non-map (the skip-the-tick contract; inner —
+     *  single caller, module-size ratchet). */
+    function parsedTokensMap(raw) {
+        if (!raw || !raw.trim()) return null;
+        var parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return null;
+        return parsed;
+    }
     try {
         return parsedTokensMap(textOf(cli_execute_command({ command: tokensFetchCommand(cfg) })));
     } catch (e) {
@@ -178,20 +183,21 @@ function parsedPrRows(raw) {
 /** The first of `fields` present (not undefined/null) on the exec result,
  *  stringified — null when none is ('' IS a valid present value: r4, gh
  *  prints NOTHING for zero rows through --jq). */
-function presentFieldOf(execResult, fields) {
-    if (!execResult) return null;
-    for (var i = 0; i < fields.length; i++) {
-        var v = execResult[fields[i]];
-        if (v !== undefined && v !== null) return String(v);
-    }
-    return null;
-}
-
 /** The command stdout, honoring an EXPLICIT empty string (r4: gh prints
  *  NOTHING for zero rows through --jq — '' is a complete-empty listing,
  *  not junk; textOf would stringify the whole result object instead).
- *  Explicit `output` wins over `stdout`; a bare result stringifies. */
+ *  Explicit `output` wins over `stdout`; a bare result stringifies. The
+ *  first-present-field probe is an inner helper (single caller,
+ *  module-size ratchet). */
 function commandStdout(execResult) {
+    function presentFieldOf(execResult, fields) {
+        if (!execResult) return null;
+        for (var i = 0; i < fields.length; i++) {
+            var v = execResult[fields[i]];
+            if (v !== undefined && v !== null) return String(v);
+        }
+        return null;
+    }
     var out = presentFieldOf(execResult, ['output', 'stdout']);
     if (out !== null) return out;
     return execResult ? String(execResult) : '';
@@ -325,13 +331,13 @@ function fetchBranchCommits(cfg, branch) {
 }
 
 /** The commit stamp: author date first, committer date second, else null. */
-function commitDateOf(commit) {
-    return (commit.author && commit.author.date) ||
-        (commit.committer && commit.committer.date) || null;
-}
-
-/** One REST commit entry -> {sha, date, message} row. */
+/** One REST commit entry -> {sha, date, message} row (the author/committer
+ *  date stamp is an inner helper — single caller, module-size ratchet). */
 function commitRowOf(entry) {
+    function commitDateOf(commit) {
+        return (commit.author && commit.author.date) ||
+            (commit.committer && commit.committer.date) || null;
+    }
     var e = entry || {};
     var commit = e.commit || {};
     return { sha: e.sha || null, date: commitDateOf(commit),
@@ -349,12 +355,13 @@ function parseCommitList(parsed, branch) {
     return commits;
 }
 
-// ── reaction io (dedup search + creation) ────────────────────────────────────
+// ── reaction io (dedup search + creation + anchor ensure) ────────────────────
 // Arg-naming split (live-tick fix): the READ bridges above tolerate
 // `workspace`/`repository` and stay as-is; the WRITE bridges below
-// (github_create_issue / github_add_labels) validate `owner`/`repo` and
-// MUST NOT be renamed back. No other write bridge is used (no
-// add-issue-comment, no label ensure beyond add_labels).
+// (github_create_issue / github_add_labels / issue-comment candidates)
+// validate `owner`/`repo` and MUST NOT be renamed back. Write bridges:
+// createIssue, labelAnchor, commentAnchor (no assignee anywhere — the
+// reaction files deliberately unassigned issues).
 
 /** Open issues carrying one label — the tb:/wf: dedup probe. */
 function searchOpenIssuesByLabel(cfg, label) {
@@ -401,31 +408,33 @@ function searchOpenIssuesByTitle(cfg, title) {
  * is tolerated by the READ bridges but dies on writes with
  * "requires owner/repo or a composite key/project 'owner/repo'".
  * Parity: trackers.js githubCreateTicket, ciAnalystPost githubIssueArgs. */
-/** The created-issue number out of the bridge payload (null when absent). */
-function createdNumber(created) {
-    if (created && created.number !== undefined && created.number !== null) return created.number;
-    return null;
-}
-
-/** The label stamp after creation — non-fatal (the issue exists), but NOT
- *  self-healing: an unlabeled issue is invisible to the tb: label dedup, so
- *  the next tick's exact-title search finds it instead of a duplicate. */
-function labelCreatedIssue(cfg, number, labels) {
-    if (typeof github_add_labels !== 'function' || !labels || labels.length === 0) return;
-    try {
-        github_add_labels({
-            owner: repoOwner(cfg),
-            repo: repoName(cfg),
-            number: number,
-            labels: labels
-        });
-    } catch (eLabel) {
-        console.error('token-burn: labeling #' + number + ' failed (' + eLabel + ')' +
-            ' — the next tick\'s exact-title dedup will find this unlabeled issue instead of creating a duplicate');
-    }
-}
-
 function createIssue(cfg, args) {
+    /** The created-issue number out of the bridge payload (null when
+     *  absent; inner — single caller, module-size ratchet). */
+    function createdNumber(created) {
+        if (created && created.number !== undefined && created.number !== null) return created.number;
+        return null;
+    }
+
+    /** The label stamp after creation — non-fatal (the issue exists), but
+     *  NOT self-healing: an unlabeled issue is invisible to the tb: label
+     *  dedup, so the next tick's exact-title search finds it instead of a
+     *  duplicate (inner — single caller, module-size ratchet). */
+    function labelCreatedIssue(cfg, number, labels) {
+        if (typeof github_add_labels !== 'function' || !labels || labels.length === 0) return;
+        try {
+            github_add_labels({
+                owner: repoOwner(cfg),
+                repo: repoName(cfg),
+                number: number,
+                labels: labels
+            });
+        } catch (eLabel) {
+            console.error('token-burn: labeling #' + number + ' failed (' + eLabel + ')' +
+                ' — the next tick\'s exact-title dedup will find this unlabeled issue instead of creating a duplicate');
+        }
+    }
+
     if (typeof github_create_issue !== 'function') {
         throw new Error('github_create_issue unavailable');
     }
@@ -457,6 +466,54 @@ function labelAnchor(cfg, anchorNumber, labels) {
         number: anchorNumber,
         labels: labels
     });
+}
+
+/** The anchor ticket's current LABEL NAMES (2026-12-08 ensure-anchor probe):
+ *  the reaction skips the stamp when `agent:skip` is already present
+ *  (tick idempotent). Read bridge — github_get_issue (workspace/repository
+ *  naming tolerated); fails open to [] so a transient read error never
+ *  blocks the stamp (re-adding the label is idempotent). REST payloads mix
+ *  label shapes ({name} objects and plain strings) — normalized to names
+ *  (tokenBurnLandingEvidence labelNames parity). */
+function fetchAnchorLabels(cfg, number) {
+    var bucket = {};
+    bucket[String(number)] = fetchIssueLabels(cfg, number);
+    return labelNames({ labels: bucket }, number);
+}
+
+/** Comment the ANCHOR ticket once per fresh `agent:skip` stamp (2026-12-08):
+ *  the explanation block linking the reaction issue, with the reason and
+ *  the human resume instruction. Candidates tried in order (ciAnalystPost
+ *  postIssueComment parity); args built ONCE (owner/repo + pullRequestId —
+ *  write-bridge naming, ciAnalystPost commentArgs parity); returns
+ *  {via, error} — exactly one is set — and never throws (a failed comment
+ *  is non-fatal: the stamp holds). */
+function commentAnchor(cfg, number, body) {
+    var args = {
+        owner: repoOwner(cfg),
+        repo: repoName(cfg),
+        pullRequestId: String(number),
+        body: String(body)
+    };
+    var candidates = [];
+    if (typeof github_create_comment === 'function') candidates.push(['github_create_comment', github_create_comment]);
+    if (typeof github_add_issue_comment === 'function') candidates.push(['github_add_issue_comment', github_add_issue_comment]);
+    if (typeof github_add_pr_comment === 'function') candidates.push(['github_add_pr_comment', github_add_pr_comment]);
+    if (candidates.length === 0) {
+        return { via: null, error: 'no issue-comment bridge available' };
+    }
+    var lastError = null;
+    for (var cand = 0; cand < candidates.length; cand++) {
+        try {
+            candidates[cand][1](args);
+            return { via: candidates[cand][0], error: null };
+        } catch (candErr) {
+            lastError = candidates[cand][0] + ': ' + candErr;
+            console.error('token-burn: anchor comment via ' + candidates[cand][0] +
+                ' failed (' + candErr + ') — trying next candidate');
+        }
+    }
+    return { via: null, error: lastError };
 }
 
 // ── evidence orchestration ───────────────────────────────────────────────────
@@ -588,6 +645,8 @@ function defaultIo() {
         searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
         labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
+        fetchAnchorLabels: function (cfg, n) { return fetchAnchorLabels(cfg, n); },
+        commentAnchor: function (cfg, n, body) { return commentAnchor(cfg, n, body); },
         gatherEvidence: function (cfg, keyList, prIndex) { return gatherEvidence(cfg, keyList, prIndex); }
     };
 }
@@ -609,6 +668,8 @@ if (typeof module !== 'undefined' && module.exports) {
         searchOpenIssuesByTitle: searchOpenIssuesByTitle,
         createIssue: createIssue,
         labelAnchor: labelAnchor,
+        fetchAnchorLabels: fetchAnchorLabels,
+        commentAnchor: commentAnchor,
         gatherEvidence: gatherEvidence,
         prHeadRefOf: prHeadRefOf
     };
