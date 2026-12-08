@@ -26,6 +26,8 @@ var realPredicates = loadModule('js/common/tokenBurnPredicates.js',
         './tokenBurnStrikeBuild.js': realStrikeBuild,
         './tokenBurnLandingEvidence.js': realLandingEvidence
     }), {});
+var realClosedCooldown = loadModule('js/common/tokenBurnClosedCooldown.js',
+    makeRequire({ './mcpParse': loadModule('js/common/mcpParse.js', makeRequire({}), {}) }), {});
 var realReaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
 var realIo = loadModule('js/common/tokenBurnIo.js', makeRequire({ './mcpParse.js':
     loadModule('js/common/mcpParse.js', makeRequire({}), {}), './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) }), {});
@@ -50,6 +52,7 @@ function makeEntry(projectConfig, configLoaderOverrides) {
         './common/tokenBurnEval.js': realEval,
         './common/tokenBurnPredicates.js': realPredicates,
         './common/tokenBurnReaction.js': realReaction,
+        './common/tokenBurnClosedCooldown.js': realClosedCooldown,
         './common/tokenBurnIo.js': realIo,
         './common/tokenBurnLandingEvidence.js': realLandingEvidence,
         './common/mergeObjects.js': loadModule('js/common/mergeObjects.js', makeRequire({}), {})
@@ -1282,5 +1285,47 @@ suite('verdict marker defaults single-sourced (gh-1583)', function() {
         assert.deepEqual(def.verdictCommentMarkers,
             realLandingEvidence.DEFAULT_VERDICT_COMMENT_MARKERS,
             'without an override the shared default list applies');
+    });
+});
+
+suite('tokenBurnDefender — closed tb: issue cooldown', function() {
+    var closedCooldown = require('../common/tokenBurnClosedCooldown.js');
+
+    test('suppresses strike when a closed tb:<key> issue post-dates every violating run', function() {
+        var io = {
+            searchClosedIssuesByLabel: function(cfg, label) {
+                return label === 'tb:pr-2692'
+                    ? [{ number: 2707, closed_at: '2026-12-08T21:00:00Z' }]
+                    : [];
+            }
+        };
+        var s = {
+            key: 'pr-2692',
+            sourceKeys: ['pr-2692'],
+            runs: [
+                { endedAt: '2026-12-08T03:07:47Z' },
+                { endedAt: '2026-12-08T07:44:29Z' }
+            ]
+        };
+        assert.equal(closedCooldown.suppressedByClosedIssue(io, {}, 'pr-2692', [s], [s]), true);
+    });
+
+    test('does not suppress when a NEW violating run ended AFTER the closed tb:<key> issue', function() {
+        var io = {
+            searchClosedIssuesByLabel: function(cfg, label) {
+                return label === 'tb:pr-2692'
+                    ? [{ number: 2707, closed_at: '2026-12-08T05:00:00Z' }]
+                    : [];
+            }
+        };
+        var s = {
+            key: 'pr-2692',
+            sourceKeys: ['pr-2692'],
+            runs: [
+                { endedAt: '2026-12-08T03:07:47Z' },
+                { endedAt: '2026-12-08T07:44:29Z' }
+            ]
+        };
+        assert.equal(closedCooldown.suppressedByClosedIssue(io, {}, 'pr-2692', [s], [s]), false);
     });
 });

@@ -62,6 +62,7 @@ var mergeObjectsModule = require('./common/mergeObjects.js');
 var tokenBurnEval = require('./common/tokenBurnEval.js');
 var tokenBurnPredicates = require('./common/tokenBurnPredicates.js');
 var tokenBurnReaction = require('./common/tokenBurnReaction.js');
+var closedCooldown = require('./common/tokenBurnClosedCooldown.js');
 var tokenBurnIo = require('./common/tokenBurnIo.js');
 // gh-1583: the verdict-comment marker defaults live ONLY in
 // js/common/tokenBurnLandingEvidence.js — DEFAULT_CONFIG below re-uses the
@@ -364,7 +365,11 @@ function action(params) {
     var lifecycle = lifecycleGate(frame, prIndex, io, cfg);
     var evidence = io.gatherEvidence(cfg, frame.keyList.map(function (k) { return frame.keys[k]; }), prIndex);
     var strikes = tokenBurnPredicates.findStrikes(frame, evidence, cfg);
-    var reaction = tokenBurnReaction.fileIssues(strikes, cfg, io, nowMs);
+    var activeStrikes = strikes.filter(function (s) {
+        if (cfg && cfg.dryRun === true) return true;
+        return !closedCooldown.suppressedByClosedIssue(io, cfg, s.key, [s], [s]);
+    });
+    var reaction = tokenBurnReaction.fileIssues(activeStrikes, cfg, io, nowMs);
 
     var verdict = {
         success: true,
