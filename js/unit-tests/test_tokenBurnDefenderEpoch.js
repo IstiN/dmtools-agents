@@ -1,0 +1,194 @@
+/**
+ * Unit tests for js/common/tokenBurnEpoch.js — the closed-issue epoch mute
+ * (owner design 2026-12-08, verdicts Q1–Q4).
+ *
+ * Pins: the tb: dedup-label set shape (dedupeLabelsForKeys — the reaction's
+ * dedupeLabelsFor delegates here, ONE implementation); the epoch candidate
+ * guards (state MUST be 'closed' — reopen revokes; a hit without a
+ * parseable closedAt never contributes); max(closedAt) over multiple closed
+ * issues (the LATEST close is the epoch); the label-only probe
+ * (probeEntityEpoch over the entity's tb: label set — io failures are loud
+ * and non-fatal, that label yields nothing); the revival linkage line
+ * (ci_analyst precedent, `Follows up #N (closed at <ISO>)`).
+ *
+ * The io adapter is a plain mock — no dmtools global is loaded.
+ */
+/* global suite, test, assert, loadModule, makeRequire */
+
+var realEvalRows = loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {});
+var tokenBurnEpoch = loadModule('js/common/tokenBurnEpoch.js',
+    makeRequire({ './tokenBurnEvalRows.js': realEvalRows }), {});
+
+var NOW = Date.parse('2026-12-01T12:00:00Z');
+
+function iso(minuteOffsetFromNow) {
+    return new Date(NOW + minuteOffsetFromNow * 60000).toISOString();
+}
+
+/** A closed reaction issue hit (the github_search_issues shape). */
+function closedIssue(number, closedAtMinute, state) {
+    return { number: number, state: state || 'closed', closedAt: iso(closedAtMinute),
+        title: '[token-burn] gh-123 dev: green but no landing (needs-human)',
+        labels: [{ name: 'tb:gh-123' }] };
+}
+
+/** The io mock: closedByLabel maps label → [issue]; a label's throwing
+ *  marker makes the search throw (bridge failure). */
+function ioOf(closedByLabel, overrides) {
+    var recorded = { closedSearches: [] };
+    var io = {
+        searchClosedIssuesByLabel: function (cfg, label) {
+            recorded.closedSearches.push(label);
+            var hit = closedByLabel[label];
+            if (hit === 'THROW') throw new Error('bridge down');
+            return hit || [];
+        }
+    };
+    for (var k in (overrides || {})) {
+        if (overrides.hasOwnProperty(k)) io[k] = overrides[k];
+    }
+    return { io: io, recorded: recorded };
+}
+
+// ── the tb: dedup label set ──────────────────────────────────────────────────
+
+suite('tokenBurnEpoch — dedupeLabelsForKeys (the tb: label set)', function() {
+
+    test('the entity key label first, then every member source key', function() {
+        assert.deepEqual(tokenBurnEpoch.dedupeLabelsForKeys('gh-7', ['gh-7', 'pr-9', 'pr-11']),
+            ['tb:gh-7', 'tb:pr-9', 'tb:pr-11']);
+    });
+
+    test('source keys are deduped; the key label is never repeated', function() {
+        assert.deepEqual(tokenBurnEpoch.dedupeLabelsForKeys('pr-9', ['pr-9', 'pr-9']),
+            ['tb:pr-9'], 'a standalone pr entity carrying its own source key');
+        assert.deepEqual(tokenBurnEpoch.dedupeLabelsForKeys('gh-7', ['pr-9', 'pr-9']),
+            ['tb:gh-7', 'tb:pr-9']);
+    });
+
+    test('a non-array / empty source-key list yields just the key label', function() {
+        assert.deepEqual(tokenBurnEpoch.dedupeLabelsForKeys('gh-7', null), ['tb:gh-7']);
+        assert.deepEqual(tokenBurnEpoch.dedupeLabelsForKeys('gh-7', []), ['tb:gh-7']);
+        assert.deepEqual(tokenBurnEpoch.dedupeLabelsForKeys('gh-7', undefined), ['tb:gh-7']);
+    });
+});
+
+// ── closed-issue candidates (state + closedAt guards) ────────────────────────
+
+suite('tokenBurnEpoch — closedIssueCandidateOf / strongestEpochFrom', function() {
+
+    test('a closed hit with a parseable closedAt yields the provenance', function() {
+        var c = tokenBurnEpoch.closedIssueCandidateOf(closedIssue(42, -90));
+        assert.equal(c.issue, 42);
+        assert.equal(c.closedAt, iso(-90));
+        assert.equal(c.epochMs, Date.parse(iso(-90)));
+    });
+
+    test('REOPEN REVOKES: a state=open hit never becomes a candidate', function() {
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(closedIssue(42, -90, 'open')), null,
+            'the epoch applies ONLY while the issue is closed — a stale payload for a ' +
+            'reopened issue must not resurrect an epoch');
+    });
+
+    test('a hit without closedAt (or with junk) never sets the boundary', function() {
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 42, state: 'closed', closedAt: null }), null);
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 42, state: 'closed', closedAt: 'not-a-date' }), null);
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(
+            { number: 42, state: 'closed' }), null);
+    });
+
+    test('a non-object hit is dropped', function() {
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf(null), null);
+        assert.equal(tokenBurnEpoch.closedIssueCandidateOf('closed'), null);
+    });
+
+    test('strongestEpochFrom — multiple closed issues: max(closedAt) wins', function() {
+        var best = tokenBurnEpoch.strongestEpochFrom([closedIssue(40, -120), closedIssue(42, -30)]);
+        assert.equal(best.issue, 42, 'the LATEST close is the epoch');
+        assert.equal(best.epochMs, Date.parse(iso(-30)));
+    });
+
+    test('strongestEpochFrom — an open hit cannot win even with a newer closedAt', function() {
+        var best = tokenBurnEpoch.strongestEpochFrom(
+            [closedIssue(40, -120), closedIssue(42, -10, 'open')]);
+        assert.equal(best.issue, 40, 'reopened issue revoked — the closed one sets the epoch');
+    });
+
+    test('strongestEpochFrom — empty/garbage lists yield null', function() {
+        assert.equal(tokenBurnEpoch.strongestEpochFrom([]), null);
+        assert.equal(tokenBurnEpoch.strongestEpochFrom(null), null);
+        assert.equal(tokenBurnEpoch.strongestEpochFrom([null, {}]), null);
+    });
+});
+
+// ── the per-entity probe (label-only, owner Q4) ──────────────────────────────
+
+suite('tokenBurnEpoch — probeEntityEpoch (label-only closed-issue probe)', function() {
+
+    test('searches every label; the max closedAt across labels wins', function() {
+        var m = ioOf({
+            'tb:gh-7': [closedIssue(31, -120)],
+            'tb:pr-9': [closedIssue(42, -30)]
+        });
+        var p = tokenBurnEpoch.probeEntityEpoch(m.io, {}, ['tb:gh-7', 'tb:pr-9']);
+        assert.equal(p.issue, 42, 'the latest close of ANY family label is the epoch');
+        assert.equal(p.closedAt, iso(-30));
+        assert.deepEqual(m.recorded.closedSearches, ['tb:gh-7', 'tb:pr-9'],
+            'one closed-issue search per dedup label');
+    });
+
+    test('a label with no closed issue yields nothing for that label only', function() {
+        var m = ioOf({ 'tb:gh-7': [closedIssue(31, -120)] });
+        var p = tokenBurnEpoch.probeEntityEpoch(m.io, {}, ['tb:gh-7', 'tb:pr-9']);
+        assert.equal(p.issue, 31);
+        assert.deepEqual(m.recorded.closedSearches, ['tb:gh-7', 'tb:pr-9']);
+    });
+
+    test('no label with a closed issue → null (no epoch, full history window)', function() {
+        var m = ioOf({});
+        assert.equal(tokenBurnEpoch.probeEntityEpoch(m.io, {}, ['tb:gh-7']), null);
+    });
+
+    test('a throwing bridge is non-fatal: that label yields nothing, others probe on', function() {
+        var m = ioOf({ 'tb:gh-7': 'THROW', 'tb:pr-9': [closedIssue(42, -30)] });
+        var p = tokenBurnEpoch.probeEntityEpoch(m.io, {}, ['tb:gh-7', 'tb:pr-9']);
+        assert.equal(p.issue, 42, 'one failed label never blocks the epoch probe');
+    });
+
+    test('an io without the closed-issue bridge degrades quietly to null', function() {
+        assert.equal(tokenBurnEpoch.probeEntityEpoch({}, {}, ['tb:gh-7']), null);
+        assert.equal(tokenBurnEpoch.probeEntityEpoch(null, {}, ['tb:gh-7']), null);
+    });
+
+    test('a non-array label list yields null', function() {
+        var m = ioOf({ 'tb:gh-7': [closedIssue(31, -120)] });
+        assert.equal(tokenBurnEpoch.probeEntityEpoch(m.io, {}, null), null);
+        assert.equal(tokenBurnEpoch.probeEntityEpoch(m.io, {}, 'tb:gh-7'), null);
+    });
+});
+
+// ── the revival linkage line (ci_analyst precedent) ──────────────────────────
+
+suite('tokenBurnEpoch — revivalLinkLine', function() {
+
+    test('the linkage line names the closed epoch source', function() {
+        assert.equal(tokenBurnEpoch.revivalLinkLine(
+            { epochSources: { 'gh-123': { issue: 42, closedAt: iso(-90) } } }, 'gh-123'),
+            'Follows up #42 (closed at ' + iso(-90) + ')');
+    });
+
+    test('no epoch source for the key → null (pre-feature body shape)', function() {
+        assert.equal(tokenBurnEpoch.revivalLinkLine(
+            { epochSources: { 'gh-200': { issue: 42, closedAt: iso(-90) } } }, 'gh-123'), null);
+        assert.equal(tokenBurnEpoch.revivalLinkLine({ epochSources: {} }, 'gh-123'), null);
+        assert.equal(tokenBurnEpoch.revivalLinkLine({}, 'gh-123'), null);
+        assert.equal(tokenBurnEpoch.revivalLinkLine(null, 'gh-123'), null);
+    });
+
+    test('a source without an issue number → null', function() {
+        assert.equal(tokenBurnEpoch.revivalLinkLine(
+            { epochSources: { 'gh-123': { closedAt: iso(-90) } } }, 'gh-123'), null);
+    });
+});
