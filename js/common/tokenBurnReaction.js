@@ -446,25 +446,40 @@ function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue) {
 
     /** The strike reason out of the filed issue's TITLE (both the fresh
      *  creation and the duplicate were titled by buildTitle from the primary
-     *  strike): `[<prefix>] <key> <leg>: <gloss> (needs-human)`. The
-     *  predicate code is recovered by reverse REASONS lookup of the gloss;
-     *  null when the title does not parse (hand-built fixtures, prefix
-     *  drift). */
+     *  strike): `[<prefix>] <key> <leg>: <gloss> (needs-human)`. Null when
+     *  the title does not parse (hand-built fixtures, prefix drift). Title
+     *  parsing is split into small single-caller helpers (CRAP ratchet —
+     *  each CC <= 4): prefix strip → shape match → reverse REASONS lookup. */
     function anchorReasonFromIssue(cfg, filedIssue) {
-        var title = filedIssue && filedIssue.title ? String(filedIssue.title) : '';
-        var prefix = String((cfg && cfg.titlePrefix) || DEFAULT_TITLE_PREFIX);
-        var text = title.indexOf(prefix) === 0 ? title.slice(prefix.length).trim() : title.trim();
+        var title = String((filedIssue || {}).title || '');
+        var parts = anchorReasonParts(strippedTitleOf(cfg, title));
+        if (!parts) return null;
+        return { predicate: anchorPredicateFor(parts.gloss),
+            leg: parts.leg, gloss: parts.gloss };
+    }
+
+    /** The filed issue's title with the configured prefix stripped (the raw
+     *  title when the prefix does not match — hand-built fixtures, drift). */
+    function strippedTitleOf(cfg, title) {
+        var prefix = (cfg || {}).titlePrefix || DEFAULT_TITLE_PREFIX;
+        if (title.indexOf(prefix) !== 0) return title.trim();
+        return title.slice(prefix.length).trim();
+    }
+
+    /** The `[<key> <leg>: <gloss> (needs-human)]` shape match: the leg and
+     *  reason-gloss tokens, or null when the title does not parse. */
+    function anchorReasonParts(text) {
         var m = /^(?:gh|pr)-\d+\s+(.+?)\s*:\s*(.+?)\s+\(needs-human\)$/.exec(text);
-        if (!m) return null;
-        var gloss = m[2];
-        var predicate = gloss;
+        return m ? { leg: m[1], gloss: m[2] } : null;
+    }
+
+    /** The predicate code for a reason gloss — reverse REASONS lookup (the
+     *  gloss IS the predicate when buildTitle fell back to the raw code). */
+    function anchorPredicateFor(gloss) {
         for (var p in REASONS) {
-            if (REASONS.hasOwnProperty(p) && REASONS[p] === gloss) {
-                predicate = p;
-                break;
-            }
+            if (REASONS.hasOwnProperty(p) && REASONS[p] === gloss) return p;
         }
-        return { predicate: predicate, leg: m[1], gloss: gloss };
+        return gloss;
     }
 
     if (!io.commentAnchor) return null;
@@ -565,8 +580,37 @@ function recordFiled(result, key, primary, title, created, anchor) {
 
 /** All filing work for ONE strike family (a single key). Returns true when
  * the key is done (filed / duplicate / suppressed / planned / observed) and
- * the loop should move on. Every phase keeps its pre-split order. */
+ * the loop should move on. Every phase keeps its pre-split order. The two
+ * outcome tails are inner single-caller helpers (CRAP ratchet): the
+ * duplicate-heal path and the fresh-filing path. */
 function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
+    /** The heal path (2026-12-08): a standing burn with an open reaction
+     *  issue still gets its anchor ensured — probe → stamp → comment —
+     *  with the EXISTING issue as the link target. */
+    function healDuplicateAnchor(result, cfg, io, key, primary, dup) {
+        return recordDuplicate(result, key, primary, dup,
+            stampAnchor(cfg, io, key, dup.issue));
+    }
+
+    /** The fresh-filing tail: ci-heal suppression check, create, anchor
+     *  ensure, filed record. */
+    function fileFreshReaction(result, cfg, io, key, primary, title, body, labels) {
+        var wf = suppressedByCiHeal(io, cfg, keyStrikes);
+        if (wf) return recordSuppressedCiHeal(result, key, primary, wf);
+
+        var attempt = createIssueSafe(io, cfg, title, body, labels);
+        if (attempt.error !== null || !attempt.created) {
+            return recordCreateFailure(result, key, primary, title, attempt.error);
+        }
+
+        var anchor = stampAnchor(cfg, io, key, {
+            number: attempt.created.number,
+            url: attempt.created.url || null,
+            title: title
+        });
+        return recordFiled(result, key, primary, title, attempt.created, anchor);
+    }
+
     var filing = classifyStrikes(result, cfg, key, keyStrikes);
     if (filing.length === 0) return true;
     // Title derives from the FILED strikes only: observe-only strikes land in
@@ -583,28 +627,9 @@ function fileOneKey(result, cfg, io, key, keyStrikes, nowMs) {
     if (cfg && cfg.dryRun === true) return planDryRun(result, key, primary, title, labels);
 
     var dup = findDuplicate(io, cfg, key, title, keyStrikes);
-    if (dup) {
-        // The heal path (2026-12-08): a standing burn with an open reaction
-        // issue still gets its anchor ensured — probe → stamp → comment —
-        // with the EXISTING issue as the link target.
-        return recordDuplicate(result, key, primary, dup,
-            stampAnchor(cfg, io, key, dup.issue));
-    }
+    if (dup) return healDuplicateAnchor(result, cfg, io, key, primary, dup);
 
-    var wf = suppressedByCiHeal(io, cfg, keyStrikes);
-    if (wf) return recordSuppressedCiHeal(result, key, primary, wf);
-
-    var attempt = createIssueSafe(io, cfg, title, body, labels);
-    if (attempt.error !== null || !attempt.created) {
-        return recordCreateFailure(result, key, primary, title, attempt.error);
-    }
-
-    var anchor = stampAnchor(cfg, io, key, {
-        number: attempt.created.number,
-        url: attempt.created.url || null,
-        title: title
-    });
-    return recordFiled(result, key, primary, title, attempt.created, anchor);
+    return fileFreshReaction(result, cfg, io, key, primary, title, body, labels);
 }
 
 function fileIssues(strikes, cfg, io, nowMs) {
