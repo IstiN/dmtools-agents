@@ -10,7 +10,10 @@
  * could list past the first page/bound; family resolution needs every head
  * ref and the lifecycle guard reads the state), the anchor issue-state probe
  * (D4 — null on failure = ALIVE + surfaced blind-spot), issue labels, PR reviews, issue/PR comments, branch commits,
- * the tb:/wf: dedup search and the needs-human issue creation (create →
+ * the tb:/wf: dedup search, the closed-issue epoch-mute search
+ * (searchClosedIssuesByLabel — `is:closed` + tb: label, the owner-Q4
+ * label-only probe; GitHub REST search items are SNAKE_CASE —
+ * closed_at — and are normalized to the epoch module's camelCase shape) and the needs-human issue creation (create →
  * add labels, ciAnalystPost flow; `github_assign_issue` is NEVER called —
  * the reaction files deliberately unassigned issues).
  *
@@ -396,6 +399,50 @@ function searchOpenIssuesByTitle(cfg, title) {
     }
 }
 
+/** CLOSED issues carrying one label — the closed-issue epoch-mute probe
+ * (owner Q4, 2026-12-08: LABEL-SEARCH ONLY over the entity's tb: dedup
+ * label set, NO title probe). `is:closed` filters server-side; the epoch
+ * computation (tokenBurnEpoch.strongestEpochFrom) re-checks an EXPLICIT
+ * `state` defensively — reopen revokes; a MISSING state accepts (the
+ * server filter is the authority). The adapter OWNS the bridge-shape →
+ * module-shape translation: GitHub REST search items are SNAKE_CASE
+ * (closed_at/created_at — the live polygon drill 2026-12-08 found the
+ * camelCase assumption silently rejecting every hit) and the envelope
+ * varies (items directly, under .data.items, or a bare list), so every
+ * hit is normalized here to { number, state, closedAt } (the 3 keys the
+ * epoch module consumes) and stays shape-tolerant — a non-object item
+ * passes through as-is, never throws. Fails open to [] on ANY miss (a
+ * probe failure = no epoch = the entity keeps its full history window —
+ * the pre-feature behavior; never fatal). */
+function searchClosedIssuesByLabel(cfg, label) {
+    /** ONE hit, dmtools/REST shape → module shape (inner — single caller,
+     *  module-size ratchet): closedAt accepts BOTH spellings, extras are
+     *  dropped, a non-object passes through untouched (never throws). */
+    function normalizedClosedIssue(item) {
+        if (!item || typeof item !== 'object') return item;
+        return {
+            number: item.number,
+            state: item.state,
+            closedAt: item.closedAt || item.closed_at
+        };
+    }
+    try {
+        var parsed = mcpParse.parseMcp(github_search_issues({
+            query: 'is:closed is:issue label:"' + String(label) + '"',
+            workspace: repoOwner(cfg),
+            repository: repoName(cfg)
+        }));
+        var items = parsed.items || (parsed && parsed.data && parsed.data.items) || asList(parsed);
+        var list = Array.isArray(items) ? items : [];
+        var out = [];
+        for (var i = 0; i < list.length; i++) out.push(normalizedClosedIssue(list[i]));
+        return out;
+    } catch (e) {
+        console.error('token-burn: closed-issue search failed for ' + label + ' (' + e + ')');
+        return [];
+    }
+}
+
 /** Create the needs-human issue, then label it. The label call is
  * non-fatal (the issue exists), but it is NOT self-healing: an unlabeled
  * issue is invisible to the tb: label dedup, so the reaction's dedup
@@ -643,6 +690,7 @@ function defaultIo() {
         fetchBranchCommits: function (cfg, branch) { return fetchBranchCommits(cfg, branch); },
         searchOpenIssuesByLabel: function (cfg, label) { return searchOpenIssuesByLabel(cfg, label); },
         searchOpenIssuesByTitle: function (cfg, title) { return searchOpenIssuesByTitle(cfg, title); },
+        searchClosedIssuesByLabel: function (cfg, label) { return searchClosedIssuesByLabel(cfg, label); },
         createIssue: function (cfg, args) { return createIssue(cfg, args); },
         labelAnchor: function (cfg, anchorNumber, labels) { return labelAnchor(cfg, anchorNumber, labels); },
         fetchAnchorLabels: function (cfg, n) { return fetchAnchorLabels(cfg, n); },
@@ -666,6 +714,7 @@ if (typeof module !== 'undefined' && module.exports) {
         fetchBranchCommits: fetchBranchCommits,
         searchOpenIssuesByLabel: searchOpenIssuesByLabel,
         searchOpenIssuesByTitle: searchOpenIssuesByTitle,
+        searchClosedIssuesByLabel: searchClosedIssuesByLabel,
         createIssue: createIssue,
         labelAnchor: labelAnchor,
         fetchAnchorLabels: fetchAnchorLabels,

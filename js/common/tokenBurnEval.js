@@ -369,11 +369,29 @@ function appendRun(frame, run, rowsMap, cfg) {
 }
 
 /** The entity's row list: the union of every member source key's rows,
- *  oldest → newest by `at` (P4a walks this per-leg list across the family). */
-function rowsUnionFor(sourceKeys, rowsMap) {
+ *  oldest → newest by `at` (P4a walks this per-leg list across the family).
+ *  `epochMs` (closed-issue epoch mute) drops rows stamped BEFORE the epoch;
+ *  the per-row slicing decision lives in the inner keepsRowOf below. The
+ *  shared rowsMap itself is NEVER filtered (other entities need it intact —
+ *  owner Q2: per-entity observation slicing only). */
+function rowsUnionFor(sourceKeys, rowsMap, epochMs) {
+    /** TRUE when one row survives THIS entity's epoch slice: with no epoch
+     *  in force (null/undefined) every row keeps; an untimeable row cannot
+     *  prove itself post-epoch and a row stamped BEFORE the epoch is
+     *  pre-epoch evidence — both are dropped. */
+    function keepsRowOf(row) {
+        if (epochMs !== null && epochMs !== undefined) {
+            var at = rowAtMs(row);
+            if (at === null || at < epochMs) return false;
+        }
+        return true;
+    }
     var rows = [];
     for (var i = 0; i < sourceKeys.length; i++) {
-        rows = rows.concat(rowsFor(rowsMap, sourceKeys[i]) || []);
+        var keyRows = rowsFor(rowsMap, sourceKeys[i]) || [];
+        for (var r = 0; r < keyRows.length; r++) {
+            if (keepsRowOf(keyRows[r])) rows.push(keyRows[r]);
+        }
     }
     rows.sort(function (a, b) {
         var aa = rowAtMs(a) === null ? 0 : rowAtMs(a);
@@ -422,10 +440,11 @@ function trimPerLegType(frame, cfg) {
     return frame;
 }
 
-/** Post-assembly finalization: union the family's rows, then window each
- *  legType slice independently. */
-function finalizeEntityFrame(frame, rowsMap, cfg) {
-    frame.rows = rowsUnionFor(frame.sourceKeys, rowsMap);
+/** Post-assembly finalization: union the family's rows (post-epoch only
+ *  when the entity carries a closed-issue epoch — the P4a row walk must not
+ *  count pre-epoch rows), then window each legType slice independently. */
+function finalizeEntityFrame(frame, rowsMap, cfg, epochMs) {
+    frame.rows = rowsUnionFor(frame.sourceKeys, rowsMap, epochMs);
     return trimPerLegType(frame, cfg);
 }
 
@@ -515,15 +534,56 @@ function entityLifecycle(keyFrame, prIndex, issueState, cfg) {
  * @param {Object} input  { runs: raw bridge list, rowsMap: factory-data map,
  *                          cfg: defender config, nowMs: epoch ms,
  *                          prIndex: {byNumber, byHead} PR head-ref index
- *                          (family resolution; omit → every pr-M standalone) }
+ *                            (family resolution; omit → every pr-M standalone),
+ *                          epochProbe: optional probe(entityKey, sourceKeys)
+ *                            → { issue, closedAt, epochMs } | null — the
+ *                            closed-issue epoch mute (tokenBurnEpoch); the
+ *                            probe runs at frame assembly ONCE per entity
+ *                            (source keys are complete by then) and the
+ *                            returned epochMs slices THAT entity's
+ *                            observations; omit → full history windows }
  * @returns {Object} { nowMs, cfg, keys: {entityKey → entityFrame},
- *                     keyList: [entityKey] }
+ *                     keyList: [entityKey],
+ *                     epoch: { muted: [entityKey],
+ *                              sources: {entityKey: {issue, closedAt}} } }
  */
 function buildFrame(input) {
+    /** The post-epoch observations of ONE muted entity: a run is evidence
+     *  only when its conclusion time is KNOWN and at/after the epoch — runs
+     *  concluded BEFORE closedAt are not evidence for the entity (owner Q1:
+     *  closing the reaction issue resets the counters, listen fresh), and
+     *  an untimeable run cannot prove itself post-epoch, so it is not
+     *  evidence either (the mute never flags from unprovable history).
+     *  Order preserved (oldest → newest; appendRun keeps the sort). */
+    function runsAfterEpoch(runs, epochMs) {
+        var kept = [];
+        for (var i = 0; i < runs.length; i++) {
+            var ended = runs[i].endedMs;
+            if (ended !== null && ended >= epochMs) kept.push(runs[i]);
+        }
+        return kept;
+    }
+
+    /** ONE entity's epoch application — the probe ALREADY RAN (the caller
+     *  invokes epochProbe exactly once per entity, regardless of shape):
+     *  usable provenance { epochMs: number } slices the frame's runs to
+     *  post-epoch evidence (runsAfterEpoch) and stamps the provenance into
+     *  `epoch`, returning the epochMs in force; absent/unusable provenance
+     *  returns null — the entity keeps its full history window. */
+    function epochMsFor(entityFrame, key, epoch, provenance) {
+        if (!provenance || typeof provenance.epochMs !== 'number') return null;
+        entityFrame.runs = runsAfterEpoch(entityFrame.runs, provenance.epochMs);
+        epoch.muted.push(key);
+        epoch.sources[key] = { issue: provenance.issue, closedAt: provenance.closedAt };
+        return provenance.epochMs;
+    }
+
     var runs = scopedRuns(input.runs, input.cfg, input.nowMs);
     var prIndex = input.prIndex || { byNumber: {}, byHead: {} };
+    var epochProbe = typeof input.epochProbe === 'function' ? input.epochProbe : null;
     var frames = {};
     var keyList = [];
+    var epoch = { muted: [], sources: {} };
     for (var i = 0; i < runs.length; i++) {
         var run = runs[i];
         var entityKey = familyKeyOf(run.key, prIndex, input.cfg);
@@ -535,9 +595,16 @@ function buildFrame(input) {
         }
     }
     for (var k = 0; k < keyList.length; k++) {
-        finalizeEntityFrame(frames[keyList[k]], input.rowsMap, input.cfg);
+        var key = keyList[k];
+        var entityFrame = frames[key];
+        var epochMs = null;
+        if (epochProbe) {
+            epochMs = epochMsFor(entityFrame, key, epoch,
+                epochProbe(key, entityFrame.sourceKeys));
+        }
+        finalizeEntityFrame(entityFrame, input.rowsMap, input.cfg, epochMs);
     }
-    return { nowMs: input.nowMs, cfg: input.cfg, keys: frames, keyList: keyList };
+    return { nowMs: input.nowMs, cfg: input.cfg, keys: frames, keyList: keyList, epoch: epoch };
 }
 
 // ── streak machinery (predicates.md §0 + ordering §5) ────────────────────────

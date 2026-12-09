@@ -10,7 +10,11 @@
  */
 /* global suite, test, assert, loadModule, makeRequire */
 
-var reaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
+var realEvalRows = loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {});
+var reaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({
+    './tokenBurnEpoch.js': loadModule('js/common/tokenBurnEpoch.js',
+        makeRequire({ './tokenBurnEvalRows.js': realEvalRows }), {})
+}), {});
 
 var NOW = Date.parse('2026-12-01T12:00:00Z');
 
@@ -490,7 +494,9 @@ suite('tokenBurnReaction — anchor skip stamp + explanation comment (2026-12-08
         assert.contains(body, 'green but no landing', 'the reason gloss from the primary strike');
         assert.contains(body, 'P1 dev', 'the top strike predicate + leg');
         assert.contains(body, 'agent:skip');
-        assert.contains(body, 'REMOVE', 'the human resume instruction');
+        assert.contains(body, 'close the reaction issue FIRST',
+            'the resume instruction is the two-step close-then-strip protocol');
+        assert.contains(body, 'THEN remove the `agent:skip` label');
         assert.notContains(body, '@', 'no @mentions');
         assert.equal(result.filed[0].anchorCommentError, null);
     });
@@ -898,5 +904,40 @@ suite('tokenBurnReaction — fixability classes (defender v2)', function() {
         assert.deepEqual(h.calls.anchors, []);
         assert.deepEqual(h.calls.comments, []);
         assert.deepEqual(h.calls.creates, []);
+    });
+});
+
+// ── closed-issue epoch mute: revival body + close-first resume protocol ─────
+
+suite('tokenBurnReaction — revival linkage + close-first stamp comment (2026-12-08)', function() {
+
+    test('(b) a revived entity\'s NEW issue body carries the Follows-up linkage line', function() {
+        var h = ioOf({});
+        var cfg = cfgOf({ epochSources: { 'gh-123': { issue: 42, closedAt: '2026-11-30T09:15:00.000Z' } } });
+        reaction.fileIssues([strike('gh-123', 'P1', 'dev')], cfg, h.io, NOW);
+        assert.equal(h.calls.creates.length, 1, 'a NEW issue files (the closed one never dedups)');
+        assert.contains(h.calls.creates[0].body,
+            'Follows up #42 (closed at 2026-11-30T09:15:00.000Z)',
+            'the ci_analyst-precedent linkage line');
+    });
+
+    test('no epoch source → no linkage line (pre-feature body shape)', function() {
+        var body = reaction.buildBody([strike('gh-123', 'P1', 'dev')], cfgOf({}));
+        assert.notContains(body, 'Follows up');
+        var bodyOther = reaction.buildBody([strike('gh-123', 'P1', 'dev')],
+            cfgOf({ epochSources: { 'gh-200': { issue: 7, closedAt: '2026-11-30T09:15:00.000Z' } } }));
+        assert.notContains(bodyOther, 'Follows up');
+    });
+
+    test('(h) the fresh-stamp comment carries the close-first two-step instruction', function() {
+        var h = ioOf({});
+        reaction.fileIssues([strike('gh-154', 'P1', 'dev')], cfgOf({}), h.io, NOW);
+        assert.equal(h.calls.comments.length, 1);
+        var body = h.calls.comments[0].body;
+        var closeAt = body.indexOf('close the reaction issue FIRST');
+        var stripAt = body.indexOf('THEN remove the `agent:skip` label');
+        assert.ok(closeAt !== -1, 'step 1: close the reaction issue FIRST');
+        assert.ok(stripAt !== -1, 'step 2: THEN remove agent:skip');
+        assert.ok(closeAt < stripAt, 'the close comes FIRST — no tick can re-stamp between the steps');
     });
 });

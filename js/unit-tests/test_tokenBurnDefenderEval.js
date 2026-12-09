@@ -712,3 +712,175 @@ suite('tokenBurnEval — entityLifecycle (D4)', function() {
         assert.equal(lc.probeFailed, true);
     });
 });
+
+// ── closed-issue epoch mute — per-entity observation slicing (owner Q2) ──────
+
+/** A closed-issue epoch probe mock: epochByEntity maps entityKey →
+ *  { issue, closedAt, epochMs } | null. Records the (key, sourceKeys)
+ *  calls. */
+function epochProbeOf(epochByEntity) {
+    var calls = [];
+    var probe = function (entityKey, sourceKeys) {
+        calls.push({ key: entityKey, sourceKeys: sourceKeys.slice() });
+        return epochByEntity[entityKey] || null;
+    };
+    probe.calls = calls;
+    return probe;
+}
+
+function epochAt(minuteOffsetFromNow, issueNumber) {
+    return { issue: issueNumber === undefined ? 42 : issueNumber,
+        closedAt: iso(minuteOffsetFromNow), epochMs: NOW + minuteOffsetFromNow * 60000 };
+}
+
+suite('tokenBurnEval — buildFrame epochProbe: runs are sliced per entity', function() {
+
+    test('runs concluded BEFORE closedAt are dropped; runs at/after it stay', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-90) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [
+                run(1, 'gh-123', 'failure', iso(-120), iso(-110)),
+                run(2, 'gh-123', 'failure', iso(-91), iso(-90.5)),
+                run(3, 'gh-123', 'failure', iso(-60), iso(-50))
+            ],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [3],
+            'run 1 and run 2 concluded before closedAt — not evidence; the boundary run 3 stays');
+    });
+
+    test('a run without a usable conclusion time cannot prove itself post-epoch — dropped', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-90) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [
+                run(1, 'gh-123', 'failure', iso(-60), iso(-50)),
+                run(2, 'gh-123', 'failure', null, null)
+            ],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [1],
+            'the mute never flags from unprovable history');
+    });
+
+    test('an entity whose ENTIRE window is pre-epoch keeps zero observations and stays in the frame', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-10) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [run(1, 'gh-123', 'failure', iso(-120), iso(-110))],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.equal(frame.keyList.join(','), 'gh-123', 'silent, not dropped');
+        assert.deepEqual(frame.keys['gh-123'].runs, []);
+        assert.deepEqual(frame.keys['gh-123'].rows, []);
+    });
+
+    test('the probe runs ONCE per entity with the COMPLETE source-key list', function() {
+        var probe = epochProbeOf({});
+        tokenBurnEval.buildFrame({
+            runs: [
+                run(1, 'gh-123', 'failure', iso(-120), iso(-110)),
+                run(2, 'pr-77', 'failure', iso(-120), iso(-110))
+            ],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW,
+            prIndex: { byNumber: { '77': { number: 77, state: 'open', headRefName: 'ai/gh-123' } },
+                byHead: { 'ai/gh-123': [{ number: 77, state: 'open' }] } },
+            epochProbe: probe
+        });
+        assert.equal(probe.calls.length, 1,
+            'one probe per entity, AFTER grouping — never per run');
+        assert.equal(probe.calls[0].key, 'gh-123', 'the family anchor is probed');
+        assert.deepEqual(probe.calls[0].sourceKeys, ['gh-123', 'pr-77'],
+            'the family\'s member keys are complete when the epoch probe runs');
+    });
+
+    test('no epochProbe → the full history window (pre-feature behavior, empty epoch block)', function() {
+        var frame = tokenBurnEval.buildFrame({
+            runs: [run(1, 'gh-123', 'failure', iso(-120), iso(-110))],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} }
+        });
+        assert.equal(frame.keys['gh-123'].runs.length, 1);
+        assert.deepEqual(frame.epoch, { muted: [], sources: {} });
+    });
+
+    test('a probe miss for an entity leaves its window untouched (epoch block stays empty)', function() {
+        var probe = epochProbeOf({ 'gh-999': epochAt(-10) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [run(1, 'gh-123', 'failure', iso(-120), iso(-110))],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.equal(frame.keys['gh-123'].runs.length, 1);
+        assert.deepEqual(frame.epoch, { muted: [], sources: {} });
+    });
+});
+
+suite('tokenBurnEval — buildFrame epochProbe: rows are sliced, shared inputs are not', function() {
+
+    test('the muted entity\'s pre-epoch rows are dropped from ITS row list — the rowsMap itself is untouched', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-90) });
+        var rowsMap = {
+            'issue-123': [row('dev', iso(-109), 10, ''), row('dev', iso(-100), 10, 'reported')],
+            'issue-200': [row('dev', iso(-109), 10, '')]
+        };
+        var frame = tokenBurnEval.buildFrame({
+            runs: [
+                run(1, 'gh-123', 'success', iso(-120), iso(-110)),
+                run(2, 'gh-200', 'success', iso(-120), iso(-110))
+            ],
+            rowsMap: rowsMap, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.deepEqual(frame.keys['gh-123'].rows, [],
+            'both gh-123 rows are pre-epoch — the P4a walk sees none of them');
+        assert.equal(frame.keys['gh-200'].rows.length, 1, 'the OTHER entity keeps its row');
+        assert.equal(rowsMap['issue-123'].length, 2, 'the shared rowsMap is NEVER filtered (owner Q2)');
+    });
+
+    test('a muted entity\'s post-epoch row survives and an untimeable row is dropped', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-90) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [run(1, 'gh-123', 'success', iso(-60), iso(-50))],
+            rowsMap: {
+                'issue-123': [
+                    { leg: 'dev', at: 'junk', requests: 10, source: 'reported' },
+                    row('dev', iso(-80), 10, 'reported')
+                ]
+            },
+            cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.equal(frame.keys['gh-123'].rows.length, 1,
+            'the untimeable row cannot prove itself post-epoch — dropped');
+        assert.equal(frame.keys['gh-123'].rows[0].at, iso(-80),
+            'the pre-slice row at -80 is post-epoch (>= closedAt -90) and stays');
+    });
+
+    test('the frame.epoch block carries the muted provenance (issue + closedAt)', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-90, 42) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [run(1, 'gh-123', 'success', iso(-120), iso(-110))],
+            rowsMap: {}, cfg: cfgOf({}), nowMs: NOW, prIndex: { byNumber: {}, byHead: {} },
+            epochProbe: probe
+        });
+        assert.deepEqual(frame.epoch.muted, ['gh-123']);
+        assert.deepEqual(frame.epoch.sources['gh-123'], { issue: 42, closedAt: iso(-90) });
+    });
+
+    test('the evalWindowRuns trim applies to the POST-epoch observations (a fresh window)', function() {
+        var probe = epochProbeOf({ 'gh-123': epochAt(-100) });
+        var frame = tokenBurnEval.buildFrame({
+            runs: [
+                run(1, 'gh-123', 'failure', iso(-130), iso(-120)),
+                run(2, 'gh-123', 'failure', iso(-60), iso(-50)),
+                run(3, 'gh-123', 'failure', iso(-40), iso(-30)),
+                run(4, 'gh-123', 'failure', iso(-20), iso(-10))
+            ],
+            rowsMap: {}, cfg: cfgOf({ evalWindowRuns: 2 }), nowMs: NOW,
+            prIndex: { byNumber: {}, byHead: {} }, epochProbe: probe
+        });
+        assert.deepEqual(frame.keys['gh-123'].runs.map(function (o) { return o.run.id; }), [3, 4],
+            'run 1 is pre-epoch (dropped); the trim then keeps the newest 2 post-epoch runs');
+    });
+});

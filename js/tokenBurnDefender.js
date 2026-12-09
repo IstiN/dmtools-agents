@@ -35,7 +35,8 @@
  *   configPath   — optional explicit .dmtools/config.js path
  *   ioOverrides  — TEST SEAM (machineSm ghRunner parity): object whose members
  *                  replace the io adapter's methods (listRuns, fetchTokenRows,
- *                  gatherEvidence, searchOpenIssuesByLabel, createIssue,
+ *                  gatherEvidence, searchOpenIssuesByLabel,
+ *                  searchClosedIssuesByLabel, createIssue,
  *                  labelAnchor, fetchAnchorLabels, commentAnchor, ...).
  *
  * customParams.tokenBurnDefender defaults (every value patchable on every
@@ -67,6 +68,10 @@ var tokenBurnIo = require('./common/tokenBurnIo.js');
 // js/common/tokenBurnLandingEvidence.js — DEFAULT_CONFIG below re-uses the
 // shared constant so the duplicated lists cannot drift (pinned by tests).
 var tokenBurnLandingEvidence = require('./common/tokenBurnLandingEvidence.js');
+// The closed-issue epoch mute (2026-12-08): the epoch probe over the
+// entity's tb: dedup label set (max closedAt of CLOSED issues) — see
+// epochProbeOf below.
+var tokenBurnEpoch = require('./common/tokenBurnEpoch.js');
 
 var AGENT_ID = 'token_burn_defender';
 var VERDICT_PATH = 'outputs/token_burn_defender_result.json';
@@ -216,6 +221,12 @@ function listCallout(list, label) {
         : '';
 }
 
+/** The epoch-muted counter for the summary line (0 without an epoch block —
+ *  hand-built verdicts, legacy callers). */
+function epochMutedCount(verdict) {
+    return verdict.epoch && verdict.epoch.muted ? verdict.epoch.muted.length : 0;
+}
+
 /** The one-line tick summary (window counters + the blind-spot callouts). */
 function summarizeLine(verdict) {
     return 'Token-burn defender — ' + verdict.repository +
@@ -228,6 +239,7 @@ function summarizeLine(verdict) {
         ', ci-heal-suppressed ' + verdict.suppressedCiHeal.length +
         ', observe-only ' + verdict.observed.length +
         listCallout(verdict.window.closedEntities, 'closed-skipped') +
+        ', epoch-muted ' + epochMutedCount(verdict) +
         (verdict.planned.length > 0 ? ', would-file ' + verdict.planned.length : '') +
         listCallout(verdict.window.keysWithoutEvidence, 'EVIDENCE-BLIND keys') +
         listCallout(verdict.window.keysWithoutLifecycle, 'LIFECYCLE-BLIND keys');
@@ -326,6 +338,40 @@ function lifecycleGate(frame, prIndex, io, cfg) {
 }
 
 /**
+ * The closed-issue epoch probe for one tick (owner design 2026-12-08,
+ * Q1–Q4): per entity, search CLOSED issues carrying any of the entity's tb:
+ * dedup labels (tb:<key> ∪ tb:<sourceKey>) and take max(closedAt) as the
+ * epoch — runs concluded before it stop being evidence for THAT entity
+ * (the slicing happens inside tokenBurnEval.buildFrame, per-entity
+ * observations only; the shared tick-wide inputs stay intact). Wired into
+ * buildFrame as `epochProbe`. Unconditional (owner Q3: no config knob).
+ */
+function epochProbeOf(io, cfg) {
+    return function (entityKey, sourceKeys) {
+        return tokenBurnEpoch.probeEntityEpoch(io, cfg,
+            tokenBurnEpoch.dedupeLabelsForKeys(entityKey, sourceKeys));
+    };
+}
+
+/** The tick's epoch block limited to the entities the D4 lifecycle gate
+ *  KEPT: a lifecycle-closed entity is `closed-skipped`, not `epoch-muted`
+ *  (the two mute counters stay disjoint) — its provenance also stays out of
+ *  cfg.epochSources, so no revival linkage can name an entity the gate
+ *  dropped. */
+function survivingEpochOf(frame) {
+    var raw = (frame && frame.epoch) || { muted: [], sources: {} };
+    var block = { muted: [], sources: {} };
+    var muted = raw.muted || [];
+    for (var i = 0; i < muted.length; i++) {
+        var key = muted[i];
+        if (frame.keys[key] === undefined) continue;
+        block.muted.push(key);
+        block.sources[key] = raw.sources[key];
+    }
+    return block;
+}
+
+/**
  * One defender tick: probe (runs × token rows × postconditions → strikes)
  * then react (unassigned needs-human issue per burned ENTITY). Returns the
  * verdict object (also written to outputs/token_burn_defender_result.json).
@@ -358,10 +404,17 @@ function action(params) {
 
     var prIndex = io.fetchPrIndex(cfg);
     var frame = tokenBurnEval.buildFrame({
-        runs: rawRuns, rowsMap: rowsMap, cfg: cfg, nowMs: nowMs, prIndex: prIndex });
+        runs: rawRuns, rowsMap: rowsMap, cfg: cfg, nowMs: nowMs, prIndex: prIndex,
+        epochProbe: epochProbeOf(io, cfg) });
     // D4 lifecycle guard BEFORE evidence/probes: closed entities never flag
     // and never burn evidence calls; probe failures stay alive + surfaced.
     var lifecycle = lifecycleGate(frame, prIndex, io, cfg);
+    // Closed-issue epoch mute (owner design 2026-12-08): the provenance of
+    // the entities the gate KEPT. cfg is tick-owned (resolveConfig built it
+    // fresh) — stamping the surviving sources lets the reaction carry the
+    // revival linkage line on a post-epoch fresh filing.
+    var epoch = survivingEpochOf(frame);
+    if (Object.keys(epoch.sources).length > 0) cfg.epochSources = epoch.sources;
     var evidence = io.gatherEvidence(cfg, frame.keyList.map(function (k) { return frame.keys[k]; }), prIndex);
     var strikes = tokenBurnPredicates.findStrikes(frame, evidence, cfg);
     var reaction = tokenBurnReaction.fileIssues(strikes, cfg, io, nowMs);
@@ -373,6 +426,7 @@ function action(params) {
         generatedAt: new Date(nowMs).toISOString(),
         window: verdictWindow(cfg, frame, keysWithoutEvidenceOf(evidence, frame),
             lifecycle.closed, lifecycle.blind),
+        epoch: epoch,
         strikes: strikes,
         filed: reaction.filed,
         duplicates: reaction.duplicates,
@@ -395,6 +449,9 @@ if (typeof module !== 'undefined' && module.exports) {
         resolveRepoCfg: resolveRepoCfg,
         loadProjectConfigSafe: loadProjectConfigSafe,
         createIo: createIo,
+        epochProbeOf: epochProbeOf,
+        survivingEpochOf: survivingEpochOf,
+        summarizeLine: summarizeLine,
         DEFAULT_CONFIG: DEFAULT_CONFIG,
         AGENT_ID: AGENT_ID,
         VERDICT_PATH: VERDICT_PATH

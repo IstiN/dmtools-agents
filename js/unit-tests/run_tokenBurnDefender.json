@@ -7,6 +7,7 @@
         "js/unit-tests/test_tokenBurnDefenderEval.js",
         "js/unit-tests/test_tokenBurnDefenderPredicates.js",
         "js/unit-tests/test_tokenBurnDefenderReaction.js",
+        "js/unit-tests/test_tokenBurnDefenderEpoch.js",
         "js/unit-tests/test_tokenBurnDefenderAgent.js"
       ]
     }
