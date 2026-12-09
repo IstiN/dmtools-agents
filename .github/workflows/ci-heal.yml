@@ -456,7 +456,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
-          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY || secrets.ZAI_CODE_KEY }}
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY || secrets.ZAI_CODE_KEY || secrets.ENV_KEY_1 }}
           AI_AGENT_PROVIDER: fa
           DEFAULT_TRACKER: github
         run: |

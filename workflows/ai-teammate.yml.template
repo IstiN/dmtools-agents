@@ -134,7 +134,8 @@ env:
   FA_VERSION: latest
   # ─────────────────────────────────────────────────────────────────────────
   # Secrets expected: SOURCE_GITHUB_TOKEN (PAT), plus the AI provider key
-  # referenced by the runner configs (e.g. ZAI_CODE_KEY / KIMI_REVIEW_KEY).
+  # referenced by the runner configs: generic slots ENV_KEY_1..ENV_KEY_6, or
+  # the legacy provider-named keys (e.g. ZAI_CODE_KEY / KIMI_REVIEW_KEY).
 
 jobs:
   guard:

@@ -87,8 +87,9 @@ future provider) funnel needs no per-SCM fetch.
 |---|---|---|
 | `SOURCE_GITHUB_TOKEN` | ai-teammate legs, auto-update | **PAT of the machine account** (not the default `GITHUB_TOKEN`): labels added with `GITHUB_TOKEN` do not fire `issues:` events (#116 lesson), and bot pushes must not be `github-actions[bot]` (non-collaborator → runs land in `action_required`). |
 | `PAT_TOKEN` | auto-update (first choice) | owner PAT; pushes with it definitely trigger downstream CI |
-| `ZAI_CODE_KEY` | dev/rework legs | z.ai API key (glm) |
-| `KIMI_REVIEW_KEY` | review leg | kimi API key |
+| `ENV_KEY_1..6` | all fa legs | generic provider key slots: a queue entry references one by name via `apiKeyEnv: "ENV_KEY_n"` — provider/model/baseUrl stay in the queue JSON, only the key env name is generic. Slot numbering convention: **slot 1 = primary coding key**. `ENV_KEY_n_BASE64` twins accepted. Multi-account failover for generic slots = explicit extra queue entries in failover order (§6). |
+| `ZAI_CODE_KEY` | dev/rework legs | z.ai API key (glm) — legacy provider-named key, **deprecated for migration** to the generic slots above |
+| `KIMI_REVIEW_KEY` | review leg | kimi API key — legacy provider-named key, **deprecated for migration** to the generic slots above |
 
 ### 3.3 Variables (repo or org)
 
@@ -476,6 +477,20 @@ fallbacks in index order; unset/empty variants are skipped; variants already ref
 by an existing queue entry are not duplicated. The harness walks the enriched queue at
 runtime, so a 429 on the primary key fails over to the fallback key mid-leg.
 — first healthy provider wins.
+
+**Generic key slots (gh-1591):** queue entries may reference the generic
+`ENV_KEY_1..6` slots instead of provider-named secrets — set `apiKeyEnv: "ENV_KEY_n"`
+in the queue entry; provider/model/baseUrl stay described in the entry (the queue JSON
+is the descriptor, no new config concepts). Slot numbering convention: slot 1 = primary
+coding key; slots 2..6 are additional accounts/providers. Multi-account failover for
+generic names = **explicit extra queue entries in failover order** (duplicate the
+entry, change `apiKeyEnv`, order entries head-first). The gh-1381 `E_1..E_5`
+auto-append above keeps working for legacy provider-named keys only and is a no-op
+for `ENV_KEY_n` (it derives variant names from the entry's key env — `ENV_KEY_1_1.._5`
+are not part of the deployment convention). The `_BASE64` twin support applies to any
+referenced key env, generic included: a leg can carry the key as `ENV_KEY_n_BASE64`.
+Quota probing selects targets by `provider_type` + host (zai entries on api.z.ai), not
+by env-var name — generic-slot entries are probed/re-ordered exactly like legacy ones.
 
 All runners share the `timerAutoCommitAndSave` WIP timer (5 min commits,
 `[skip ci]`-able — see §9) and tracker-aware comment formatting

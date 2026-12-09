@@ -9,7 +9,8 @@
 #
 # Gate: the loop starts when a human ASSIGNS an issue to `ai-teammate`.
 # Secrets via `secrets: inherit`: SOURCE_GITHUB_TOKEN (present), plus
-# ZAI_CODE_KEY / KIMI_REVIEW_KEY when the fa/zai runners are used.
+# ENV_KEY_1..ENV_KEY_6 generic slots, or the legacy provider-named keys
+# ZAI_CODE_KEY / KIMI_REVIEW_KEY, when the fa/zai runners are used.
 #
 # gh-676 (2026-10-03): while this file was unparseable (#669 residue —
 # duplicate permission keys, fixed in #671), GitHub kept a stale push-event
