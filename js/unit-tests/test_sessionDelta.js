@@ -701,7 +701,9 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
                 'bash -c \'set -euo pipefail',
                 'REPO_ROOT="$(pwd)"',
                 'source "$REPO_ROOT/scripts/providers/fa.sh"',
-                'unset FA_PROVIDER_TYPE FA_PROVIDER_CONFIG',
+                '# hermetic: strip every FA_*/key env the host may leak — bare unset-able refs must explode deterministically under set -u',
+                'unset FA_PROVIDER_TYPE FA_PROVIDER_CONFIG FA_PROVIDERS_QUEUE FA_KEY_ENV_VAR FA_QUOTA_PROBE',
+                'unset ZAI_CODE_KEY ZAI_CODE_KEY_1 ZAI_CODE_KEY_2 ZAI_CODE_KEY_3 ZAI_CODE_KEY_4 ZAI_CODE_KEY_5 ZAI_API_KEY KIMI_API_KEY KIMI_CODE_KEY KIMI_REVIEW_KEY ENV_KEY_1 ENV_KEY_1_BASE64 ENV_KEY_2',
                 '# Case A: legacy provider-named keys -> exactly one warning line per name, on stderr',
                 'export FA_PROVIDERS_QUEUE="[{\\"provider_type\\":\\"zai\\",\\"provider_config\\":{\\"model\\":\\"glm-5.3\\",\\"apiKeyEnv\\":\\"ZAI_CODE_KEY\\"}},{\\"provider_type\\":\\"openai-completions\\",\\"provider_config\\":{\\"baseUrl\\":\\"https://api.kimi.com/coding/v1\\",\\"model\\":\\"k2p5\\",\\"apiKeyEnv\\":\\"KIMI_REVIEW_KEY\\"}}]"',
                 'W="$(_fa_warn_legacy_key_envs 2>&1)"',
@@ -726,7 +728,9 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
                 'export FA_PROVIDERS_QUEUE="[{\\"provider_type\\":\\"zai\\",\\"provider_config\\":{\\"model\\":\\"glm-5.3\\",\\"apiKeyEnv\\":\\"ZAI_CODE_KEY\\"}}]"',
                 'R="$(_fa_resolve_env 2>&1)"',
                 '[ "$(printf "%s\\n" "$R" | grep -c "legacy provider key env")" = "1" ]',
-                '[ "$FA_PROVIDER_TYPE" = "zai" ]',
+                '# _fa_resolve_env exports live inside its subshell — assert there (set -u: guard the expansion)',
+                'T="$(_fa_resolve_env >/dev/null 2>&1; printf "%s" "${FA_PROVIDER_TYPE:-}")"',
+                '[ "$T" = "zai" ]',
                 'echo "IT_1D_OK"\''
             ].join('\n')
         });
