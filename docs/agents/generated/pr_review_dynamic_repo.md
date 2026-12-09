@@ -52,8 +52,6 @@ Full prompt / instruction set: [`agents/snapshots/pr_review_dynamic_repo.md`](ag
 _Prepare PR for Review — Dynamic Repository variant (preCliJSAction)_
 
 - Source: `agents/js/preparePRForReviewDynamicRepo.js`
-- Side effects:
-  - post ticket comment (via tracker)
 - Parameters (customParams):
   - `allowApproveWithSuggestions`
   - `branchCreateFnPath`
