@@ -1,17 +1,4 @@
 {
-  "issue-1540": [
-    {
-      "leg": "review",
-      "at": "2026-11-25T11:59:30Z",
-      "prompt": 371403,
-      "completion": 28948,
-      "total": 400351,
-      "cacheRead": 4647680,
-      "requests": 29,
-      "source": "reported",
-      "model": "glm-5.3-flash"
-    }
-  ],
   "pr-1542": [
     {
       "leg": "review",
@@ -898,6 +885,17 @@
       "total": 283800,
       "cacheRead": 2442496,
       "requests": 32,
+      "source": "reported",
+      "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "review",
+      "at": "2026-12-09T12:37:25Z",
+      "prompt": 251664,
+      "completion": 4508,
+      "total": 256172,
+      "cacheRead": 1467712,
+      "requests": 14,
       "source": "reported",
       "model": "glm-5.3-flash"
     }
