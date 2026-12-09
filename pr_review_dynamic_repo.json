@@ -1,0 +1,17 @@
+{
+  "name": "Teammate",
+  "parent": {
+    "path": "pr_review.json",
+    "merge": [
+      "params.cliPrompts"
+    ]
+  },
+  "params": {
+    "metadata": {
+      "contextId": "pr_review_dynamic_repo",
+      "descriptionPath": "agents/docs/agents/pr_review_dynamic_repo.md"
+    },
+    "preCliJSAction": "agents/js/preparePRForReviewDynamicRepo.js",
+    "postJSAction": "agents/js/postPRReviewCommentsDynamicRepo.js"
+  }
+}

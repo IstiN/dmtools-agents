@@ -3,6 +3,7 @@
  * (js/requireTicket.js, js/assignForReview.js,
  * js/postDevelopTicketDynamicRepo.js, js/postDevelopBugDynamicRepo.js,
  * js/postStoryTestAutomationResultsDynamicRepo.js,
+ * js/preparePRForReviewDynamicRepo.js, js/postPRReviewCommentsDynamicRepo.js,
  * js/branchNaming/issueType_naming.js).
  * They keep every production function under the CRAP gate's coverage.
  *
@@ -101,6 +102,67 @@ suite('postStoryTestAutomationResultsDynamicRepo.action', function() {
         var mod = loadModule('js/postStoryTestAutomationResultsDynamicRepo.js', makeRequire({
             './resolveRepoFromTicket.js': { action: function() { return true; } },
             './postStoryTestAutomationResults.js': { action: function() { return failure; } }
+        }));
+        assert.equal(mod.action({}), failure);
+    });
+});
+
+suite('preparePRForReviewDynamicRepo.action', function() {
+    var branchSetup = loadModule('js/common/branchSetup.js', makeRequire({}));
+
+    function loadWrapper(resolveFn, writes) {
+        var helper = loadModule('js/common/dynamicRepoSetup.js', makeRequire({
+            '../resolveRepoFromTicket.js': { action: resolveFn },
+            './branchSetup.js': branchSetup
+        }), { file_write: function(w) { writes.push(w); } });
+        return loadModule('js/preparePRForReviewDynamicRepo.js', makeRequire({
+            './common/dynamicRepoSetup.js': helper,
+            './preparePRForReview.js': { action: function(p) { p.prepared = true; return 'ok'; } }
+        }), { file_write: function(w) { writes.push(w); } });
+    }
+
+    test('resolves the repo first, then prepares the review with the resolved targetRepository', function() {
+        var order = [];
+        var writes = [];
+        var mod = loadWrapper(function(p) {
+            order.push('resolve');
+            p.customParams = { targetRepository: { repo: 'my-repo', workingDir: './dependencies/my-repo' } };
+            return true;
+        }, writes);
+        var params = {};
+        assert.equal(mod.action(params), 'ok');
+        assert.deepEqual(order, ['resolve']);
+        assert.equal(params.prepared, true, 'preparePRForReview ran in the same call');
+        var marker = null;
+        for (var i = 0; i < writes.length; i++) {
+            if (writes[i].path === '.dmtools-target-workingdir') marker = writes[i];
+        }
+        assert.ok(marker, 'workingDir marker written');
+        assert.equal(marker.content, './dependencies/my-repo');
+    });
+
+    test('aborts without preparing when the resolver returns false', function() {
+        var mod = loadWrapper(function() { return false; }, []);
+        assert.equal(mod.action({}), false);
+    });
+});
+
+suite('postPRReviewCommentsDynamicRepo.action', function() {
+    test('resolves the repo first, then posts the review with the same params', function() {
+        var order = [];
+        var mod = loadModule('js/postPRReviewCommentsDynamicRepo.js', makeRequire({
+            './resolveRepoFromTicket.js': { action: function(p) { order.push('resolve'); p.resolved = true; return true; } },
+            './postPRReviewComments.js': { action: function(p) { order.push('post:' + p.resolved); return 'ok'; } }
+        }));
+        assert.equal(mod.action({}), 'ok');
+        assert.deepEqual(order, ['resolve', 'post:true']);
+    });
+
+    test('propagates the post-action failure result unchanged', function() {
+        var failure = { success: false, error: 'boom' };
+        var mod = loadModule('js/postPRReviewCommentsDynamicRepo.js', makeRequire({
+            './resolveRepoFromTicket.js': { action: function() { return true; } },
+            './postPRReviewComments.js': { action: function() { return failure; } }
         }));
         assert.equal(mod.action({}), failure);
     });
