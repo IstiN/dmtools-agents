@@ -12,6 +12,10 @@
       "descriptionPath": "agents/docs/agents/pr_review_dynamic_repo.md"
     },
     "preCliJSAction": "agents/js/preparePRForReviewDynamicRepo.js",
-    "postJSAction": "agents/js/postPRReviewCommentsDynamicRepo.js"
+    "postJSAction": "agents/js/postPRReviewCommentsDynamicRepo.js",
+    "customParams": {
+      "checkOpenPR": false,
+      "requireTargetRepo": true
+    }
   }
 }

@@ -19,8 +19,10 @@ Configured via `customParams` in the agent JSON or the project `.dmtools/config.
 - `repositoriesFile` — path to the repository metadata file (default `.dmtools/repositories.json`), mapping repo name to `branch`, `gitlabGroup`/owner and optional `workingDir`.
 - `dependenciesDir` — base directory for cloned repositories (default `./dependencies`); `workingDir` defaults to `{dependenciesDir}/{repo}` when the repositories file does not specify one.
 - `targetRepository` — explicit repository override block (`owner`, `repo`, `baseBranch`, `workingDir`); when set, the resolver's result is applied on top of the project defaults via `configLoader`.
+- `requireTargetRepo` — strict mode, **`true` in this variant**. The resolver is fail-open: a ticket whose summary carries no `[repo-name]` tag resolves no repository, and the project *default* repository would be used — the review would then be posted to a repository the ticket never named. With strict mode on, the leg aborts instead and posts a "Target Repository Not Resolved" comment on the ticket. Set it to `false` to fall back to the default repository (the behavior of the other dynamic-repo agents). PR-anchored runs (`pr-<n>`) are exempt — they are bound to the repository the job runs in.
+- `checkOpenPR` — **`false` in this variant** (overrides the `pr_review` default `true`). The inherited `preJSAction` open-PR guard runs *before* the repository is resolved, so it would search the project default repository, find no PR and skip the ticket. The open PR is still verified against the resolved repository by `preparePRForReview`.
 
-All other `pr_review` parameters (`responseTarget`, `reviewPolicy`, `autoStartRework`, `formalGithubReview`, `checkOpenPR`, `removeLabel`, …) apply unchanged.
+All other `pr_review` parameters (`responseTarget`, `reviewPolicy`, `autoStartRework`, `formalGithubReview`, `removeLabel`, …) apply unchanged.
 
 ## SM wiring
 
@@ -50,6 +52,8 @@ Full prompt / instruction set: [`agents/snapshots/pr_review_dynamic_repo.md`](ag
 _Prepare PR for Review — Dynamic Repository variant (preCliJSAction)_
 
 - Source: `agents/js/preparePRForReviewDynamicRepo.js`
+- Side effects:
+  - post ticket comment (via tracker)
 - Parameters (customParams):
   - `allowApproveWithSuggestions`
   - `branchCreateFnPath`
@@ -65,6 +69,7 @@ _Prepare PR for Review — Dynamic Repository variant (preCliJSAction)_
   - `parentContextFetch`
   - `repoNameStrategy`
   - `repositoriesFile`
+  - `requireTargetRepo`
   - `reviewPolicy`
   - `reviewPolicy.identity`
   - `targetRepository`
@@ -98,6 +103,7 @@ _Post PR Review Comments — Dynamic Repository variant (postJSAction)_
   - `removeLabel`
   - `repoNameStrategy`
   - `repositoriesFile`
+  - `requireTargetRepo`
   - `reviewPolicy`
   - `reviewPolicy.identity`
   - `smFallback`
@@ -112,6 +118,8 @@ _Post PR Review Comments — Dynamic Repository variant (postJSAction)_
 
 ## Custom params
 
+- `checkOpenPR`: `false`
+- `requireTargetRepo`: `true`
 - `allowApproveWithSuggestions` _(used by JS action)_
 - `branchCreateFnPath` _(used by JS action)_
 - `childQuestions` _(used by JS action)_

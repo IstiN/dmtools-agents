@@ -676,6 +676,26 @@ suite('resolveParentMerge — parent inheritance', function() {
         ]);
     });
 
+    test('child customParams deep-merges over the parent — sibling keys survive (#1593)', function() {
+        var builder = loadBuilder({
+            'agents/pr_review.json': JSON.stringify({
+                params: {
+                    preJSAction: 'agents/js/checkWipLabel.js',
+                    customParams: { responseTarget: 'scm', removeLabel: 'sm_story_review_triggered', checkOpenPR: true }
+                }
+            })
+        });
+        var fs = require('fs');
+        var child = JSON.parse(fs.readFileSync('pr_review_dynamic_repo.json', 'utf8'));
+        var result = builder.resolveParentMerge(child, 'agents/pr_review_dynamic_repo.json');
+        // The dynamic-repo variant disables the preJSAction open-PR guard: it runs
+        // before the target repo is resolved and would query the project default.
+        assert.equal(result.customParams.checkOpenPR, false, 'variant overrides the guard');
+        assert.equal(result.customParams.responseTarget, 'scm', 'parent sibling key kept');
+        assert.equal(result.customParams.removeLabel, 'sm_story_review_triggered', 'parent sibling key kept');
+        assert.equal(result.preJSAction, 'agents/js/checkWipLabel.js', 'preJSAction still inherited');
+    });
+
     test('returns empty params object when agentJson has no params block', function() {
         var builder = loadBuilder({});
         assert.deepEqual(builder.resolveParentMerge({}, 'agents/child.json'), {});

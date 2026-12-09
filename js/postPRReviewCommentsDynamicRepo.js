@@ -14,12 +14,20 @@
  */
 
 var resolveRepo = require('./resolveRepoFromTicket.js');
+var dynamicRepoSetup = require('./common/dynamicRepoSetup.js');
 var postReview = require('./postPRReviewComments.js');
 
 function action(params) {
     // 1. Re-resolve target repo from ticket summary into params
     resolveRepo.action(params);
 
+    // Strict mode (customParams.requireTargetRepo): same gate as the pre-CLI
+    // hook — the leg never started, so there is no review to post, and the
+    // default-repository fallback must never receive review comments.
+    if (dynamicRepoSetup.targetRepoMissing(params)) {
+        console.warn('postPRReviewCommentsDynamicRepo: no target repository resolved — aborting');
+        return false;
+    }
     // 2. Run standard post-action (inline comments, verdict, ticket updates)
     return postReview.action(params);
 }
