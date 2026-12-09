@@ -603,6 +603,15 @@ suite('buildEncodedConfig payload', function() {
     });
 });
 
+// The #1593 test reads the real shipped pr_review_dynamic_repo.json; the
+// dmtools GraalJS runner has no `fs`, so that test is Node-harness only
+// (same pattern as test_legFailureReport.js / test_duplicationRatchet.js).
+var HAS_NODE_FS = (function () {
+    try {
+        return typeof process !== 'undefined' && !!require('fs');
+    } catch (e) { return false; }
+})();
+
 suite('resolveParentMerge — parent inheritance', function() {
 
     test('returns child params as-is when no parent block', function() {
@@ -676,7 +685,7 @@ suite('resolveParentMerge — parent inheritance', function() {
         ]);
     });
 
-    test('child customParams deep-merges over the parent — sibling keys survive (#1593)', function() {
+    if (HAS_NODE_FS) test('child customParams deep-merges over the parent — sibling keys survive (#1593)', function() {
         var builder = loadBuilder({
             'agents/pr_review.json': JSON.stringify({
                 params: {
