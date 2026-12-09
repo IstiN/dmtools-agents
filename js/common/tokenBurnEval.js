@@ -370,20 +370,27 @@ function appendRun(frame, run, rowsMap, cfg) {
 
 /** The entity's row list: the union of every member source key's rows,
  *  oldest → newest by `at` (P4a walks this per-leg list across the family).
- *  `epochMs` (closed-issue epoch mute) drops rows stamped BEFORE the epoch —
- *  an untimeable row cannot prove itself post-epoch and is dropped too; the
+ *  `epochMs` (closed-issue epoch mute) drops rows stamped BEFORE the epoch;
+ *  the per-row slicing decision lives in the inner keepsRowOf below. The
  *  shared rowsMap itself is NEVER filtered (other entities need it intact —
  *  owner Q2: per-entity observation slicing only). */
 function rowsUnionFor(sourceKeys, rowsMap, epochMs) {
+    /** TRUE when one row survives THIS entity's epoch slice: with no epoch
+     *  in force (null/undefined) every row keeps; an untimeable row cannot
+     *  prove itself post-epoch and a row stamped BEFORE the epoch is
+     *  pre-epoch evidence — both are dropped. */
+    function keepsRowOf(row) {
+        if (epochMs !== null && epochMs !== undefined) {
+            var at = rowAtMs(row);
+            if (at === null || at < epochMs) return false;
+        }
+        return true;
+    }
     var rows = [];
     for (var i = 0; i < sourceKeys.length; i++) {
         var keyRows = rowsFor(rowsMap, sourceKeys[i]) || [];
         for (var r = 0; r < keyRows.length; r++) {
-            if (epochMs !== null && epochMs !== undefined) {
-                var at = rowAtMs(keyRows[r]);
-                if (at === null || at < epochMs) continue;
-            }
-            rows.push(keyRows[r]);
+            if (keepsRowOf(keyRows[r])) rows.push(keyRows[r]);
         }
     }
     rows.sort(function (a, b) {
@@ -557,6 +564,20 @@ function buildFrame(input) {
         return kept;
     }
 
+    /** ONE entity's epoch application — the probe ALREADY RAN (the caller
+     *  invokes epochProbe exactly once per entity, regardless of shape):
+     *  usable provenance { epochMs: number } slices the frame's runs to
+     *  post-epoch evidence (runsAfterEpoch) and stamps the provenance into
+     *  `epoch`, returning the epochMs in force; absent/unusable provenance
+     *  returns null — the entity keeps its full history window. */
+    function epochMsFor(entityFrame, key, epoch, provenance) {
+        if (!provenance || typeof provenance.epochMs !== 'number') return null;
+        entityFrame.runs = runsAfterEpoch(entityFrame.runs, provenance.epochMs);
+        epoch.muted.push(key);
+        epoch.sources[key] = { issue: provenance.issue, closedAt: provenance.closedAt };
+        return provenance.epochMs;
+    }
+
     var runs = scopedRuns(input.runs, input.cfg, input.nowMs);
     var prIndex = input.prIndex || { byNumber: {}, byHead: {} };
     var epochProbe = typeof input.epochProbe === 'function' ? input.epochProbe : null;
@@ -578,13 +599,8 @@ function buildFrame(input) {
         var entityFrame = frames[key];
         var epochMs = null;
         if (epochProbe) {
-            var provenance = epochProbe(key, entityFrame.sourceKeys);
-            if (provenance && typeof provenance.epochMs === 'number') {
-                epochMs = provenance.epochMs;
-                entityFrame.runs = runsAfterEpoch(entityFrame.runs, epochMs);
-                epoch.muted.push(key);
-                epoch.sources[key] = { issue: provenance.issue, closedAt: provenance.closedAt };
-            }
+            epochMs = epochMsFor(entityFrame, key, epoch,
+                epochProbe(key, entityFrame.sourceKeys));
         }
         finalizeEntityFrame(entityFrame, input.rowsMap, input.cfg, epochMs);
     }

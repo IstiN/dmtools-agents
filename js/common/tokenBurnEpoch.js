@@ -79,27 +79,45 @@ function dedupeLabelsForKeys(key, sourceKeys) {
 // ── closed-issue candidates ──────────────────────────────────────────────────
 
 /** One usable epoch candidate { issue, closedAt, epochMs } from a search
- *  hit, or null. TRUST BOUNDARY (live polygon drill 2026-12-08): the
- *  search bridge filters `is:closed` SERVER-SIDE and is the authority on
- *  closedness, so a MISSING state ACCEPTS (a hit without a state field is
- *  still a closed search result) and ONLY an EXPLICIT non-closed state
- *  rejects (state 'open'/'OPEN'/'reopened' = stale/reopened payload —
- *  REOPEN REVOKES: the epoch applies only while the issue is closed). The
- *  closedAt source accepts BOTH spellings — closedAt || closed_at (the
- *  io adapter normalizes REST snake_case items, but the module stays
- *  defensive); a hit without a parseable closedAt in EITHER spelling
- *  cannot set the boundary and never contributes. */
+ *  hit, or null. The shape tolerance lives in the inner helpers below —
+ *  the state check (stateRejectsOf) owns the closedness trust boundary,
+ *  the closedAt read (closedAtMsOf) owns both spellings + the parse —
+ *  and this function composes them: a non-object hit, a rejecting state,
+ *  or an unparsable boundary each yield null (never a candidate). */
 function closedIssueCandidateOf(issue) {
+    /** TRUST BOUNDARY (live polygon drill 2026-12-08): the search bridge
+     *  filters `is:closed` SERVER-SIDE and is the authority on
+     *  closedness, so a MISSING state ACCEPTS (a hit without a state
+     *  field is still a closed search result) and ONLY an EXPLICIT
+     *  non-closed state rejects (state 'open'/'OPEN'/'reopened' = stale/
+     *  reopened payload — REOPEN REVOKES: the epoch applies only while
+     *  the issue is closed). */
+    function stateRejectsOf(issue) {
+        var state = String(issue.state || '').toLowerCase();
+        return state !== '' && state !== 'closed';
+    }
+    /** The hit's closedAt in EITHER spelling — closedAt || closed_at (the
+     *  io adapter normalizes REST snake_case items, but the module stays
+     *  defensive) — with its parsed ms; null when the value cannot set
+     *  the boundary (a hit without a parseable closedAt in either
+     *  spelling never contributes). */
+    function closedAtMsOf(issue) {
+        var closedAt = issue.closedAt || issue.closed_at;
+        var ms = parseMs(closedAt);
+        return ms === null ? null : { closedAt: closedAt, epochMs: ms };
+    }
+    /** The hit's issue number, or null when missing (defensive shape). */
+    function candidateNumberOf(issue) {
+        return issue.number !== undefined && issue.number !== null ? issue.number : null;
+    }
     if (!issue || typeof issue !== 'object') return null;
-    var state = String(issue.state || '').toLowerCase();
-    if (state !== '' && state !== 'closed') return null;
-    var closedAt = issue.closedAt || issue.closed_at;
-    var ms = parseMs(closedAt);
-    if (ms === null) return null;
+    if (stateRejectsOf(issue)) return null;
+    var boundary = closedAtMsOf(issue);
+    if (boundary === null) return null;
     return {
-        issue: issue.number !== undefined && issue.number !== null ? issue.number : null,
-        closedAt: String(closedAt),
-        epochMs: ms
+        issue: candidateNumberOf(issue),
+        closedAt: String(boundary.closedAt),
+        epochMs: boundary.epochMs
     };
 }
 
