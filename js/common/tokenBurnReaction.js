@@ -49,8 +49,8 @@
  *     machine-readable: reaction issues labeled `token-burn` + `agent:skip`
  *     WITHOUT `needs-human` — needs-human presence means "human required",
  *     consistently on the anchor and the issue. The defender NEVER removes
- *     labels (a re-classifying anchor KEEPS its labels — the future health
- *     observer is the only remover).
+ *     labels (a needs-human anchor re-classifying as separable KEEPS it —
+ *     the future health observer is the only remover).
  *   - anchor ensure-target-set (D5, restored 2026-12-08; two-class rework):
  *     the ANCHOR ticket carries `agent:skip` (+ `needs-human` when the
  *     class is human) — family gh-N stamps the anchor ISSUE (its
@@ -64,25 +64,32 @@
  *     (io.fetchAnchorLabels), compute missing = target − present — nothing
  *     missing ⇒ quiet no-op (`anchorAlreadyLabeled`, note 'already labeled',
  *     tick idempotent); ONLY `needs-human` missing ⇒ quiet drift-heal (add
- *     it, NO comment); `agent:skip` missing (fresh stamp) ⇒ add the missing
- *     set in ONE labelAnchor call + ONE explanation comment naming the
- *     ACTUAL set, with the strike reason, the reaction-issue link and the
- *     close-first resume instruction. The ensure NEVER SUBTRACTS. A failed
- *     probe stamps the full missing set WITHOUT commenting (state unknown —
- *     the stamp is idempotent, a duplicate comment would not be); a failed
- *     stamp is non-fatal (`anchorLabelError`, loud), a failed comment is
- *     non-fatal (`anchorCommentError` — the stamp holds). Gated by
- *     `labelAnchor` (default true; false disables stamping AND commenting);
+ *     it, NO comment, note 'needs-human drift-healed'); `agent:skip`
+ *     missing (fresh stamp) ⇒ add the missing set in ONE labelAnchor call +
+ *     ONE explanation comment (io.commentAnchor) naming the ACTUAL set —
+ *     'agent:skip' (separable: health observer queue) or 'agent:skip +
+ *     needs-human' (human triage required) — with the strike reason, the
+ *     reaction-issue link and the close-first resume instruction. The
+ *     ensure NEVER SUBTRACTS. A failed probe stamps the full missing set
+ *     WITHOUT commenting (state unknown — the stamp is idempotent, a
+ *     duplicate explanation comment would not be); a failed stamp is
+ *     non-fatal (`anchorLabelError`, loud), a failed comment is non-fatal
+ *     (`anchorCommentError` — the stamp holds). Gated by `labelAnchor`
+ *     (default true; false disables stamping AND commenting);
  *     observeOnly-only entities file nothing and thus label nothing;
  *     dryRun touches no surface at all.
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
  *
  * I/O is injected (`io`, methods take cfg first — tokenBurnIo.defaultIo()
- * shape): { searchOpenIssuesByLabel, searchOpenIssuesByTitle,
- * searchClosedIssuesByLabel, createIssue, labelAnchor, fetchAnchorLabels,
- * commentAnchor }. The dmtools-globals adapter lives in tokenBurnIo.js;
- * tests pass mocks.
+ * shape): { searchOpenIssuesByLabel(cfg, label) → [issue],
+ * searchOpenIssuesByTitle(cfg, title) → [issue],
+ * searchClosedIssuesByLabel(cfg, label) → [issue] (the epoch probe),
+ * createIssue(cfg, {title, body, labels}) → {number, url},
+ * labelAnchor(cfg, anchorNumber, labels) → null,
+ * fetchAnchorLabels(cfg, anchorNumber) → [label],
+ * commentAnchor(cfg, anchorNumber, body) → {via, error} }. The
+ * dmtools-globals adapter lives in tokenBurnIo.js; tests pass mocks.
  *
  * GraalJS-compatible: var/plain functions, JSON-safe, no template literals.
  */
