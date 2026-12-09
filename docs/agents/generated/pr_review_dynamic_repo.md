@@ -38,6 +38,10 @@ _Human doc: [`agents/docs/agents/pr_review_dynamic_repo.md`](agents/docs/agents/
 | outputType | `—` |
 | skipAIProcessing | `false` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/pr_review_dynamic_repo.md`](agents/snapshots/pr_review_dynamic_repo.md)
+
 ## Actions
 
 
@@ -104,6 +108,7 @@ _Post PR Review Comments — Dynamic Repository variant (postJSAction)_
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/pr_review_dynamic_repo.md`
 
 ## Custom params
 
