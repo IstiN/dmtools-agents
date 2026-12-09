@@ -694,6 +694,45 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
         assert.contains(out, 'IT_1C_OK', 'fa.sh multi-entry fallback test failed: ' + out);
     });
 
+    test('IT-1d (bash): fa.sh warns once per legacy provider key env referenced by the queue, silent for generic ENV_KEY_n slots (gh-1591)', function() {
+        if (!_sdCanBash_) return;
+        var out = cli_execute_command({
+            command: [
+                'bash -c \'set -euo pipefail',
+                'REPO_ROOT="$(pwd)"',
+                'source "$REPO_ROOT/scripts/providers/fa.sh"',
+                'unset FA_PROVIDER_TYPE FA_PROVIDER_CONFIG',
+                '# Case A: legacy provider-named keys -> exactly one warning line per name, on stderr',
+                'export FA_PROVIDERS_QUEUE="[{\\"provider_type\\":\\"zai\\",\\"provider_config\\":{\\"model\\":\\"glm-5.3\\",\\"apiKeyEnv\\":\\"ZAI_CODE_KEY\\"}},{\\"provider_type\\":\\"openai-completions\\",\\"provider_config\\":{\\"baseUrl\\":\\"https://api.kimi.com/coding/v1\\",\\"model\\":\\"k2p5\\",\\"apiKeyEnv\\":\\"KIMI_REVIEW_KEY\\"}}]"',
+                'W="$(_fa_warn_legacy_key_envs 2>&1)"',
+                'printf "%s\\n" "$W" | grep -c "legacy provider key env" | grep -q "^2$"',
+                'printf "%s\\n" "$W" | grep -q "\\"ZAI_CODE_KEY\\" is still referenced"',
+                'printf "%s\\n" "$W" | grep -q "\\"KIMI_REVIEW_KEY\\" is still referenced"',
+                '[ "$(printf "%s\\n" "$W" | grep -c "\\"ZAI_CODE_KEY\\"")" = "1" ]',
+                '# Case B: generic slots -> no warning, exit 0',
+                'export FA_PROVIDERS_QUEUE="[{\\"provider_type\\":\\"zai\\",\\"provider_config\\":{\\"model\\":\\"glm-5.3\\",\\"apiKeyEnv\\":\\"ENV_KEY_1\\"}}]"',
+                '[ -z "$(_fa_warn_legacy_key_envs 2>&1)" ]',
+                '# Case C: never fatal — invalid JSON and unset queue both stay silent with rc=0',
+                'FA_PROVIDERS_QUEUE="not-json{" _fa_warn_legacy_key_envs 2>/dev/null',
+                'unset FA_PROVIDERS_QUEUE',
+                '_fa_warn_legacy_key_envs 2>/dev/null',
+                '# Case D: apiKeyEnvVar alias is covered too',
+                'export FA_PROVIDERS_QUEUE="[{\\"provider_type\\":\\"openai-completions\\",\\"provider_config\\":{\\"baseUrl\\":\\"https://api.kimi.com/coding/v1\\",\\"model\\":\\"k2p5\\",\\"apiKeyEnvVar\\":\\"KIMI_API_KEY\\"}}]"',
+                'printf "%s\\n" "$(_fa_warn_legacy_key_envs 2>&1)" | grep -q "\\"KIMI_API_KEY\\" is still referenced"',
+                '# Case E: the warning fires as part of a full _fa_resolve_env (one signal per resolution)',
+                'export FA_QUOTA_PROBE=off',
+                'export ZAI_CODE_KEY="legacy-key"',
+                'unset FA_PROVIDER_TYPE FA_PROVIDER_CONFIG',
+                'export FA_PROVIDERS_QUEUE="[{\\"provider_type\\":\\"zai\\",\\"provider_config\\":{\\"model\\":\\"glm-5.3\\",\\"apiKeyEnv\\":\\"ZAI_CODE_KEY\\"}}]"',
+                'R="$(_fa_resolve_env 2>&1)"',
+                '[ "$(printf "%s\\n" "$R" | grep -c "legacy provider key env")" = "1" ]',
+                '[ "$FA_PROVIDER_TYPE" = "zai" ]',
+                'echo "IT_1D_OK"\''
+            ].join('\n')
+        });
+        assert.contains(out, 'IT_1D_OK', 'fa.sh legacy key env warning test failed: ' + out);
+    });
+
     test('covers sessionGroupForConfig, defaultDeltaStorage file_read/file_write/file_list bridges, edited comments, and corrupt JSON on disk', function() {
         assert.equal(sessionDelta.sessionGroupForConfig('agents/story_development.json'), 'dev-write');
         assert.equal(sessionDelta.sessionGroupForConfig('agents/pr_review.json'), 'dev-review');
