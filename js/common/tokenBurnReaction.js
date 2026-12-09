@@ -77,7 +77,6 @@
  *     (`anchorCommentError` — the stamp holds). Gated by `labelAnchor`
  *     (default true; false disables stamping AND commenting);
  *     observeOnly-only entities file nothing and thus label nothing;
- *     dryRun touches no surface at all.
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
  *
@@ -407,29 +406,19 @@ function suppressedByCiHeal(io, cfg, keyStrikes) {
     return wfCoveredLabel(io, cfg);
 }
 
-/** Anchor ensure-target-set routine (fix round 5; D5 restored 2026-12-08;
- *  two-class rework 2026-12-08): resolve the anchor ticket for the key and
- *  ensure the class's TARGET LABEL SET — `agent:skip` plus `needs-human`
- *  when the fixability class is human — WITHOUT ever subtracting (the
- *  defender never removes labels; the future health observer is the only
- *  remover). Probe the anchor's full label-name list (io.fetchAnchorLabels)
- *  and compute missing = target − present (missing empty ⇒ quiet no-op
- *  'already labeled'; only needs-human missing ⇒ quiet drift-heal, NO
- *  comment; agent:skip missing ⇒ fresh stamp + ONE comment naming the
- *  ACTUAL set — separable 'agent:skip' health-observer queue, human
- *  'agent:skip + needs-human' human triage). `filedIssue` is the reaction
- *  issue this tick is accountable for (the fresh creation, or the existing
- *  duplicate — standing burns heal on the next tick through the duplicate
- *  path); `fixability` is the classifier verdict {klass, reason} computed
- *  BEFORE filing for the same record (missing/unreadable ⇒ the
- *  conservative human target). Stamp failures
- *  are non-fatal (`anchorLabelError`, loud) and attempt no comment;
- *  comment failures are non-fatal (`anchorCommentError` — the stamp
- *  holds); a FAILED LABEL PROBE reads as fully-unlabeled and stamps the
- *  full target WITHOUT commenting (state unknown — the stamp is
- *  idempotent, a duplicate explanation comment would not be). Probe/target
- *  helpers are inner functions (single caller — module-size ratchet); the
- *  exported surface is unchanged. */
+/** Anchor ensure-target-set routine (D5 restored 2026-12-08; two-class
+ *  rework): resolve the anchor ticket for the key and ensure the class's
+ *  TARGET LABEL SET — the module header's ensure-target-set bullet is the
+ *  CONTRACT (probe → missing = target − present → quiet no-op / quiet
+ *  needs-human drift-heal / fresh stamp + ONE comment naming the actual
+ *  set; the ensure never subtracts; probe/stamp/comment failure
+ *  semantics). `filedIssue` is the reaction issue this tick is
+ *  accountable for (the fresh creation, or the existing duplicate —
+ *  standing burns heal on the next tick through the duplicate path);
+ *  `fixability` is the classifier verdict {klass, reason} computed BEFORE
+ *  filing for the same record (missing/unreadable ⇒ the conservative
+ *  human target). Probe/target helpers are inner functions (single caller
+ *  — module-size ratchet); the exported surface is unchanged. */
 function stampAnchor(cfg, io, key, filedIssue, fixability) {
     /** The anchor label probe: {names, failed} — the FULL name list, the
      *  ensure-target-set diff needs it. A throwing io.fetchAnchorLabels is
