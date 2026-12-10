@@ -1,0 +1,653 @@
+# Factory · CI Heal (self-heal kicker + ci_analyst) — CANONICAL DORMANT LANE
+# (kit rollout phase of the ci-heal kit-lane spec; source logic:
+# IstiN/dmtools-agents .github/workflows/ci-heal.yml, anchors-only MVP).
+#
+# THIS REPO (dmtools-agents) — ADOPTED + ENFORCING (2026-12-10): verbatim kit
+# copy @ dmtools-agentic-workflows main 7697d62 (PR #105), with the two
+# repo-side enable steps applied per the kit README: the schedule trigger
+# below (legacy */30 cadence of the deleted hand-maintained lane) and the
+# ciHeal opt-in block in .dmtools/config.js (enabled + dryRun: false).
+# Keep this file in sync with the kit canonical — treat kit updates as the
+# source of truth and port them here in the same motion as the pin bump.
+#
+# DORMANT BY DEFAULT — this file is structurally unable to launch on any
+# repo that has not opted in, by THREE independent guarantees:
+#
+#  1. TRIGGER: `workflow_dispatch` ONLY. There is NO schedule line in this
+#     file — it can never self-fire, on any repo. A repo adds a schedule
+#     trigger of its own ONLY after step 3 of the enable checklist below
+#     is done (never before).
+#  2. JOB-1 CONFIG GATE — the FIRST meaningful step re-reads the repo's
+#     own .dmtools/config.js: unless `ciHeal.enabled` is exactly true, the
+#     job prints "ci-heal: disabled for this repo — skipping" and exits 0 —
+#     a clean GREEN NO-OP even if someone dispatches it by accident.
+#     Nothing is installed, nothing runs, nothing costs.
+#  3. JOB-2 GATES — the analyst job runs ONLY when job 1's probe found sick
+#     workflows AND `ciHeal.enabled` is exactly true in the same config.
+#     Issue filing additionally needs `ciHeal.dryRun: false`; the DEFAULT
+#     is dry (differs from the dmtools-agents source, which is enforcing —
+#     the kit ships safe; the enable/dryRun knobs NEVER default to on here).
+#
+# Enable a repo (minimal config changes — no workflow edits needed to
+# turn the system on):
+#  1. `.dmtools/config.js`: add/flip the opt-in block —
+#       ciHeal: {
+#         enabled: true,
+#         dryRun: true,            // default in the workflow; real issue
+#                                  // filing ONLY where a repo sets false
+#         monitored: ['quality.yml'],  // OPTIONAL allow-list; default =
+#                                      // every repo workflow minus the
+#                                      // system-lane exclude set below
+#         branch: 'main',              // OPTIONAL, default 'main'
+#       },
+#  2. Secrets: SOURCE_GITHUB_TOKEN (PAT with repo scope — the kit-install
+#     and release-resolution steps need it; fa ships from a private
+#     harness repo that github.token cannot even list) and the analyst
+#     model key (ZAI_API_KEY / ZAI_CODE_KEY, same slot the fa runner uses).
+#  3. ONLY THEN, if continuous watching is wanted, copy this file into
+#     the repo and add its own schedule trigger (the proven polygon lane
+#     ticks every 30 minutes; healthy state costs nothing — the probe is
+#     read-only and the tick is a green no-op while the gate says off).
+#
+# What the lane does when enabled (source parity, anchors-only): probe the
+# MONITORED workflows; sickness = the latest FAIL_STREAK runs ALL failed
+# (consecutive — any green resets the streak) ON the current monitored-branch
+# head; dedup — a workflow already covered by an OPEN issue labeled
+# wf:<name> is skipped; the anchor gate keeps closed-incident history from
+# re-firing; uncovered sick workflows go to the ci_analyst agent pack,
+# which files ONE issue labeled ci-heal + wf:<name> + agent:dev — the
+# machine loop then fixes it and machine-merge closes it on the fix PR.
+# The run-name contract scan and the legs-health detector are NOT ported:
+# in the source they are MVP-empty (LEG_WORKFLOWS has no lanes), and this
+# file ships anchors-only monitoring — re-adding leg lanes is a new
+# contract surface, done deliberately.
+#
+# Shape proven live on the polygon (ajaxspace/dm_tools_worflow_test_example,
+# ci-heal.yml): the probe/dedup/anchor/context steps below are ci-heal
+# parity with paths moved from /tmp into the workspace so the analyst job
+# can consume them as an artifact. Pack resolution mirrors the
+# factory-merge.yml / factory-sm.yml / factory-token-burn.yml registry
+# precedent: `ci_analyst@latest` from the dmtools-agents release selected
+# by vars.AGENTS_VERSION — registry refs only, no local zip paths, no
+# versions hardcoded in this file.
+
+name: 'Factory · CI Heal'
+
+on:
+  workflow_dispatch: {}
+  schedule:
+    # Repo-side enable step (kit README step 3): legacy cadence of the
+    # deleted hand-maintained lane. Opt-in gates below still apply.
+    - cron: '*/30 * * * *'
+
+permissions:
+  actions: read
+  contents: read
+  # NOTE: issues: write is deliberately NOT workflow-level. It is scoped
+  # to the analyst job only (see its permissions block) — the heal probe
+  # stays read-only even on a repo opted into real filing.
+
+# Per-ref group (polygon precedent): overlapping manual dispatches on the
+# same ref queue instead of double-ticking the evidence window.
+concurrency:
+  group: ci-heal-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # Freeze contract: agent pack + dmtools CLI resolve from CALLER repo
+  # variables (vars.AGENTS_VERSION / vars.DMTOOLS_VERSION, 'latest'
+  # default). FA_VERSION has NO knob: the fa CLI always installs at
+  # latest (FA_VERSION: latest in the install steps) by design.
+  AGENTS_VERSION: ${{ vars.AGENTS_VERSION || 'latest' }}
+  DMTOOLS_VERSION: ${{ vars.DMTOOLS_VERSION || 'latest' }}
+  # Code-pin contract (immutable commit SHAs; bump = edit these two
+  # values): the executed kit scripts and the agents setup/ tree are
+  # fetched from these commits, never from a moving branch head — a
+  # main-HEAD fetch would let a future push run arbitrary code here
+  # with SOURCE_GITHUB_TOKEN in env. Same pins as factory-token-burn.yml
+  # — bump them together with an AGENTS_VERSION bump when the new
+  # release changes setup/.
+  #   KIT_SHA          — IstiN/dmtools-agentic-workflows main (kit scripts)
+  #   AGENTS_SETUP_SHA — IstiN/dmtools-agents main (setup/ tree)
+  KIT_SHA: 'a2c95163325926e50a00b24649b22bd338a21e53'
+  AGENTS_SETUP_SHA: '748f60b8b084f99333106b4060dbcabd5aa0187c'
+  # The branch self-heal watches and dispatches on (config knob:
+  # ciHeal.branch overrides it). Swap in config for repos whose default
+  # line differs.
+  MONITORED_BRANCH: 'main'
+  # Default discovery = EVERY repo workflow except the system-lane set
+  # below (config knob: ciHeal.monitored overrides to an allow-list,
+  # ciHeal.exclude overrides the exclude set). The exclude set is the
+  # lanes that CANNOT be a main-branch health signal: this lane itself,
+  # the other kit lanes, the PR/issue-driven conveyor and dev machinery
+  # (their heads are PR branches, never the monitored line), and the
+  # tick/trigger machinery whose failures are schedule/token noise.
+  HEAL_EXCLUDE_MONITORED: 'factory-ci-heal.yml factory-token-burn.yml factory-merge.yml factory-merge-trigger.yml factory-probe.yml factory-sm.yml factory-sm-kicker.yml factory-sm-merge-guard.yml factory-teammate.yml ai-teammate.yml machine-sm.yml machine-merge.yml merge-trigger.yml sm-merge-guard.yml'
+  # Sickness threshold: N CONSECUTIVE latest failures.
+  FAIL_STREAK: '2'
+  # Failing-job log tail per run handed to the analyst.
+  LOG_TAIL_LINES: '200'
+
+jobs:
+  heal:
+    name: 'CI-heal probe (read-only)'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      enabled: ${{ steps.gate.outputs.enabled }}
+      sick: ${{ steps.probe.outputs.sick }}
+    steps:
+      - name: Checkout (for .dmtools/config.js + monitored workflow files)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      # STRUCTURAL GUARANTEE #2 — gate FIRST, before anything installs.
+      # "Exactly true" is the only on: absent block, absent config file,
+      # false, quoted, or commented out are all OFF (fail closed).
+      - name: 'Config gate: ciHeal.enabled (default off)'
+        id: gate
+        run: |
+          set -euo pipefail
+          extract_block() {
+            # Brace-counting awk over the config with full-line comments
+            # stripped first (a commented-out block must stay OFF): prints
+            # the `name: { ... },` block from .dmtools/config.js, nested
+            # objects included; empty when the block or the file is absent
+            # (which means OFF — fail closed).
+            grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+              | awk -v name="$1" '
+                  !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                  on {
+                    print
+                    d += gsub(/\{/, "{") - gsub(/\}/, "}")
+                    if (d == 0) exit
+                  }
+                ' || true
+          }
+          BLOCK="$(extract_block ciHeal)"
+          # "Exactly true" on BOTH documented config shapes: the single-line
+          # `ciHeal: { enabled: true, ... },` and the multi-line block form
+          # both match; false, quoted, enabledX and commented-out lines do
+          # not (fail closed).
+          ENABLED="$(grep -E '(^|[[:space:],{])enabled[[:space:]]*:[[:space:]]*true([[:space:],}]|$)' <<<"$BLOCK" | head -1 || true)"
+          if [ -z "$ENABLED" ]; then
+            echo "::notice::ci-heal: disabled for this repo — skipping"
+            echo "ci-heal: disabled for this repo — skipping"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      # Config-driven knobs (ci-heal parity, moved from job env to the
+      # repo's own config): ciHeal.monitored allow-list, ciHeal.exclude
+      # override, ciHeal.branch override. Each knob defaults to the env
+      # contract above when absent in config.
+      - name: 'Config params: monitored / exclude / branch (defaults from env)'
+        id: params
+        if: steps.gate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          BLOCK="$(grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+            | awk -v name="ciHeal" '
+                !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                on { print; d += gsub(/\{/, "{") - gsub(/\}/, "}"); if (d == 0) exit }
+              ' || true)"
+          # Array knobs (monitored / exclude): slice from the key to the
+          # closing bracket, then pull every quoted entry. Handles the
+          # single-line `monitored: ['a.yml', 'b.yml']` and the multi-line
+          # block form; a missing knob yields an empty value.
+          array_knob() {
+            awk -v key="$1" '
+              index($0, key) && match($0, key "[[:space:]]*:[[:space:]]*\\[") {
+                line = substr($0, RSTART)          # trim to the key: [ window
+                sub(/\].*$/, "]", line)            # trim after the first ]
+                print line
+                if (index(line, "]")) exit         # single-line array form
+                f = 1; next
+              }
+              f {
+                line = $0
+                sub(/\].*$/, "]", line)
+                print line
+                if (index(line, "]")) exit         # multi-line array form
+              }
+            ' <<<"$BLOCK" \
+              | grep -oE "['\"][^'\"]+['\"]" | sed "s/^['\"]//; s/['\"]\$//" | xargs || true
+          }
+          MON="$(array_knob monitored)"
+          EXCL="$(array_knob exclude)"
+          BR="$(sed -nE "s/.*branch:[[:space:]]*['\"]?([^'\"',}]+)['\"]?,?.*/\1/p" <<<"$BLOCK" | head -1 || true)"
+          echo "monitored=${MON}" >> "$GITHUB_OUTPUT"
+          echo "exclude=${EXCL:-$HEAL_EXCLUDE_MONITORED}" >> "$GITHUB_OUTPUT"
+          echo "branch=${BR:-$MONITORED_BRANCH}" >> "$GITHUB_OUTPUT"
+
+      - name: 'Discover monitored workflows (config allow-list, default = all but system lanes)'
+        id: discover
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          CFG_MONITORED: ${{ steps.params.outputs.monitored }}
+          EXCLUDE: ${{ steps.params.outputs.exclude }}
+        run: |
+          set -euo pipefail
+          if [ -n "$CFG_MONITORED" ]; then
+            echo "config allow-list set — probing only: $CFG_MONITORED"
+            echo "monitored=$CFG_MONITORED" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          LIST=""
+          for F in .github/workflows/*.y*ml; do
+            [ -e "$F" ] || continue
+            BASE=$(basename "$F")
+            # Keys are FILENAMES — the stable unit identity (space-free, so
+            # the space-separated list survives; gh resolves filenames fine).
+            case " $EXCLUDE " in *" $BASE "*) continue ;; esac
+            LIST="$LIST $BASE"
+          done
+          LIST="$(echo "$LIST" | xargs)"
+          echo "monitored discovered: $LIST"
+          echo "monitored=$LIST" >> "$GITHUB_OUTPUT"
+
+      - name: 'Probe monitored workflows (2 consecutive reds on head = sick)'
+        id: probe
+        if: steps.gate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          MONITORED: ${{ steps.discover.outputs.monitored }}
+          BRANCH: ${{ steps.params.outputs.branch }}
+        run: |
+          set -euo pipefail
+          SICK=""
+          mkdir -p heal
+          for WF in $MONITORED; do
+            # Probe the MONITORED branch only: a green run from a PR head must
+            # never mask the monitored line's red streak (branch-protection
+            # semantics).
+            DATA=$(gh run list -R "$GITHUB_REPOSITORY" --workflow "$WF" -L "$FAIL_STREAK" \
+                     --branch "${BRANCH}" \
+                     --json databaseId,conclusion,headSha,displayTitle,url)
+            CNT=$(echo "$DATA" | jq 'length')
+            if [ "$CNT" -lt "$FAIL_STREAK" ]; then
+              echo "$WF: only $CNT run(s) — not enough history, skip"
+              continue
+            fi
+            FAILS=$(echo "$DATA" | jq '[.[] | select(.conclusion=="failure" or .conclusion=="timed_out")] | length')
+            if [ "$FAILS" -eq "$FAIL_STREAK" ]; then
+              # Streak must live on the CURRENT head: reds on a stale sha are
+              # not an incident — the branch already moved, the fresh run will
+              # tell.
+              HEAD=$(gh api "repos/$GITHUB_REPOSITORY/commits/${BRANCH}" --jq '.sha')
+              TOPSHA=$(echo "$DATA" | jq -r '.[0].headSha')
+              if [ "$TOPSHA" != "$HEAD" ]; then
+                echo "$WF: reds are on stale sha ${TOPSHA:0:8}, head is ${HEAD:0:8} — verdict pending fresh run, skip"
+                continue
+              fi
+              echo "$WF: SICK ($FAILS/$FAIL_STREAK consecutive red on head ${TOPSHA:0:8})"
+              SICK="$SICK $WF"
+              echo "$DATA" | jq -c '.[]' > "heal/runs-${WF//\//-}.jsonl"
+            else
+              echo "$WF: healthy (streak reset — latest green or mixed window)"
+            fi
+          done
+          SICK="$(echo $SICK | xargs)"   # trim
+          echo "sick=$SICK" >> "$GITHUB_OUTPUT"
+          if [ -z "$SICK" ]; then
+            echo "✅ all monitored workflows healthy — sleeping"
+          fi
+
+      - name: Upload sick-run evidence (the analyst's fuse input)
+        if: always() && steps.gate.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-heal-sick-runs
+          path: heal/
+          if-no-files-found: ignore
+
+  analyst:
+    name: 'CI-heal analyst (fuse-launched)'
+    needs: heal
+    # STRUCTURAL GUARANTEE #3, layer 1 (job level): the analyst exists only
+    # when job 1 ran enabled AND its probe found sick workflows. Layer 2 is
+    # the ciHeal.enabled config gate inside the job; dedup + anchors inside
+    # the job keep covered/history incidents from burning a token.
+    if: needs.heal.outputs.enabled == 'true' && needs.heal.outputs.sick != ''
+    # issues: write lives HERE and only here: the analyst is the only job
+    # that may create labels/file issues, and only once a repo opts into
+    # real filing (dryRun: false in its config). Job-level permissions
+    # REPLACE the workflow set, so the reads are repeated explicitly.
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout (for .dmtools/config.js)
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: 'Config gate: ciHeal.enabled (default off)'
+        id: agate
+        run: |
+          set -euo pipefail
+          BLOCK="$(grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+            | awk -v name="ciHeal" '
+                !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                on { print; d += gsub(/\{/, "{") - gsub(/\}/, "}"); if (d == 0) exit }
+              ' || true)"
+          # Same dual-shape, fail-closed "exactly true" match as the probe
+          # gate (single-line + multi-line block forms).
+          ENABLED="$(grep -E '(^|[[:space:],{])enabled[[:space:]]*:[[:space:]]*true([[:space:],}]|$)' <<<"$BLOCK" | head -1 || true)"
+          if [ -z "$ENABLED" ]; then
+            echo "::notice::ci-heal: disabled for this repo — skipping"
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "enabled=true" >> "$GITHUB_OUTPUT"
+
+      - name: 'dryRun + machineAuthor (dryRun default true — the kit ships safe)'
+        id: context
+        if: steps.agate.outputs.enabled == 'true'
+        run: |
+          set -euo pipefail
+          BLOCK="$(grep -vE '^[[:space:]]*(//|/\*|\*)' .dmtools/config.js 2>/dev/null \
+            | awk -v name="ciHeal" '
+                !on && index($0, name) && match($0, name "[[:space:]]*:[[:space:]]*[{]") { on = 1 }
+                on { print; d += gsub(/\{/, "{") - gsub(/\}/, "}"); if (d == 0) exit }
+              ' || true)"
+          DRY="true"
+          # Same dual-shape, fail-toward-dry match as the token-burn gates:
+          # single-line and multi-line `dryRun: false` both detected;
+          # commented-out lines never reach the extractor.
+          if grep -qE '(^|[[:space:],{])dryRun[[:space:]]*:[[:space:]]*false([[:space:],}]|$)' <<<"$BLOCK"; then
+            DRY="false"
+          fi
+          # ci-heal parity (source treats a missing machineAuthor as a
+          # warning — the analyst still triages, it just skips issue
+          # assignment), made LOUD on enforcement: once a repo flips
+          # dryRun: false, a missing machine identity would file
+          # un-attributed issues, so refuse before any token is spent.
+          MA="$(sed -nE "s/.*machineAuthor:[[:space:]]*'([^']+)'.*/\1/p" .dmtools/config.js | head -1 || true)"
+          if [ -z "$MA" ]; then
+            if [ "$DRY" = "false" ]; then
+              echo "::error::machineAuthor not found in .dmtools/config.js — refusing a real-filing (dryRun: false) tick without a machine identity (issue attribution)"
+              exit 1
+            fi
+            echo "::warning::machineAuthor not found in .dmtools/config.js — analyst will skip issue assignment"
+          fi
+          echo "dryRun=${DRY} (config knob, default true)"
+          echo "dry_run=$DRY" >> "$GITHUB_OUTPUT"
+          echo "machine_author=$MA" >> "$GITHUB_OUTPUT"
+
+      - name: Download sick-run evidence (the analyst's fuse input)
+        if: steps.agate.outputs.enabled == 'true'
+        uses: actions/download-artifact@v7
+        with:
+          name: ci-heal-sick-runs
+          path: heal
+
+      - name: Ensure heal labels exist
+        if: steps.agate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SICK: ${{ needs.heal.outputs.sick }}
+        run: |
+          set -euo pipefail
+          gh label create ci-heal -R "$GITHUB_REPOSITORY" --color D93F0B \
+            --description "Self-heal analyst issue" 2>/dev/null || true
+          for WF in $SICK; do
+            gh label create "wf:$WF" -R "$GITHUB_REPOSITORY" --color BFD4F2 \
+              --description "Affected workflow: $WF" 2>/dev/null || true
+          done
+
+      - name: 'Dedup — drop workflows already covered by an open heal issue'
+        id: dedup
+        if: steps.agate.outputs.enabled == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SICK: ${{ needs.heal.outputs.sick }}
+        run: |
+          set -euo pipefail
+          UNCOVERED=""
+          for WF in $SICK; do
+            OPEN=$(gh issue list -R "$GITHUB_REPOSITORY" --label "wf:$WF" --state open \
+                     --json number --jq 'length')
+            if [ "$OPEN" -gt 0 ]; then
+              echo "$WF: already covered by an open heal issue — skip"
+            else
+              UNCOVERED="$UNCOVERED $WF"
+            fi
+          done
+          UNCOVERED="$(echo $UNCOVERED | xargs)"
+          echo "uncovered=$UNCOVERED" >> "$GITHUB_OUTPUT"
+          if [ -z "$UNCOVERED" ]; then
+            echo "✅ every sick workflow has an open heal issue — nothing to file"
+          fi
+
+      - name: 'Anchor gate — closed heal-issues make their reds history'
+        id: anchors
+        if: steps.agate.outputs.enabled == 'true' && steps.dedup.outputs.uncovered != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          UNCOVERED: ${{ steps.dedup.outputs.uncovered }}
+        run: |
+          set -euo pipefail
+          TODO=""
+          : > heal/prev.jsonl
+          for WF in $UNCOVERED; do
+            CISS=$(gh issue list -R "$GITHUB_REPOSITORY" --label "wf:$WF" --label ci-heal \
+                     --state closed --limit 1 --json number,title,closedAt --jq '.[0]' || true)
+            if [ -z "$CISS" ]; then
+              TODO="$TODO $WF"; continue
+            fi
+            NUM=$(jq -r '.number' <<<"$CISS")
+            # Closure commit: the state anchor. Native "Closes" closes
+            # record commit_id; API closures leave it null — fall back to the
+            # merged fix PR of the dev leg's branch (verified live on #9).
+            CC=$(gh api "repos/$GITHUB_REPOSITORY/issues/$NUM/timeline" \
+                   --jq '[.[] | select(.event=="closed") | .commit_id][0]' 2>/dev/null || true)
+            if [ -z "$CC" ] || [ "$CC" = "null" ]; then
+              CC=$(gh pr list -R "$GITHUB_REPOSITORY" --state merged --head "ai/gh-$NUM" \
+                     --json mergeCommit --jq '.[0].mergeCommit.oid' 2>/dev/null || true)
+            fi
+            if [ -z "$CC" ] || [ "$CC" = "null" ]; then
+              echo "$WF: closed issue #$NUM has no knowable closure commit — treat as fresh"
+              TODO="$TODO $WF"; continue
+            fi
+            # SHA order is meaningless — freshness is ancestry (compare API):
+            # behind|identical = reds are the incident's own history; a red
+            # ahead|diverged of the closure is a fresh world.
+            FRESH=0
+            for FS in $(jq -r 'select(.conclusion=="failure" or .conclusion=="timed_out") | .headSha' \
+                        "heal/runs-${WF//\//-}.jsonl" | sort -u); do
+              # Fresh = NOT behind: a red AT the closure commit is the
+              # "fix ineffective" case — re-analyze, never skip.
+              ST=$(gh api "repos/$GITHUB_REPOSITORY/compare/$CC...$FS" --jq '.status' 2>/dev/null || echo unknown)
+              case "$ST" in behind) : ;; *) FRESH=1;; esac
+            done
+            if [ "$FRESH" -eq 1 ]; then
+              echo "$WF: reds are newer than the closure of #$NUM — fresh incident"
+              TODO="$TODO $WF"
+              jq -c --arg sha "$CC" \
+                '{issue:.number,title:.title,closedAt:.closedAt,closedByCommit:$sha}' \
+                <<<"$CISS" >> heal/prev.jsonl
+            else
+              echo "$WF: reds are at/before the closure of #$NUM — incident history, skip"
+            fi
+          done
+          TODO="$(echo $TODO | xargs)"
+          echo "todo=$TODO" >> "$GITHUB_OUTPUT"
+          echo "prev=$(jq -sc . heal/prev.jsonl)" >> "$GITHUB_OUTPUT"
+          if [ -z "$TODO" ]; then
+            echo "✅ every sick workflow is covered by a closure anchor — sleeping"
+          fi
+
+      - name: 'Build analyst context (JSON per ci_analyst contract)'
+        id: ctxfile
+        if: steps.agate.outputs.enabled == 'true' && steps.anchors.outputs.todo != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TODO: ${{ steps.anchors.outputs.todo }}
+          PREV: ${{ steps.anchors.outputs.prev }}
+          MA: ${{ steps.context.outputs.machine_author }}
+          DRY: ${{ steps.context.outputs.dry_run }}
+        run: |
+          set -euo pipefail
+          : > heal/ctx-runs.jsonl
+          for WF in $TODO; do
+            FILE="heal/runs-${WF//\//-}.jsonl"
+            while IFS= read -r ROW; do
+              RID=$(jq -r '.databaseId' <<<"$ROW")
+              CONC=$(jq -r '.conclusion' <<<"$ROW")
+              LOG=""
+              if [ "$CONC" = "failure" ] || [ "$CONC" = "timed_out" ]; then
+                LOG=$(gh run view "$RID" -R "$GITHUB_REPOSITORY" --log-failed 2>/dev/null \
+                        | tail -n "$LOG_TAIL_LINES" || echo "(log unavailable)")
+              fi
+              jq -cn --argjson row "$ROW" --arg wf "$WF" --arg log "$LOG" \
+                '{workflow:$wf, url:$row.url, sha:$row.headSha, conclusion:$row.conclusion, logTail:$log}' \
+                >> heal/ctx-runs.jsonl
+            done < "$FILE"
+          done
+          WFS='[]'
+          [ -n "$TODO" ] && WFS=$(echo "$TODO" | tr ' ' '\n' | jq -R . | jq -s -c .) || true
+          RUNS=$(jq -s '.' heal/ctx-runs.jsonl) || RUNS='[]'
+          OPENI=$(gh issue list -R "$GITHUB_REPOSITORY" --label ci-heal --state open \
+                    --json number,title,createdAt,labels \
+                    --jq '[.[] | {number: .number, title: .title, createdAt: .createdAt, workflows: ([.labels[]? | select(.name | startswith("wf:")) | .name[3:]])}]') || OPENI='[]'
+          # Kit deviation from the dmtools-agents source, deliberate: the
+          # source hardcodes dryRun:false (enforcing); the kit passes the
+          # config knob whose DEFAULT is true — real filing only where the
+          # repo set ciHeal.dryRun: false explicitly.
+          jq -n --arg repo "$GITHUB_REPOSITORY" --arg ma "$MA" --argjson dry "$DRY" \
+                --argjson wfs "$WFS" --argjson runs "$RUNS" \
+                --argjson prev "${PREV:-[]}" --argjson openIncidents "${OPENI:-[]}" \
+                '{targetRepository:$repo, machineAuthor:$ma, dryRun:$dry,
+                  monitoredWorkflows:$wfs, runs:$runs, previousIncidents:$prev, openIncidents:$openIncidents}' > heal-context.json
+          jq -c 'del(.runs[].logTail)' heal-context.json   # shape check, sans logs
+
+      - name: Install factory kit + CLIs (dmtools, fa)  # verbatim ci-heal step
+        if: steps.agate.outputs.enabled == 'true' && steps.anchors.outputs.todo != ''
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          # PAT, not github.token: fa ships from the PRIVATE harness repo —
+          # github.token cannot even list its releases (silent asset-less).
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          # DMTOOLS_VERSION comes from the workflow env (vars.DMTOOLS_VERSION
+          # knob, 'latest' default; resolved to a real tag below). FA_VERSION
+          # stays latest — no knob by design (see env contract).
+          FA_VERSION: latest
+          DMTOOLS_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          KIT="$RUNNER_TEMP/factory-kit"
+          git init -q "$KIT"
+          git -C "$KIT" remote add origin https://github.com/IstiN/dmtools-agentic-workflows
+          git -C "$KIT" fetch -q --depth 1 origin "${KIT_SHA}"  # code-pin (immutable), see env contract
+          git -C "$KIT" checkout -q FETCH_HEAD
+          if [ "${DMTOOLS_VERSION}" = "latest" ]; then
+            # GITHUB_ENV writes only reach LATER steps — resolve inline instead
+            DMTOOLS_VERSION="$(gh release view --repo epam/dmtools-dart --json tagName --jq .tagName)"
+            export DMTOOLS_VERSION
+            echo "dmtools CLI: latest resolved to ${DMTOOLS_VERSION}"
+          fi
+          # FACTORY_ROOT: the agents repo's setup/ tree — install-fa-cli.sh
+          # dispatches setup/install.sh "fa:<ver>" through it at the end.
+          AG="$RUNNER_TEMP/dmtools-agents"
+          git init -q "$AG"
+          git -C "$AG" remote add origin https://github.com/IstiN/dmtools-agents
+          git -C "$AG" fetch -q --depth 1 origin "${AGENTS_SETUP_SHA}"  # code-pin (immutable), see env contract
+          git -C "$AG" sparse-checkout set setup
+          git -C "$AG" checkout -q FETCH_HEAD
+          export FACTORY_ROOT="$AG"
+          bash "$KIT/scripts/install-dmtools-cli.sh"
+          bash "$KIT/scripts/install-fa-cli.sh"
+          echo "$HOME/.dmtools/bin" >> "$GITHUB_PATH"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Resolve agents pack release (factory-merge precedent)
+        if: steps.agate.outputs.enabled == 'true' && steps.anchors.outputs.todo != ''
+        env:
+          GH_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if [ "$AGENTS_VERSION" = "latest" ]; then
+            AGENTS_TAG="$(gh api repos/IstiN/dmtools-agents/releases/latest --jq .tag_name)"
+          else
+            AGENTS_TAG="$(gh api "repos/IstiN/dmtools-agents/releases/tags/${AGENTS_VERSION}" --jq .tag_name)"
+          fi
+          echo "AGENTS_TAG=${AGENTS_TAG}" >> "$GITHUB_ENV"
+          echo "agents pack release: ${AGENTS_TAG} (knob: ${AGENTS_VERSION})"
+
+      - name: 'Run ci_analyst@latest (registry ref; dryRun from config, default true)'
+        if: steps.agate.outputs.enabled == 'true' && steps.anchors.outputs.todo != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY || secrets.ZAI_CODE_KEY }}
+          AI_AGENT_PROVIDER: fa
+          DEFAULT_TRACKER: github
+          MA: ${{ steps.context.outputs.machine_author }}
+          DRY: ${{ steps.context.outputs.dry_run }}
+          TODO: ${{ steps.anchors.outputs.todo }}
+        run: |
+          set -euo pipefail
+          WFLIST=$(echo "$TODO" | tr ' ' ',')
+          mkdir -p input
+          {
+            echo "[ci-heal] $WFLIST: failing"
+            echo
+            echo "Analyze the failing CI runs described in heal-context.json."
+            echo "Route each failure: repo-fixable (root cause is a tracked repo file, a PR can turn the newest sha green) vs needs-human (cause outside the repo: secrets, quotas, runner fleet, flaky) vs noise (SHA-aware: stale reds under a fresh green, transient infra, cancellations)."
+            echo "Print the STRICT JSON verdict; if repo-fixable, create ONE heal issue per the ci_analyst contract."
+            echo "dryRun=${DRY}."
+          } > input/ticket.md
+          export DMTOOLS_PACK_REGISTRY="https://github.com/IstiN/dmtools-agents/releases/download/${AGENTS_TAG}"
+          CONTEXT_ID="ci-heal-${GITHUB_RUN_ID}"
+          # Registry ref, not a runner json / zip path: the ci_analyst pack
+          # ships as an asset of the dmtools-agents release selected above
+          # (same precedent as token_burn_defender@latest). machineAuthor +
+          # targetRepository semantics preserved from the ci-heal source.
+          dmtools run ci_analyst@latest \
+            --metadata "{\"contextId\":\"$CONTEXT_ID\"}" \
+            --customParams "{\"contextPath\":\"heal-context.json\",\"dryRun\":$DRY,\"machineAuthor\":\"$MA\",\"targetRepository\":\"$GITHUB_REPOSITORY\"}"
+
+      - name: 'Surface the verdict in the run summary'
+        if: always()
+        run: |
+          set -euo pipefail
+          {
+            if [ -f outputs/ci_analyst_result.json ]; then
+              echo '### ci_analyst result'
+              echo '```json'
+              cat outputs/ci_analyst_result.json
+              echo '```'
+            fi
+            if [ -f outputs/response.md ]; then
+              echo '### analyst response'
+              cat outputs/response.md
+            fi
+            if [ ! -f outputs/response.md ] && [ ! -f outputs/ci_analyst_result.json ]; then
+              if [ "${{ steps.agate.outputs.enabled }}" != "true" ]; then
+                echo "_ci-heal: disabled for this repo — skipping (config gate; no probe ran)_"
+              elif [ -z "${{ steps.anchors.outputs.todo }}" ] && [ "${{ steps.anchors.outcome }}" != 'skipped' ]; then
+                echo "_every sick workflow is covered by an open issue or a closure anchor — nothing to file_"
+              elif [ "${{ steps.anchors.outcome }}" == 'skipped' ] && [ -z "${{ needs.heal.outputs.sick }}" ]; then
+                echo "_probe found no sick workflows — sleeping_"
+              else
+                echo "_analyst produced no outputs (see step log)_"
+              fi
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload analyst report artifact
+        if: always() && steps.agate.outputs.enabled == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: ci-heal-analyst-report
+          path: |
+            outputs/response.md
+            outputs/ci_analyst_result.json
+          if-no-files-found: ignore
