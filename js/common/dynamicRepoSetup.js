@@ -16,6 +16,15 @@
  *   3. run the supplied setup action with the resolved targetRepository.
  *
  * Returns false when the resolver aborts, otherwise the setup result.
+ *
+ * Strict mode (customParams.requireTargetRepo, see targetRepoMissing): the
+ * resolver is fail-open — a ticket whose summary carries no [repo] tag
+ * resolves nothing and the project DEFAULT repository is used. For an agent
+ * whose whole purpose is to act on the ticket-named repository that fallback
+ * silently targets the wrong repo, so action() returns { aborted:
+ * 'noTargetRepo' } instead of running the setup. The wrapper decides what a
+ * "stopped" leg looks like for its job type (see common/dynamicRepoNotify.js
+ * to post the ticket comment).
  */
 
 var resolveRepo = require('../resolveRepoFromTicket.js');
@@ -39,6 +48,30 @@ function writeResolvedWorkingDirFile(params, caller) {
     }
 }
 
+/**
+ * PR-anchored runs are keyed off the input folder `pr-<n>` (or jobParams
+ * prNumber / pr) and carry no ticket to resolve a repository from; they are
+ * bound to the repository the job runs in by design, so strict mode exempts them.
+ */
+function isPrAnchored(params) {
+    var jp = (params && params.jobParams) || {};
+    var folder = String((params && params.inputFolderPath) || '');
+    var key = folder.split('/').pop();
+    return /^pr-\d+$/.test(key) || !!(parseInt(jp.prNumber || jp.pr, 10));
+}
+
+/**
+ * Strict-mode gate: true when requireTargetRepo is on and the resolver
+ * published no target repo (no [repo] tag). Never trips for PR-anchored runs.
+ */
+function targetRepoMissing(params) {
+    var customParams = (params.jobParams && params.jobParams.customParams) || params.customParams || {};
+    if (!customParams.requireTargetRepo) return false;
+    if (isPrAnchored(params)) return false;
+    var targetRepo = customParams.targetRepository || {};
+    return !targetRepo.repo;
+}
+
 function action(params, setupAction, caller) {
     var label = caller || 'dynamicRepoSetup';
     var resolved = resolveRepo.action(params);
@@ -46,10 +79,18 @@ function action(params, setupAction, caller) {
         console.warn(label + ': resolveRepoFromTicket returned false — aborting');
         return false;
     }
+    if (targetRepoMissing(params)) {
+        console.warn(label + ': requireTargetRepo is on and no target repository was resolved — aborting');
+        return { aborted: 'noTargetRepo' };
+    }
     writeResolvedWorkingDirFile(params, label);
     return setupAction(params);
 }
 
 if (typeof module !== 'undefined') {
-    module.exports = { action: action };
+    module.exports = {
+        action: action,
+        isPrAnchored: isPrAnchored,
+        targetRepoMissing: targetRepoMissing
+    };
 }
