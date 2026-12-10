@@ -95,6 +95,7 @@ module.exports = {
             'machine-merge.yml',
             'merge-trigger.yml',
             'sm-merge-guard.yml',
+            'factory-ci-heal.yml',
             'factory-probe.yml'
           ]
         }

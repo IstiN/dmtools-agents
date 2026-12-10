@@ -78,7 +78,7 @@ on:
   schedule:
     # Repo-side enable step (kit README step 3): legacy cadence of the
     # deleted hand-maintained lane. Opt-in gates below still apply.
-    - cron: '*/30 *'
+    - cron: '*/30 * * * *'
 
 permissions:
   actions: read
@@ -460,7 +460,7 @@ jobs:
             # behind|identical = reds are the incident's own history; a red
             # ahead|diverged of the closure is a fresh world.
             FRESH=0
-            for FS in $(jq -r 'select(.conclusion=="failure" or .conclusion=="timed_out") | .sha' \
+            for FS in $(jq -r 'select(.conclusion=="failure" or .conclusion=="timed_out") | .headSha' \
                         "heal/runs-${WF//\//-}.jsonl" | sort -u); do
               # Fresh = NOT behind: a red AT the closure commit is the
               # "fix ineffective" case — re-analyze, never skip.
