@@ -52,6 +52,19 @@ module.exports = {
     dryRun: false
   },
 
+  // CI Heal (enable steps of the agentic-workflows README §"CI Heal"):
+  // adopted from the kit canonical lane (.github/workflows/factory-ci-heal.yml,
+  // kit PR #105) REPLACING the deleted hand-maintained ci-heal.yml — the
+  // duplicate died, the coverage stays. ENFORCING (owner decision
+  // 2026-12-10: «ci heal должен остаться в боевом режиме»): real issue
+  // filing ON. machineAuthor comes from the top-level machineAuthor above.
+  // monitored stays default (discover all minus the lane's exclude set —
+  // the same discover-all-but-system-lanes semantics the old lane had).
+  ciHeal: {
+    enabled: true,
+    dryRun: false
+  },
+
   // Per-repo safety knobs (configLoader layers: defaults < entry json <
   // THIS patch < config.tokenBurnDefender section). Same values the
   // polygon enforcing trial proved (0.0.5): observe-only P4a/P5/P6, and
