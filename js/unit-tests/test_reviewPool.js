@@ -548,6 +548,30 @@ suite('reviewPool — pool resolution edge branches (io failure shapes)', functi
             'string, {name} and {path} entries load; null, empty and non-json entries skip');
     });
 
+    test('live wire shape (dart dmtools): ABSOLUTE file_list entries load — strings and {path} objects', function() {
+        // The dart dmtools bridge lists ABSOLUTE paths (dm.ai#635 parity); before
+        // entryNameOf normalized them, this shape silently loaded NOTHING (the
+        // gh-1406 polygon finding): dir + '/' + '/abs/…' nulls every read.
+        var files = {};
+        for (var k in FACTORY_FILES) files[k] = FACTORY_FILES[k];
+        files['.dmtools/review/legal.json'] = JSON.stringify({ name: 'legal', lens: '.dmtools/review/legal.lens.md' });
+        files['.dmtools/review/legal.lens.md'] = '# Legal lens\ncitation rule: cite file:line.';
+        var io = makeIo(files, {
+            'instructions/review': [
+                '/abs/checkout/instructions/review/base.json',
+                { path: '/abs/checkout/instructions/review/security.json' }
+            ],
+            '.dmtools/review': ['/abs/checkout/.dmtools/review/legal.json']
+        });
+        var pool = mod.resolvePool(io, {}, {});
+        assert.deepEqual(pool.factoryNames, ['base', 'security'],
+            'absolute string and {path} factory entries load through the normalized names');
+        assert.deepEqual(pool.repoNames, ['legal'], 'an absolute repo entry defines the repo reviewer');
+        assert.equal(mod.findSkill(pool, 'legal').lens, '.dmtools/review/legal.lens.md',
+            'lens paths stay authored repo/pack-relative — they are read directly, never dir-joined');
+        assert.equal(pool.warnings.length, 0, 'lens reads ride the authored path — no lens warnings');
+    });
+
     test('a throwing promptAppend readFile warns and resolves empty (legs fail open)', function() {
         var io = makeIo(FACTORY_FILES, FACTORY_DIRS);
         io.readFile = function(p) {

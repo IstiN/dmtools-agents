@@ -457,6 +457,7 @@ suite('preparePRForReview — gh-1404 diff-of-diff injection (pr_new_hunks.txt)'
         var rec = prRecorder();
         var loaded = prLoad({
             record: rec,
+            poolFileMap: {}, poolListings: {}, // hermetic: no pool in this assertion (gh-1406 wire fix)
             config: { repository: { owner: 'acme', repo: 'widget' }, git: { baseBranch: 'main' }, machineAuthor: 'ai-teammate' },
             // prDetails head is 'abc123def'; the last reviewed head differs.
             scm: { getPrComments: function() { return [
@@ -695,7 +696,8 @@ test('ticket-anchored: assembles PR context, posts review-started comment, retur
     var loaded = prLoad({
         record: rec,
         config: { repository: { owner: 'acme', repo: 'widget' }, git: { baseBranch: 'main' } },
-        failedChecks: []
+        failedChecks: [],
+        poolFileMap: {}, poolListings: {} // hermetic: no pool in this assertion (gh-1406 wire fix)
     });
 
     var result = loaded.module.action({ inputFolderPath: 'input/TS-42', jobParams: { customParams: { trackerProvider: 'jira' } } });
@@ -1047,7 +1049,8 @@ test('checkout failure is non-fatal: review continues', function() {
     var loaded = prLoad({
         record: rec,
         config: { repository: { owner: 'acme', repo: 'widget' }, workingDir: '/w', git: { baseBranch: 'main' } },
-        checkoutError: new Error('local changes')
+        checkoutError: new Error('local changes'),
+        poolFileMap: {}, poolListings: {} // hermetic: no pool in this assertion (gh-1406 wire fix)
     });
 
     var result = loaded.module.action({ inputFolderPath: 'input/TS-42', jobParams: {} });
@@ -1521,6 +1524,40 @@ suite('preparePRForReview — gh-1471 reviewer-pool in-job round', function() {
         });
         assert.equal(bothFail.readFile('x'), null);
         assert.equal(bothFail.listFiles('x'), null);
+    });
+
+    test('poolResolveIoOf + entryNameOf resolve the dart dmtools ABSOLUTE file_list wire shape (gh-1406 polygon finding)', function() {
+        // Live finding: the dart dmtools bridge lists ABSOLUTE entry paths
+        // (dm.ai#635 parity). Before the reviewPool entryNameOf normalization
+        // this shape silently loaded NOTHING (dir + '/' + '/abs/…' → null reads
+        // → an empty pool → the in-job round skipped while the leg stayed green).
+        var setup = loadModule('js/common/reviewPoolLegSetup.js', makeRequire({
+            './branchSetup.js': loadModule('js/common/branchSetup.js'),
+            './reviewPool.js': prReviewPoolReal(),
+            './reviewPoolInJob.js': prReviewPoolInJobReal()
+        }), {});
+        var pool = prReviewPoolReal();
+        var io = setup.poolResolveIoOf({
+            file_read: function(args) {
+                if (args.path === '/cache/packs/pr_review-2.0.0/instructions/review/security.json') {
+                    return '{"name":"security","lens":"instructions/pr_review/security/lens.md"}';
+                }
+                throw new Error('not in workspace');
+            },
+            file_list: function(args) {
+                if (args.path === '/cache/packs/pr_review-2.0.0/instructions/review') {
+                    return { entries: ['/cache/packs/pr_review-2.0.0/instructions/review/security.json'] };
+                }
+                throw new Error('not in workspace');
+            }
+        }, { cliCommands: ['/cache/packs/pr_review-2.0.0/scripts/run-agent.sh'] });
+        var entries = io.listFiles('instructions/review');
+        assert.deepEqual(entries, ['/cache/packs/pr_review-2.0.0/instructions/review/security.json'],
+            'listFiles passes the live wire entries through');
+        // The consumer of the io (reviewPool) normalizes them via entryNameOf:
+        var resolved = pool.resolvePool(io, {}, {});
+        assert.deepEqual(resolved.factoryNames, ['security'],
+            'absolute-path entries resolve through entryNameOf to the bare file name');
     });
 
     test('a specialist timeout degrades to unavailable (fail-open, non-fatal)', function() {
