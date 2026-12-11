@@ -54,16 +54,16 @@ suite('tokenUsageComment', function() {
 
     test('formatUsageComment mentions a Jira DC username without accountid prefix', function() {
         var mod = loadTokenUsageComment({});
-        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'Yauheni_Navakolski');
-        assert.contains(comment, 'Initiator: [~Yauheni_Navakolski]');
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'john_doe');
+        assert.contains(comment, 'Initiator: [~john_doe]');
         assert.notContains(comment, 'accountid');
     });
 
     test('formatUsageComment uses the email local part as the Jira DC username', function() {
         var mod = loadTokenUsageComment({});
-        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'uladzimir_paliukhovich@epam.com');
-        assert.contains(comment, 'Initiator: [~uladzimir_paliukhovich]');
-        assert.notContains(comment, '@epam.com');
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'jane_doe@example.com');
+        assert.contains(comment, 'Initiator: [~jane_doe]');
+        assert.notContains(comment, '@example.com');
     });
 
     test('formatUsageComment keeps raw id when it already contains ~', function() {
