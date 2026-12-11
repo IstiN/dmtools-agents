@@ -80,17 +80,26 @@ function formatJiraMention(notifierId) {
         return '';
     }
     var id = String(notifierId).trim();
+    // Hardening (gh-1600 review, security pool): initiator.name is user-controlled, so strip
+    // the characters that would let it break out of the mention markup — newlines and the
+    // '[' / ']' wiki brackets. The only closing bracket in the output is then ours, and the
+    // remainder cannot render as attacker-chosen Jira wiki markup. '~' and ':' are kept:
+    // pre-formatted mentions and Cloud accountIds still pass their dedicated branches below.
+    id = id.replace(/[\r\n\[\]]/g, '');
+    if (!id) {
+        return '';
+    }
     if (id.indexOf('~') !== -1) {
         return '[' + id + ']';
     }
     // Jira Cloud accountIds are "712020:uuid" or legacy 24-char hex and need the [~accountid:...] form.
-    // Jira Data Center has no accountId: it mentions users by username ([~username]), and the
-    // factory passes {{initiator.name}}, which may arrive as an email (its local part is the username).
+    // Jira Data Center has no accountId: it mentions users by their exact username ([~username]).
+    // The factory passes {{initiator.name}}, and in DC deployments the username typically IS the
+    // full value (often the whole email address) — pass it through verbatim, never trim the domain.
     if (id.indexOf(':') !== -1 || isLegacyCloudAccountId(id)) {
         return '[~accountid:' + id + ']';
     }
-    var at = id.indexOf('@');
-    return '[~' + (at > 0 ? id.substring(0, at) : id) + ']';
+    return '[~' + id + ']';
 }
 
 function isLegacyCloudAccountId(id) {

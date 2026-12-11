@@ -59,11 +59,28 @@ suite('tokenUsageComment', function() {
         assert.notContains(comment, 'accountid');
     });
 
-    test('formatUsageComment uses the email local part as the Jira DC username', function() {
+    test('formatUsageComment keeps the full email as the Jira DC username', function() {
         var mod = loadTokenUsageComment({});
         var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'jane_doe@example.com');
-        assert.contains(comment, 'Initiator: [~jane_doe]');
-        assert.notContains(comment, '@example.com');
+        assert.contains(comment, 'Initiator: [~jane_doe@example.com]');
+        assert.notContains(comment, 'accountid');
+    });
+
+    test('formatUsageComment strips wiki markup metacharacters from a user-controlled initiator (gh-1600 review)', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'alice] [b]bold[/b]');
+        // brackets are stripped, so the only closing bracket in the mention is ours and the
+        // remainder cannot render as attacker-chosen Jira wiki markup
+        assert.contains(comment, 'Initiator: [~alice');
+        assert.notContains(comment, '[b]');
+        assert.notContains(comment, '] [');
+    });
+
+    test('formatUsageComment strips newlines from a user-controlled initiator (gh-1600 review)', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'jane_doe@example.com\nspoiled line');
+        assert.contains(comment, 'Initiator: [~jane_doe@example.comspoiled line]');
+        assert.equal(comment.split('\n').length, 2);
     });
 
     test('formatUsageComment keeps raw id when it already contains ~', function() {
