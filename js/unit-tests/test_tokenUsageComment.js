@@ -59,11 +59,11 @@ suite('tokenUsageComment', function() {
         assert.notContains(comment, 'accountid');
     });
 
-    test('formatUsageComment uses the email local part as the Jira DC username', function() {
+    test('formatUsageComment keeps the full email as the Jira DC username', function() {
         var mod = loadTokenUsageComment({});
         var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'jane_doe@example.com');
-        assert.contains(comment, 'Initiator: [~jane_doe]');
-        assert.notContains(comment, '@example.com');
+        assert.contains(comment, 'Initiator: [~jane_doe@example.com]');
+        assert.notContains(comment, 'accountid');
     });
 
     test('formatUsageComment keeps raw id when it already contains ~', function() {
