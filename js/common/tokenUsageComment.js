@@ -79,11 +79,31 @@ function formatJiraMention(notifierId) {
     if (!notifierId) {
         return '';
     }
-    var id = String(notifierId);
+    var id = String(notifierId).trim();
     if (id.indexOf('~') !== -1) {
         return '[' + id + ']';
     }
-    return '[~accountid:' + id + ']';
+    // Jira Cloud accountIds are "712020:uuid" or legacy 24-char hex and need the [~accountid:...] form.
+    // Jira Data Center has no accountId: it mentions users by username ([~username]), and the
+    // factory passes {{initiator.name}}, which may arrive as an email (its local part is the username).
+    if (id.indexOf(':') !== -1 || isLegacyCloudAccountId(id)) {
+        return '[~accountid:' + id + ']';
+    }
+    var at = id.indexOf('@');
+    return '[~' + (at > 0 ? id.substring(0, at) : id) + ']';
+}
+
+function isLegacyCloudAccountId(id) {
+    if (id.length !== 24) {
+        return false;
+    }
+    for (var i = 0; i < id.length; i++) {
+        var c = id.charAt(i);
+        if ('0123456789abcdef'.indexOf(c) === -1) {
+            return false;
+        }
+    }
+    return true;
 }
 
 /**

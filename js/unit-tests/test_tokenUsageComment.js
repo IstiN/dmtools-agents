@@ -49,7 +49,21 @@ suite('tokenUsageComment', function() {
         var mod = loadTokenUsageComment({});
         var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'user-123');
         assert.contains(comment, '[story_solution]: {"total_tokens":42}');
-        assert.contains(comment, 'Initiator: [~accountid:user-123]');
+        assert.contains(comment, 'Initiator: [~user-123]');
+    });
+
+    test('formatUsageComment mentions a Jira DC username without accountid prefix', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'Yauheni_Navakolski');
+        assert.contains(comment, 'Initiator: [~Yauheni_Navakolski]');
+        assert.notContains(comment, 'accountid');
+    });
+
+    test('formatUsageComment uses the email local part as the Jira DC username', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'uladzimir_paliukhovich@epam.com');
+        assert.contains(comment, 'Initiator: [~uladzimir_paliukhovich]');
+        assert.notContains(comment, '@epam.com');
     });
 
     test('formatUsageComment keeps raw id when it already contains ~', function() {
@@ -288,7 +302,7 @@ suite('tokenUsageComment — Azure DevOps rendering (agents#877, #878)', functio
             var c = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'user-123', p);
             // the trailing '.' is the pre-existing GraalJS-bridge guard (a comment ending in ']' is mis-parsed
             // as an array) — Jira keeps it exactly as before
-            assert.equal(c, '[story_solution]: {"total_tokens":42}\nInitiator: [~accountid:user-123].', 'provider=' + p);
+            assert.equal(c, '[story_solution]: {"total_tokens":42}\nInitiator: [~user-123].', 'provider=' + p);
         });
     });
 
@@ -323,7 +337,13 @@ suite('tokenUsageComment — Azure DevOps rendering (agents#877, #878)', functio
         });
         m.postTokenUsageComments('PS-1', { initiator: 'user-1' });
         assert.contains(posted[0].comment, '[a]: {"total_tokens":5}');
-        assert.contains(posted[0].comment, 'Initiator: [~accountid:user-1]');
+        assert.contains(posted[0].comment, 'Initiator: [~user-1]');
+    });
+
+    test('formatUsageComment keeps accountid for legacy 24-char Cloud accountIds', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 1 }, '5b10ac8d82e05b22cc7d4ef5');
+        assert.contains(comment, 'Initiator: [~accountid:5b10ac8d82e05b22cc7d4ef5]');
     });
 });
 
@@ -555,7 +575,7 @@ suite('tokenUsageComment.postTokenUsageSafely (gh-124)', function() {
         assert.equal(posted.length, 1);
         assert.equal(posted[0].key, 'TS-1');
         assert.contains(posted[0].comment, '[story_solution]:');
-        assert.contains(posted[0].comment, 'Initiator: [~accountid:user-1]');
+        assert.contains(posted[0].comment, 'Initiator: [~user-1]');
     });
 
 
@@ -585,7 +605,7 @@ suite('tokenUsageComment.postTokenUsageSafely (gh-124)', function() {
 
         assert.equal(posted.length, 1);
         assert.equal(posted[0].key, 'TS-2');
-        assert.contains(posted[0].comment, 'Initiator: [~accountid:user-override]');
+        assert.contains(posted[0].comment, 'Initiator: [~user-override]');
         assert.notContains(posted[0].comment, 'user-from-params');
     });
 
