@@ -80,6 +80,15 @@ function formatJiraMention(notifierId) {
         return '';
     }
     var id = String(notifierId).trim();
+    // Hardening (gh-1600 review, security pool): initiator.name is user-controlled, so strip
+    // the characters that would let it break out of the mention markup — newlines and the
+    // '[' / ']' wiki brackets. The only closing bracket in the output is then ours, and the
+    // remainder cannot render as attacker-chosen Jira wiki markup. '~' and ':' are kept:
+    // pre-formatted mentions and Cloud accountIds still pass their dedicated branches below.
+    id = id.replace(/[\r\n\[\]]/g, '');
+    if (!id) {
+        return '';
+    }
     if (id.indexOf('~') !== -1) {
         return '[' + id + ']';
     }
