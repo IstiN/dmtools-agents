@@ -18,9 +18,11 @@ var runAgentPath = require('./runAgentPath.js');
 var MODULE_DIRNAME = typeof __dirname === 'string' ? __dirname : '';
 
 /**
- * The pool-resolution io: file_list returns entry objects/JSON — normalized
- * through the sessionDelta parse (the same shape reviewPool's nameOf
- * accepts). Read failures are null (no pool → no round).
+ * The pool-resolution io: file_list returns entry objects/JSON whose entry
+ * values may be bare file names or ABSOLUTE paths depending on the runtime
+ * (the dart dmtools bridge lists absolute, dm.ai#635 parity) — reviewPool's
+ * entryNameOf normalizes both to the bare file name, so the dir-join below
+ * resolves either shape. Read failures are null (no pool → no round).
  */
 function poolResolveIoOf(deps, jp, params) {
     var packPrefix = runAgentPath.resolvePackPrefix(jp || params, MODULE_DIRNAME, '');

@@ -127,6 +127,28 @@ the verdict but not filed during the first week (cap tuning).
   no labels.
 - A factory-data fetch miss skips the whole tick (tokens are decorative —
   a transient data-branch failure must never storm P4b false strikes).
+- **Closed-issue epoch mute (2026-12-08, unconditional — no knob):** a human
+  closing an entity's reaction issue means "fixed everything for this
+  entity". Every tick the defender searches CLOSED issues carrying any of
+  the entity's `tb:` dedup labels (`tb:<key>` ∪ `tb:<sourceKey>` —
+  label-search ONLY, no title probe; `searchClosedIssuesByLabel`) and takes
+  max(`closedAt`) as the entity's EPOCH. Runs concluded before the epoch
+  (and their token rows) stop being evidence for THAT entity — the slicing
+  happens at frame assembly, per-entity observation lists only; the shared
+  tick-wide inputs (`rowsMap`, the run list) are never filtered, so no
+  other entity's P4a/P4b walk sees a manufactured orphan. Post-epoch runs
+  evaluate fresh (streak from zero): `strikeThreshold` fresh violations
+  file a NEW reaction issue whose body carries the linkage line
+  `Follows up #<oldIssueNumber> (closed at <ISO closedAt>)` (ci_analyst
+  precedent), and the fresh-file path stamps the anchor as today. The epoch
+  applies ONLY while the issue is closed — a REOPENED issue revokes it (the
+  full history window returns; the probe re-checks `state`, not just
+  `closedAt`). A closed issue that lost its `tb:` labels is an accepted
+  blind spot (same non-atomicity class as the open dedup). The resume
+  protocol is close-then-strip: the anchor stamp comment instructs closing
+  the reaction issue FIRST, THEN removing `agent:skip` — no tick can
+  re-stamp between the steps. An entity whose ENTIRE window is pre-epoch
+  has zero observations → silent (stays in the frame, never dropped).
 
 ## Parameters (the `tokenBurnDefender` customParams block)
 
@@ -181,6 +203,8 @@ return value:
              "keysWithoutEvidence": [], "keysWithoutLifecycle": [],
              "closedEntities": ["gh-155"], "evalWindowRuns": 10,
              "graceMinutes": 15, "strikeThreshold": 2},
+  "epoch": {"muted": ["gh-123"],
+            "sources": {"gh-123": {"issue": 77, "closedAt": "2026-12-08T11:20:00.000Z"}}},
   "strikes": [{"key": "gh-123", "legType": "dev", "predicate": "P1",
                "streak": 2, "threshold": 2, "runs": [], "rows": [],
                "missingPostconditions": ["no PR with head ai/gh-123"]}],
@@ -188,3 +212,8 @@ return value:
   "observed": [], "planned": []
 }
 ```
+
+`epoch.muted` lists the entities filing under an active closed-issue epoch
+(provenance per entity: the epoch-setting closed issue number + ISO
+closedAt); the console summary line carries the same counter as
+`epoch-muted N` next to `closed-skipped`.

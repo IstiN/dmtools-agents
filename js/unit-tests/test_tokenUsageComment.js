@@ -49,7 +49,38 @@ suite('tokenUsageComment', function() {
         var mod = loadTokenUsageComment({});
         var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'user-123');
         assert.contains(comment, '[story_solution]: {"total_tokens":42}');
-        assert.contains(comment, 'Initiator: [~accountid:user-123]');
+        assert.contains(comment, 'Initiator: [~user-123]');
+    });
+
+    test('formatUsageComment mentions a Jira DC username without accountid prefix', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'john_doe');
+        assert.contains(comment, 'Initiator: [~john_doe]');
+        assert.notContains(comment, 'accountid');
+    });
+
+    test('formatUsageComment keeps the full email as the Jira DC username', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'jane_doe@example.com');
+        assert.contains(comment, 'Initiator: [~jane_doe@example.com]');
+        assert.notContains(comment, 'accountid');
+    });
+
+    test('formatUsageComment strips wiki markup metacharacters from a user-controlled initiator (gh-1600 review)', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'alice] [b]bold[/b]');
+        // brackets are stripped, so the only closing bracket in the mention is ours and the
+        // remainder cannot render as attacker-chosen Jira wiki markup
+        assert.contains(comment, 'Initiator: [~alice');
+        assert.notContains(comment, '[b]');
+        assert.notContains(comment, '] [');
+    });
+
+    test('formatUsageComment strips newlines from a user-controlled initiator (gh-1600 review)', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'jane_doe@example.com\nspoiled line');
+        assert.contains(comment, 'Initiator: [~jane_doe@example.comspoiled line]');
+        assert.equal(comment.split('\n').length, 2);
     });
 
     test('formatUsageComment keeps raw id when it already contains ~', function() {
@@ -288,7 +319,7 @@ suite('tokenUsageComment — Azure DevOps rendering (agents#877, #878)', functio
             var c = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 42 }, 'user-123', p);
             // the trailing '.' is the pre-existing GraalJS-bridge guard (a comment ending in ']' is mis-parsed
             // as an array) — Jira keeps it exactly as before
-            assert.equal(c, '[story_solution]: {"total_tokens":42}\nInitiator: [~accountid:user-123].', 'provider=' + p);
+            assert.equal(c, '[story_solution]: {"total_tokens":42}\nInitiator: [~user-123].', 'provider=' + p);
         });
     });
 
@@ -323,7 +354,13 @@ suite('tokenUsageComment — Azure DevOps rendering (agents#877, #878)', functio
         });
         m.postTokenUsageComments('PS-1', { initiator: 'user-1' });
         assert.contains(posted[0].comment, '[a]: {"total_tokens":5}');
-        assert.contains(posted[0].comment, 'Initiator: [~accountid:user-1]');
+        assert.contains(posted[0].comment, 'Initiator: [~user-1]');
+    });
+
+    test('formatUsageComment keeps accountid for legacy 24-char Cloud accountIds', function() {
+        var mod = loadTokenUsageComment({});
+        var comment = mod.formatUsageComment('outputs/story_solution_usage.json', { total_tokens: 1 }, '5b10ac8d82e05b22cc7d4ef5');
+        assert.contains(comment, 'Initiator: [~accountid:5b10ac8d82e05b22cc7d4ef5]');
     });
 });
 
@@ -555,7 +592,7 @@ suite('tokenUsageComment.postTokenUsageSafely (gh-124)', function() {
         assert.equal(posted.length, 1);
         assert.equal(posted[0].key, 'TS-1');
         assert.contains(posted[0].comment, '[story_solution]:');
-        assert.contains(posted[0].comment, 'Initiator: [~accountid:user-1]');
+        assert.contains(posted[0].comment, 'Initiator: [~user-1]');
     });
 
 
@@ -585,7 +622,7 @@ suite('tokenUsageComment.postTokenUsageSafely (gh-124)', function() {
 
         assert.equal(posted.length, 1);
         assert.equal(posted[0].key, 'TS-2');
-        assert.contains(posted[0].comment, 'Initiator: [~accountid:user-override]');
+        assert.contains(posted[0].comment, 'Initiator: [~user-override]');
         assert.notContains(posted[0].comment, 'user-from-params');
     });
 

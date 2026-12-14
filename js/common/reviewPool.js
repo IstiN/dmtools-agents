@@ -87,14 +87,26 @@ var CITATION_HINT_FRAGMENTS = ['cite', 'citation'];
 
 /**
  * The io bag: { readFile(path) -> text|null, listFiles(dir) -> entries|null }.
- * Entry names ride entryNameOf (file_list entries may be strings or
- * {name}/{path} objects). Every io call is failure-soft at the CALLER's
- * discretion — resolvePool treats a failed dir listing as "no skills here".
+ * Entry names ride entryNameOf: file_list entries may be strings or
+ * {name}/{path} objects, and — runtime-dependent (gh-823-era engines return
+ * bare names; the dart dmtools bridge returns ABSOLUTE paths, dm.ai#635
+ * parity) — entryNameOf normalizes each to the bare FILE NAME. Every io
+ * call is failure-soft at the CALLER's discretion — resolvePool treats a
+ * failed dir listing as "no skills here".
  */
 function entryNameOf(entry) {
     if (entry === null || entry === undefined) return '';
-    if (typeof entry === 'string') return entry;
-    return String(entry.name || entry.path || '');
+    if (typeof entry === 'string') return basenameOf(entry);
+    var raw = String(entry.name || entry.path || '');
+    return basenameOf(raw);
+}
+
+/** The bare file name of a path (bare names pass through unchanged — the
+ * Java dmtools bare-name listing behaves identically). */
+function basenameOf(value) {
+    var s = String(value);
+    var slash = s.lastIndexOf('/');
+    return slash === -1 ? s : s.substring(slash + 1);
 }
 
 function hasJsonSuffix(name) {

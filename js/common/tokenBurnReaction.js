@@ -8,7 +8,9 @@
  *     the title comes from the highest-priority FILED strike (P1 → P6;
  *     observe-only strikes never steer the title), the body
  *     lists every strike of that entity with per-section source keys, run
- *     urls, token-row JSON and the missing-postcondition list;
+ *     urls, token-row JSON and the missing-postcondition list; a REVIVED
+ *     entity (closed-issue epoch mute, 2026-12-08) carries the
+ *     `Follows up #N (closed at <ISO>)` linkage line (tokenBurnEpoch).
  *   - labels DECISION-BASED (defender v2): `token-burn`, `agent:skip`,
  *     `tb:<entityKey>` (the tb: label mirrors ci-heal's wf:<name> dedup label)
  *     PLUS `needs-human` only when the fixability class is human — a
@@ -18,15 +20,15 @@
  *     LABEL set is what carries the decision);
  *   - NO assignee: dev-on-assignment arms on nothing, `agent:skip` guards a
  *     manual assignment (ciAnalystPost's deliberately-unassigned shape) —
- *     `github_assign_issue` is never part of this reaction, and no `Closes`
- *     instruction is ever emitted (never auto-close, §5.4);
+ *     `github_assign_issue` is never called, no `Closes` is ever emitted
+ *     (never auto-close, §5.4);
  *   - dedup: an OPEN issue labeled `tb:<key>` suppresses the filing; when
  *     that label probe misses, an OPEN issue with the EXACT title suppresses
  *     it too (a created-but-unlabeled issue from a failed github_add_labels
  *     must not be re-created every tick — ciAnalystPost findOpenDuplicate
  *     parity); when the key's strikes include red-after-spend (P6), an OPEN
- *     issue labeled `wf:<workflowFile>` suppresses it as well — that surface
- *     is ci-heal's (FP guard 'ci-heal-owned reds');
+ *     `wf:<workflowFile>` issue suppresses it too (FP guard 'ci-heal-owned
+ *     reds');
  *   - observeOnly strikes are recorded but never filed (default P4a/P5/P6);
  *   - fixability classes (defender v2, 2026-12-08): the defender CLASSIFIES
  *     each burn instead of blind-stamping (owner health-observer vision — a
@@ -67,7 +69,7 @@
  *     ONE explanation comment (io.commentAnchor) naming the ACTUAL set —
  *     'agent:skip' (separable: health observer queue) or 'agent:skip +
  *     needs-human' (human triage required) — with the strike reason, the
- *     reaction-issue link and the remove-label resume instruction. The
+ *     reaction-issue link and the close-first resume instruction. The
  *     ensure NEVER SUBTRACTS. A failed probe stamps the full missing set
  *     WITHOUT commenting (state unknown — the stamp is idempotent, a
  *     duplicate explanation comment would not be); a failed stamp is
@@ -75,13 +77,13 @@
  *     (`anchorCommentError` — the stamp holds). Gated by `labelAnchor`
  *     (default true; false disables stamping AND commenting);
  *     observeOnly-only entities file nothing and thus label nothing;
- *     dryRun touches no surface at all.
  *   - dryRun touches NO GitHub call at all — the verdict annotates what
  *     would have been filed.
  *
  * I/O is injected (`io`, methods take cfg first — tokenBurnIo.defaultIo()
  * shape): { searchOpenIssuesByLabel(cfg, label) → [issue],
  * searchOpenIssuesByTitle(cfg, title) → [issue],
+ * searchClosedIssuesByLabel(cfg, label) → [issue] (the epoch probe),
  * createIssue(cfg, {title, body, labels}) → {number, url},
  * labelAnchor(cfg, anchorNumber, labels) → null,
  * fetchAnchorLabels(cfg, anchorNumber) → [label],
@@ -162,6 +164,11 @@ function buildLabels(strike, fixability) {
 var tokenBurnFixability = require('./tokenBurnFixability.js');
 var fixabilityForStrike = tokenBurnFixability.fixabilityForStrike;
 
+// The closed-issue epoch mute (2026-12-08): the tb: label-set shape and the
+// revival linkage line live in tokenBurnEpoch (the epoch module owns both —
+// its closed-issue probe dedupes the label searches over the SAME set).
+var tokenBurnEpoch = require('./tokenBurnEpoch.js');
+
 /** The `###` section header (reason gloss when known). */
 function strikeHeaderLine(strike) {
     return '### ' + strike.predicate + ' — ' + legText(strike) +
@@ -233,7 +240,10 @@ function strikeSection(strike) {
     return lines.join('\n');
 }
 
-/** The issue body: escalation paragraph, per-strike sections, no `Closes`. */
+/** The issue body: escalation paragraph, per-strike sections, no `Closes`.
+ *  A revived entity (closed-issue epoch mute: the reaction issue was closed,
+ *  fresh post-epoch violations reached the threshold again) carries the
+ *  ci_analyst-precedent linkage line naming the closed epoch source. */
 function buildBody(strikes, cfg) {
     var primary = primaryStrike(strikes);
     var lines = [];
@@ -241,6 +251,8 @@ function buildBody(strikes, cfg) {
         'never produced their landing artifact (' + primary.predicate + ', key `' +
         primary.key + '`).');
     lines.push('');
+    var revival = tokenBurnEpoch.revivalLinkLine(cfg, primary.key);
+    if (revival) lines.push(revival, '');
     lines.push('This issue is deliberately **unassigned** — `agent:skip` sits in the ' +
         'factory\'s notLabels, so no dev leg arms on it. A human must triage: ' +
         'fix the underlying producer defect or close the issue once the landing ' +
@@ -313,20 +325,15 @@ function openIssuesFrom(io, methodName, cfg, query) {
 }
 
 /** The tb: dedup labels for ONE entity (r2 FINDING 3): the entity key's
- *  label first, then every member source key's label — needs-human issues
- *  filed by earlier pack rounds carry tb:pr-<m> (pr keys were standalone
- *  entities then), and an open tb:pr-M must suppress the new tb:gh-N filing
- *  for the same burn. Order preserved, deduped. */
+ *  label first, then every member source key's label — the label-set SHAPE
+ *  lives in tokenBurnEpoch.dedupeLabelsForKeys (the closed-issue epoch
+ *  probe searches the SAME set; one implementation). */
 function dedupeLabelsFor(keyStrikes, key) {
-    var labels = ['tb:' + key];
+    var sourceKeys = [];
     for (var s = 0; s < keyStrikes.length; s++) {
-        var keys = (keyStrikes[s] && keyStrikes[s].sourceKeys) || [];
-        for (var k = 0; k < keys.length; k++) {
-            var label = 'tb:' + keys[k];
-            if (labels.indexOf(label) === -1) labels.push(label);
-        }
+        sourceKeys = sourceKeys.concat((keyStrikes[s] && keyStrikes[s].sourceKeys) || []);
     }
-    return labels;
+    return tokenBurnEpoch.dedupeLabelsForKeys(key, sourceKeys);
 }
 
 /** The tb: label search leg over ALL the entity's dedup labels (null on
@@ -399,29 +406,19 @@ function suppressedByCiHeal(io, cfg, keyStrikes) {
     return wfCoveredLabel(io, cfg);
 }
 
-/** Anchor ensure-target-set routine (fix round 5; D5 restored 2026-12-08;
- *  two-class rework 2026-12-08): resolve the anchor ticket for the key and
- *  ensure the class's TARGET LABEL SET — `agent:skip` plus `needs-human`
- *  when the fixability class is human — WITHOUT ever subtracting (the
- *  defender never removes labels; the future health observer is the only
- *  remover). Probe the anchor's full label-name list (io.fetchAnchorLabels)
- *  and compute missing = target − present (missing empty ⇒ quiet no-op
- *  'already labeled'; only needs-human missing ⇒ quiet drift-heal, NO
- *  comment; agent:skip missing ⇒ fresh stamp + ONE comment naming the
- *  ACTUAL set — separable 'agent:skip' health-observer queue, human
- *  'agent:skip + needs-human' human triage). `filedIssue` is the reaction
- *  issue this tick is accountable for (the fresh creation, or the existing
- *  duplicate — standing burns heal on the next tick through the duplicate
- *  path); `fixability` is the classifier verdict {klass, reason} computed
- *  BEFORE filing for the same record (missing/unreadable ⇒ the
- *  conservative human target). Stamp failures
- *  are non-fatal (`anchorLabelError`, loud) and attempt no comment;
- *  comment failures are non-fatal (`anchorCommentError` — the stamp
- *  holds); a FAILED LABEL PROBE reads as fully-unlabeled and stamps the
- *  full target WITHOUT commenting (state unknown — the stamp is
- *  idempotent, a duplicate explanation comment would not be). Probe/target
- *  helpers are inner functions (single caller — module-size ratchet); the
- *  exported surface is unchanged. */
+/** Anchor ensure-target-set routine (D5 restored 2026-12-08; two-class
+ *  rework): resolve the anchor ticket for the key and ensure the class's
+ *  TARGET LABEL SET — the module header's ensure-target-set bullet is the
+ *  CONTRACT (probe → missing = target − present → quiet no-op / quiet
+ *  needs-human drift-heal / fresh stamp + ONE comment naming the actual
+ *  set; the ensure never subtracts; probe/stamp/comment failure
+ *  semantics). `filedIssue` is the reaction issue this tick is
+ *  accountable for (the fresh creation, or the existing duplicate —
+ *  standing burns heal on the next tick through the duplicate path);
+ *  `fixability` is the classifier verdict {klass, reason} computed BEFORE
+ *  filing for the same record (missing/unreadable ⇒ the conservative
+ *  human target). Probe/target helpers are inner functions (single caller
+ *  — module-size ratchet); the exported surface is unchanged. */
 function stampAnchor(cfg, io, key, filedIssue, fixability) {
     /** The anchor label probe: {names, failed} — the FULL name list, the
      *  ensure-target-set diff needs it. A throwing io.fetchAnchorLabels is
@@ -548,7 +545,9 @@ function postAnchorCommentSafe(cfg, io, anchorNumber, key, filedIssue, fixabilit
                 'up from the reaction issue, and removing `agent:skip` from THIS ticket ' +
                 'resumes the factory legs. The defender never removes labels.'
             : 'A human must triage this ticket: fix the producer defect or verify the ' +
-            'landing artifact, then REMOVE the `agent:skip` label to resume the factory legs. ' +
+            'landing artifact, then resume the factory legs in TWO steps — close the ' +
+            'reaction issue FIRST (that mutes the defender for this entity and resets ' +
+            'its burn history), THEN remove the `agent:skip` label from THIS ticket. ' +
             'The defender never removes it.');
         return lines.join('\n');
     }

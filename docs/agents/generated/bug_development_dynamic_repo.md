@@ -19,6 +19,7 @@ Configured via `customParams` in the agent JSON or the project `.dmtools/config.
 - `repositoriesFile` — path to the repository metadata file (default `.dmtools/repositories.json`), mapping repo name to `branch`, `gitlabGroup`/owner and optional `workingDir`.
 - `dependenciesDir` — base directory for cloned repositories (default `./dependencies`); `workingDir` defaults to `{dependenciesDir}/{repo}` when the repositories file does not specify one.
 - `targetRepository` — explicit repository override block (`owner`, `repo`, `baseBranch`, `workingDir`); when set, the resolver's result is applied on top of the project defaults via `configLoader`.
+- `requireTargetRepo` — strict mode, default `false` (fail-open): when the strategy resolves no repository from the ticket, the project default repository is used. Set `true` to stop the leg instead of acting on the default repository.
 
 All other `bug_development` parameters (`developmentMode`, `responseTarget`, `setupCommands`, …) apply unchanged.
 
@@ -72,6 +73,7 @@ _Pre-CLI Development Setup — Dynamic Repository variant_
   - `parentContextFetch`
   - `repoNameStrategy`
   - `repositoriesFile`
+  - `requireTargetRepo`
   - `restoreFromReleases`
   - `scmProvider`
   - `setupCommands`
@@ -151,6 +153,7 @@ _Develop Bug and Create PR Post-Action — Dynamic Repository variant_
 - `parentContextFetch` _(used by JS action)_
 - `repoNameStrategy` _(used by JS action)_
 - `repositoriesFile` _(used by JS action)_
+- `requireTargetRepo` _(used by JS action)_
 - `restoreFromReleases` _(used by JS action)_
 - `scmProvider` _(used by JS action)_
 - `setupCommands` _(used by JS action)_

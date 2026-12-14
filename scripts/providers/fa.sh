@@ -119,6 +119,26 @@ sys.stdout.write(pt + "\n" + json.dumps(cfg, separators=(",", ":")))
   fi
 }
 
+# gh-1591: migration-observability — warn (never fatal) once per legacy
+# provider-named key env still referenced by a queue entry. Generic
+# ENV_KEY_1..6 slots are the target state; "logs clean for N weeks" is the
+# migration-complete signal.
+_fa_warn_legacy_key_envs() {
+  [ -n "${FA_PROVIDERS_QUEUE:-}" ] || return 0
+  command -v node >/dev/null 2>&1 || return 0
+  FA_PROVIDERS_QUEUE="${FA_PROVIDERS_QUEUE}" node -e '
+    const fs = require("fs");
+    let raw = process.env.FA_PROVIDERS_QUEUE || "";
+    if (raw.startsWith("@")) raw = fs.readFileSync(raw.slice(1), "utf8");
+    let arr; try { arr = JSON.parse(raw); } catch (e) { process.exit(0); }
+    if (!Array.isArray(arr)) process.exit(0);
+    for (const name of ["ZAI_CODE_KEY", "ZAI_API_KEY", "KIMI_API_KEY", "KIMI_REVIEW_KEY", "KIMI_CODE_KEY"]) {
+      if (arr.some((e) => e && e.provider_config && (e.provider_config.apiKeyEnv === name || e.provider_config.apiKeyEnvVar === name)))
+        process.stderr.write("[providers/fa.sh] legacy provider key env \"" + name + "\" is still referenced by the queue — migrate to the generic ENV_KEY_1..6 slots\n");
+    }
+  ' || true
+  return 0
+}
 # gh-1381: provider-key failover — auto-append fallback queue entries.
 # For each queue entry whose key env var is E, every set variant E_1..E_5
 # (and E_N_BASE64 twins) is appended as a failover entry cloning the base
@@ -424,6 +444,7 @@ _fa_resolve_env() {
       export FA_PROVIDERS_QUEUE="${resolved_val}"
     fi
 
+    _fa_warn_legacy_key_envs
     _fa_append_fallback_keys
     _fa_order_queue_by_quota
     if [ -z "${FA_PROVIDER_TYPE:-}" ] || [ -z "${FA_PROVIDER_CONFIG:-}" ]; then

@@ -8,8 +8,12 @@
 # carries the repository event triggers + the call only.
 #
 # Gate: the loop starts when a human ASSIGNS an issue to `ai-teammate`.
-# Secrets via `secrets: inherit`: SOURCE_GITHUB_TOKEN (present), plus
-# ZAI_CODE_KEY / KIMI_REVIEW_KEY when the fa/zai runners are used.
+# Secrets via `secrets: inherit`: SOURCE_GITHUB_TOKEN (present), plus the
+# AI provider keys (ENV_KEY_1..ENV_KEY_6 generic slots, or the legacy
+# provider-named keys ZAI_CODE_KEY / KIMI_REVIEW_KEY, when the fa/zai
+# runners are used) and the well-known tool secrets pool (JIRA_KEY,
+# CONFLUENCE_KEY, FIGMA_KEY, TESTRAIL_KEY, XRAY_KEY, SHAREPOINT_KEY,
+# TEAMS_KEY — absent = empty env, harmless).
 #
 # gh-676 (2026-10-03): while this file was unparseable (#669 residue —
 # duplicate permission keys, fixed in #671), GitHub kept a stale push-event

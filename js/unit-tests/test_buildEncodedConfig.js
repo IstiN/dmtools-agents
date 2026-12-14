@@ -603,6 +603,15 @@ suite('buildEncodedConfig payload', function() {
     });
 });
 
+// The #1593 test reads the real shipped pr_review_dynamic_repo.json; the
+// dmtools GraalJS runner has no `fs`, so that test is Node-harness only
+// (same pattern as test_legFailureReport.js / test_duplicationRatchet.js).
+var HAS_NODE_FS = (function () {
+    try {
+        return typeof process !== 'undefined' && !!require('fs');
+    } catch (e) { return false; }
+})();
+
 suite('resolveParentMerge — parent inheritance', function() {
 
     test('returns child params as-is when no parent block', function() {
@@ -674,6 +683,26 @@ suite('resolveParentMerge — parent inheritance', function() {
         assert.deepEqual(decoded.params.cliPrompts, [
             'base-a.md', 'base-b.md', 'e2e-extra.md', 'project-specific.md'
         ]);
+    });
+
+    if (HAS_NODE_FS) test('child customParams deep-merges over the parent — sibling keys survive (#1593)', function() {
+        var builder = loadBuilder({
+            'agents/pr_review.json': JSON.stringify({
+                params: {
+                    preJSAction: 'agents/js/checkWipLabel.js',
+                    customParams: { responseTarget: 'scm', removeLabel: 'sm_story_review_triggered', checkOpenPR: true }
+                }
+            })
+        });
+        var fs = require('fs');
+        var child = JSON.parse(fs.readFileSync('pr_review_dynamic_repo.json', 'utf8'));
+        var result = builder.resolveParentMerge(child, 'agents/pr_review_dynamic_repo.json');
+        // The dynamic-repo variant disables the preJSAction open-PR guard: it runs
+        // before the target repo is resolved and would query the project default.
+        assert.equal(result.customParams.checkOpenPR, false, 'variant overrides the guard');
+        assert.equal(result.customParams.responseTarget, 'scm', 'parent sibling key kept');
+        assert.equal(result.customParams.removeLabel, 'sm_story_review_triggered', 'parent sibling key kept');
+        assert.equal(result.preJSAction, 'agents/js/checkWipLabel.js', 'preJSAction still inherited');
     });
 
     test('returns empty params object when agentJson has no params block', function() {

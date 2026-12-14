@@ -26,7 +26,10 @@ var realPredicates = loadModule('js/common/tokenBurnPredicates.js',
         './tokenBurnStrikeBuild.js': realStrikeBuild,
         './tokenBurnLandingEvidence.js': realLandingEvidence
     }), {});
-var realReaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({}), {});
+var realReaction = loadModule('js/common/tokenBurnReaction.js', makeRequire({
+    './tokenBurnEpoch.js': loadModule('js/common/tokenBurnEpoch.js', makeRequire({
+        './tokenBurnEvalRows.js': realEvalRows }), {})
+}), {});
 var realIo = loadModule('js/common/tokenBurnIo.js', makeRequire({ './mcpParse.js':
     loadModule('js/common/mcpParse.js', makeRequire({}), {}), './tokenBurnLandingEvidence.js': loadModule('js/common/tokenBurnLandingEvidence.js', makeRequire({ './tokenBurnEval.js': loadModule('js/common/tokenBurnEval.js', makeRequire({ './tokenBurnEvalRows.js': loadModule('js/common/tokenBurnEvalRows.js', makeRequire({}), {}) }), {}) }), {}) }), {});
 
@@ -52,6 +55,8 @@ function makeEntry(projectConfig, configLoaderOverrides) {
         './common/tokenBurnReaction.js': realReaction,
         './common/tokenBurnIo.js': realIo,
         './common/tokenBurnLandingEvidence.js': realLandingEvidence,
+        './common/tokenBurnEpoch.js': loadModule('js/common/tokenBurnEpoch.js', makeRequire({
+            './tokenBurnEvalRows.js': realEvalRows }), {}),
         './common/mergeObjects.js': loadModule('js/common/mergeObjects.js', makeRequire({}), {})
     }), { file_write: function (args) { written.push(args); return null; } });
     return { entry: entry, written: written };
@@ -81,21 +86,29 @@ function row(leg, atMin, requests, source) {
         cacheRead: 0, model: 'acme-model' };
 }
 
-/** Two green dev legs with a reported row each and NO landing evidence. */
-function burningTickData() {
-    return {
+/** Two green dev legs with a reported row each and NO landing evidence.
+ *  `overrides` patches the tick data (closed-issue maps, extra runs, ...). */
+function burningTickData(overrides) {
+    var data = {
         runs: [
             run(1, 'gh-123', 'dev', 'success', -120, -110),
             run(2, 'gh-123', 'dev', 'success', -60, -50)
         ],
         rowsMap: { 'issue-123': [row('dev', -109), row('dev', -49)] },
         prIndex: { byNumber: {}, byHead: {} },
-        issueStates: { '123': 'open' }
+        issueStates: { '123': 'open' },
+        // The closed-issue epoch-mute probe (owner Q4: label-only). Default
+        // empty — every label search misses, no entity is muted.
+        closedIssuesByLabel: {}
     };
+    for (var k in (overrides || {})) {
+        if (overrides.hasOwnProperty(k)) data[k] = overrides[k];
+    }
+    return data;
 }
 
-function ioOverrides(recorded, overrides) {
-    var data = burningTickData();
+function ioOverrides(recorded, overrides, dataOverrides) {
+    var data = burningTickData(dataOverrides);
     var io = {
         listRuns: function (cfg) {
             recorded.listRuns = (recorded.listRuns || 0) + 1;
@@ -126,6 +139,13 @@ function ioOverrides(recorded, overrides) {
         searchOpenIssuesByTitle: function (cfg, title) {
             recorded.titleSearches.push(title);
             return [];
+        },
+        searchClosedIssuesByLabel: function (cfg, label) {
+            recorded.closedSearches = recorded.closedSearches || [];
+            recorded.closedSearches.push(label);
+            var hits = (data.closedIssuesByLabel || {})[label];
+            if (hits === 'THROW') throw new Error('bridge down');
+            return hits || [];
         },
         createIssue: function (cfg, args) {
             recorded.creates.push(args);
@@ -991,6 +1011,48 @@ suite('tokenBurnIo — bridge payload normalization', function() {
         assert.equal(hits[0].number, 8);
     });
 
+    test('searchClosedIssuesByLabel normalizes GitHub REST items: closed_at → closedAt (live polygon bug)', function() {
+        var io = ioWith({
+            github_search_issues: function (args) {
+                assert.equal(args.query, 'is:closed is:issue label:"tb:gh-123"');
+                assert.equal(args.workspace, 'acme');
+                return { total_count: 1, items: [{
+                    number: 171, state: 'closed', closed_at: iso(-90), created_at: iso(-95),
+                    updated_at: iso(-89), html_url: 'https://example.com/issues/171' }] };
+            }
+        });
+        assert.deepEqual(io.searchClosedIssuesByLabel(cfg(), 'tb:gh-123'),
+            [{ number: 171, state: 'closed', closedAt: iso(-90) }],
+            'the adapter owns the REST-snake_case → module-shape translation (the 3 keys the epoch module consumes)');
+    });
+
+    test('searchClosedIssuesByLabel unwraps items nested under .data.items', function() {
+        var io = ioWith({
+            github_search_issues: function () {
+                return { data: { total_count: 1, items: [{ number: 8, state: 'closed', closedAt: iso(-40) }] } };
+            }
+        });
+        assert.deepEqual(io.searchClosedIssuesByLabel(cfg(), 'tb:pr-9'),
+            [{ number: 8, state: 'closed', closedAt: iso(-40) }]);
+    });
+
+    test('searchClosedIssuesByLabel is shape-tolerant: bare list, junk items, empty envelopes never throw', function() {
+        assert.deepEqual(
+            ioWith({ github_search_issues: function () { return [{ number: 3, closed_at: iso(-20) }]; } })
+                .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'),
+            [{ number: 3, closedAt: iso(-20) }],
+            'a bare-list payload still normalizes (state stays missing — the module accepts it)');
+        assert.deepEqual(
+            ioWith({ github_search_issues: function () { return { items: [null, 'junk', { number: 4, closed_at: iso(-10) }] }; } })
+                .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'),
+            [null, 'junk', { number: 4, closedAt: iso(-10) }],
+            'non-object items pass through as-is — never throw (the epoch guards handle them)');
+        assert.deepEqual(ioWith({ github_search_issues: function () { return {}; } })
+            .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'), []);
+        assert.deepEqual(ioWith({ github_search_issues: function () { return null; } })
+            .searchClosedIssuesByLabel(cfg(), 'tb:gh-123'), []);
+    });
+
     test('createIssue creates THEN labels, never assigns', function() {
         var recorded = { labeled: [], assigned: 0 };
         var io = ioWith({
@@ -1282,5 +1344,236 @@ suite('verdict marker defaults single-sourced (gh-1583)', function() {
         assert.deepEqual(def.verdictCommentMarkers,
             realLandingEvidence.DEFAULT_VERDICT_COMMENT_MARKERS,
             'without an override the shared default list applies');
+    });
+});
+
+// ── closed-issue epoch mute (owner design 2026-12-08, Q1–Q4) ────────────────
+
+/** A closed reaction-issue hit for the epoch probe (github_search_issues
+ *  shape; `state` defaults closed — pass 'open' to simulate reopen). */
+function closedReactionIssue(number, closedAtMinute, state) {
+    return { number: number, state: state || 'closed', closedAt: iso(closedAtMinute),
+        title: '[token-burn] gh-123 dev: green but no landing (needs-human)' };
+}
+
+/** A token row with a genuinely EMPTY source (the row() helper coalesces
+ *  '' to 'reported' — P4a fixtures need the raw shape). */
+function emptySourceRow(leg, atMin) {
+    var r = row(leg, atMin);
+    r.source = '';
+    return r;
+}
+
+suite('tokenBurnDefender — closed-issue epoch mute (action level)', function() {
+
+    test('(a) muted silence — a closed tb: issue mutes the entity: pre-epoch runs produce NO strike, NO filing, NO stamping', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [closedReactionIssue(42, -40)] }
+            })
+        }));
+        assert.equal(result.success, true);
+        assert.deepEqual(result.strikes, [], 'both runs concluded before closedAt — not evidence');
+        assert.deepEqual(result.filed, [], 'a muted entity files nothing');
+        assert.deepEqual(result.planned, []);
+        assert.deepEqual(result.duplicates, []);
+        assert.equal(recorded.creates.length, 0, 'no reaction issue');
+        assert.equal((recorded.anchors || []).length, 0, 'no anchor stamping');
+        assert.equal((recorded.comments || []).length, 0, 'no anchor comment');
+        assert.deepEqual(result.epoch.muted, ['gh-123']);
+        assert.deepEqual(result.epoch.sources['gh-123'], { issue: 42, closedAt: iso(-40) });
+        assert.deepEqual(recorded.closedSearches, ['tb:gh-123'],
+            'one closed-issue label search over the entity\'s tb: dedup label set (owner Q4: label-only)');
+        assert.equal(result.window.runsScanned, 0, 'the muted entity has zero post-epoch observations');
+        assert.equal(result.window.entitiesScanned, 1, 'the muted entity stays scanned — silent, not dropped');
+    });
+
+    test('(b) revival — 2 post-epoch no-landing runs file a NEW issue with the Follows-up linkage line', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [closedReactionIssue(42, -120)] }
+            })
+        }));
+        assert.equal(result.filed.length, 1, 'fresh violations file a NEW issue (the closed one never dedups)');
+        assert.equal(result.strikes[0].predicate, 'P1');
+        assert.contains(recorded.creates[0].body, 'Follows up #42 (closed at ' + iso(-120) + ')');
+        assert.equal(recorded.creates[0].labels.indexOf('tb:gh-123') !== -1, true);
+        assert.deepEqual(recorded.anchors, [{ number: 123, labels: ['agent:skip', 'needs-human'] }],
+            'the fresh-file path stamps the anchor as today (stampAnchor unchanged)');
+        assert.equal(result.epoch.muted.join(','), 'gh-123', 'the revival still carries the epoch provenance');
+        assert.equal(recorded.closedSearches.join(','), 'tb:gh-123');
+    });
+
+    test('(c) reopen revokes — state=open returns the full history (pre-epoch runs count again)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [closedReactionIssue(42, -90, 'open')] }
+            })
+        }));
+        assert.deepEqual(result.epoch.muted, [], 'no epoch — the reopened issue is revoked');
+        assert.equal(result.strikes.length, 1, 'the full history window returned');
+        assert.equal(result.strikes[0].streak, 2, 'BOTH runs (pre- and post-) count again');
+        assert.equal(result.filed.length, 1);
+    });
+
+    test('(d) multiple closed issues — max(closedAt) is the epoch', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                runs: [
+                    run(1, 'gh-123', 'dev', 'success', -120, -110),
+                    run(2, 'gh-123', 'dev', 'success', -60, -50),
+                    run(3, 'gh-123', 'dev', 'success', -20, -10)
+                ],
+                rowsMap: { 'issue-123': [row('dev', -109), row('dev', -49), row('dev', -9)] },
+                closedIssuesByLabel: { 'tb:gh-123': [closedReactionIssue(40, -120), closedReactionIssue(42, -30)] }
+            })
+        }));
+        assert.deepEqual(result.epoch.sources['gh-123'], { issue: 42, closedAt: iso(-30) },
+            'the LATEST close wins (the earliest would unmute evidence closed later)');
+        assert.deepEqual(result.epoch.muted, ['gh-123']);
+        assert.deepEqual(result.strikes, [], 'runs 1+2 are pre-epoch (dropped), run 3 alone is streak 1 < 2');
+        assert.deepEqual(result.planned, []);
+    });
+
+    test('(e) label-only probe — a closed issue WITHOUT tb: labels is invisible', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: {}
+            })
+        }));
+        assert.deepEqual(result.epoch.muted, [], 'the tb: label search misses — no epoch');
+        assert.equal(result.strikes.length, 1, 'the full history window applies');
+        assert.equal(result.filed.length, 1);
+        assert.equal(recorded.closedSearches.indexOf('tb:gh-123') !== -1, true,
+            'the probe searched the entity\'s dedup label');
+    });
+
+    test('(e2) the live-bug regression: a snake_case closed_at hit (GitHub REST shape, no closedAt) engages the epoch at action level', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [
+                    { number: 171, state: 'closed', closed_at: iso(-40), created_at: iso(-50) }] }
+            })
+        }));
+        assert.deepEqual(result.epoch.muted, ['gh-123'],
+            'closed_at (REST snake_case) is a valid closedAt source — the epoch is NOT silently empty');
+        assert.deepEqual(result.epoch.sources['gh-123'], { issue: 171, closedAt: iso(-40) });
+        assert.deepEqual(result.strikes, [], 'the pre-epoch runs are not evidence');
+        assert.deepEqual(result.filed, []);
+    });
+
+    test('(e3) a stateless REST hit (server-side is:closed is the authority) still engages; an explicit open one does not', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var engaged = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [{ number: 171, closed_at: iso(-40) }] }
+            })
+        }));
+        assert.deepEqual(engaged.epoch.muted, ['gh-123'], 'a MISSING state accepts');
+        assert.deepEqual(engaged.epoch.sources['gh-123'], { issue: 171, closedAt: iso(-40) });
+        var revoked = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [{ number: 171, state: 'open', closed_at: iso(-40) }] }
+            })
+        }));
+        assert.deepEqual(revoked.epoch.muted, [], 'an EXPLICIT open state still revokes (reopen revokes)');
+    });
+
+    test('(f) P4a safety — per-entity slicing manufactures no orphan strikes for the muted or any other entity', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                runs: [
+                    run(1, 'gh-123', 'dev', 'success', -120, -110),
+                    run(2, 'gh-200', 'dev', 'success', -120, -110),
+                    run(3, 'gh-200', 'dev', 'success', -60, -50)
+                ],
+                rowsMap: {
+                    'issue-123': [row('dev', -109)],
+                    'issue-200': [emptySourceRow('dev', -109), emptySourceRow('dev', -49)]
+                },
+                issueStates: { '123': 'open', '200': 'open' },
+                closedIssuesByLabel: { 'tb:gh-123': [closedReactionIssue(42, -40)] }
+            })
+        }));
+        assert.deepEqual(result.epoch.muted, ['gh-123']);
+        var gh123Strikes = result.strikes.filter(function (s) { return s.key === 'gh-123'; });
+        assert.deepEqual(gh123Strikes, [], 'the muted entity\'s sliced rows/runs fire nothing');
+        var p4a = result.strikes.filter(function (s) { return s.predicate === 'P4a'; });
+        assert.equal(p4a.length, 1, 'the ALIVE entity keeps its own P4a');
+        assert.equal(p4a[0].key, 'gh-200');
+        assert.deepEqual(p4a[0].sourceKeys, ['gh-200'], 'the P4a strike belongs to gh-200 alone');
+        var gh123Rows = [];
+        for (var i = 0; i < p4a[0].rows.length; i++) {
+            gh123Rows.push(p4a[0].rows[i].source);
+        }
+        assert.equal(gh123Rows.join(','), ',', 'gh-200\'s empty-source rows — the muted entity\'s reported row never leaked in');
+    });
+
+    test('(g) the verdict + the tick summary carry the epoch block and the epoch-muted counter', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var muted = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': [closedReactionIssue(42, -40)] }
+            })
+        }));
+        assert.equal(muted.epoch.muted.join(','), 'gh-123');
+        assert.contains(e.entry.summarizeLine(muted), 'epoch-muted 1');
+        var clear = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: true } },
+            ioOverrides: ioOverrides(recorded, {})
+        }));
+        assert.equal(clear.epoch.muted.length, 0);
+        assert.contains(e.entry.summarizeLine(clear), 'epoch-muted 0');
+    });
+
+    test('a throwing closed-issue bridge never blocks the tick (loud, non-fatal)', function() {
+        var recorded = { searches: [], titleSearches: [], creates: [], anchors: [], comments: [], labelProbes: [] };
+        var e = makeEntry({});
+        var result = e.entry.action(paramsOf({
+            repo: 'acme/acme-org',
+            customParams: { tokenBurnDefender: { dryRun: false } },
+            ioOverrides: ioOverrides(recorded, {}, {
+                closedIssuesByLabel: { 'tb:gh-123': 'THROW' }
+            })
+        }));
+        assert.deepEqual(result.epoch.muted, [], 'a probe failure = no epoch = full history window');
+        assert.equal(result.filed.length, 1, 'the tick proceeds (pre-feature behavior)');
     });
 });

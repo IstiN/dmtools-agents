@@ -7,6 +7,7 @@ Story development variant that resolves the target repository dynamically from t
 Configured via `customParams` in the agent JSON or the project `.dmtools/config.js` (project values win).
 
 - `targetRepository` — repository override block (`owner`, `repo`, `baseBranch`, `workingDir`) — run the work against this repository instead of the project default.
+- `requireTargetRepo` — strict mode, default `false` (fail-open): when the strategy resolves no repository from the ticket, the project default repository is used. Set `true` to stop the leg instead of acting on the default repository.
 
 _Human doc: [`agents/docs/agents/story_development_dynamic_repo.md`](agents/docs/agents/story_development_dynamic_repo.md)_
 
@@ -52,6 +53,7 @@ _Pre-CLI Development Setup — Dynamic Repository variant_
   - `parentContextFetch`
   - `repoNameStrategy`
   - `repositoriesFile`
+  - `requireTargetRepo`
   - `restoreFromReleases`
   - `scmProvider`
   - `setupCommands`
@@ -130,6 +132,7 @@ _Post-Action Development — Dynamic Repository variant_
 - `parentContextFetch` _(used by JS action)_
 - `repoNameStrategy` _(used by JS action)_
 - `repositoriesFile` _(used by JS action)_
+- `requireTargetRepo` _(used by JS action)_
 - `restoreFromReleases` _(used by JS action)_
 - `scmProvider` _(used by JS action)_
 - `setupCommands` _(used by JS action)_
