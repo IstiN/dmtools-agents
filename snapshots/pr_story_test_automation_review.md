@@ -607,7 +607,7 @@ You MUST write the following files before finishing:
   "issueCounts": {
     "blocking": 0,
     "important": 0,
-    "suggestion": 0,
+    "suggestions": 0,
     "nits": 0
   }
 }
