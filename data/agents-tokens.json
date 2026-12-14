@@ -603,6 +603,17 @@
       "requests": 9,
       "source": "reported",
       "model": "glm-5.3-flash"
+    },
+    {
+      "leg": "rework",
+      "at": "2026-12-14T04:32:51Z",
+      "prompt": 45203,
+      "completion": 9540,
+      "total": 54743,
+      "cacheRead": 492672,
+      "requests": 19,
+      "source": "reported",
+      "model": "glm-5.3-flash"
     }
   ],
   "pr-1609": [
