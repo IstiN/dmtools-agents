@@ -24,6 +24,7 @@
         "js/unit-tests/test_bugFixBatchDevelopment.js",
         "js/unit-tests/test_buildEncodedConfig.js",
         "js/unit-tests/test_cacheToReleases.js",
+        "js/unit-tests/test_censusKeyContract.js",
         "js/unit-tests/test_checkBugTestsPassed.js",
         "js/unit-tests/test_checkBugToFixReady.js",
         "js/unit-tests/test_checkRunStamp.js",
