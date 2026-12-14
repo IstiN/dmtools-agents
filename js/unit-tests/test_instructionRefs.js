@@ -607,6 +607,25 @@ suite('instructionRefs — pack reference integrity', function () {
         });
         assert.deepEqual(violations, [], 'runner pack-ref violations:\n' + violations.join('\n'));
     });
+    test('R14 (gh-1607): security lens names the per-reviewer candidates file and carries no duplicated-word typo', function () {
+        // The security reviewer is a pool specialist session: the post-session
+        // merge reads exactly candidatesPathOf(name) —
+        // outputs/pr_review_candidates-<reviewer>.json
+        // (js/common/reviewPoolInJob.js), the same per-reviewer form the base
+        // output_rules contract names. A lens that teaches the unsuffixed
+        // outputs/pr_review_candidates.json makes a session that follows the
+        // skill text write a file the merge can never see: the lap fails as
+        // 'no candidates file after the session' with the stray file as the
+        // invisible root cause.
+        var lens = readText('instructions/pr_review/security/lens.md') || '';
+        assert.ok(lens.length > 0, 'instructions/pr_review/security/lens.md must exist and be readable');
+        assert.ok(lens.indexOf('outputs/pr_review_candidates-<reviewer>.json') !== -1,
+            'security/lens.md must name the per-reviewer candidates file outputs/pr_review_candidates-<reviewer>.json (base/output_rules.md contract)');
+        assert.ok(lens.indexOf('pr_review_candidates.json') === -1,
+            'security/lens.md must not reference the unsuffixed outputs/pr_review_candidates.json — the merge reads only candidatesPathOf(name)');
+        assert.ok(lens.replace(/\s+/g, ' ').indexOf('the the ') === -1,
+            'security/lens.md must not contain the duplicated-word typo "the the"');
+    });
 });
 
 // ── pr-1465 characterization: v1-shim index helpers ──────────────────────────

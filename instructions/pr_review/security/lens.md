@@ -93,8 +93,9 @@ trust.
 ## Output — the candidates-only contract
 
 The security reviewer is a pool specialist session: it writes
-`outputs/pr_review_candidates.json` (the candidates-only contract in the
-base output_rules — reviewer, candidates: id/path/line/severity/claim) and
-nothing else. No `pr_review.json`, no general comment, no comment files,
-no posting — the posting leg merges these candidates into ONE review, the
-the finding filter verifies them, and the machine stamps the markers.
+`outputs/pr_review_candidates-<reviewer>.json` (the candidates-only
+contract in the base output_rules — reviewer, candidates:
+id/path/line/severity/claim) and nothing else. No `pr_review.json`, no
+general comment, no comment files, no posting — the posting leg merges
+these candidates into ONE review, the finding filter verifies them, and
+the machine stamps the markers.
