@@ -1,0 +1,89 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-14T04:30:35.134Z",
+  "ticketKey": "pr-1611",
+  "headSha": "f779561246f4ea038a7c651a21b7ad89d775fabb",
+  "baseBranch": "main",
+  "reviewDecision": "APPROVED",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:0681cbf345686aef",
+      "size": 93
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:31298830e6a85899",
+      "size": 37327
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:54dc3011655e1efe",
+      "size": 36299
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:b02c3dcddbf3635f",
+      "size": 625
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:aea373e9d35f927a",
+      "size": 2914
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:e095151b31fc88c5",
+      "size": 2982
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:42c830c1be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:8dc46d0600d24589",
+      "size": 2551
+    },
+    "request.md": {
+      "hash": "fnv1a64:63091386f11a3acf",
+      "size": 2201
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:b1501172ee584370",
+      "size": 628
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:df3bc213c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:9428f4a5e6d1dd66",
+      "size": 2286
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:63091386f11a3acf",
+      "size": 2201
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-14:73404c8a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\nThe replacement line grants the autonomous solution agent write access to 'non-secret configuration and CI variables' via 'your project's SCM/config mechanism' with no bound on which mechanism or which config surfaces. The security-positive core of this PR is intact and verified: removing the agent's authority to run `gh secret set --body \"value\"` eliminates secret values on argv (process lists, shell history, CI logs — CWE-312 class exposure) and delegated credential provisioning from a non-human actor, and the redirect to `outputs/blocked.json` per `instructions/common/blocked_output_contract.md` (verified present, consistent: needs = exact secret, consumer, env var name) correctly moves provisioning to a human, matching the secret-handling doctrine in `instructions/pr_review/security/references.md` (secrets enter only via env/secret stores, never code/config/logs). The residual gap: an agent following line 5 alone may reasonably reach for config surfaces where a NON-secret value still changes security posture — CI pipeline/workflow definitions, branch protection, environment protection rules, runner settings. Suggest keeping the SCM-neutral wording but bounding the grant, e.g. 'never modify CI/pipeline definitions, branch or environment protection settings; only set plain configuration values' — one sentence, no GitHub-specific commands reintroduced (gh-1610's neutrality goal preserved).\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-14:ed5af567",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-14",
+      "updatedAt": "2026-12-14",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — APPROVE\n\n**Summary**: The PR removes the agent's authority to run `gh secret set --body \"value\"` (secret values on argv — process lists, shell history, CI logs) and routes secret needs to human provisioning via `outputs/blocked.json`, matching the secret-handling doctrine in `instructions/pr_review/security/references.md`. The prior review's suggestion (bound the \"SCM/config mechanism\" grant) is resolved in this head: line 5 now forbids modifying CI/pipeline definitions, branch/environment protection, and runner settings.\n\n**Next Steps**:\n1. No changes required for merge.\n2. Note (do not chase here): CI `docs-freshness` is red on `js/agentDocGenerator.js` — classified foreign, confirmed as owned by another PR; the file is untouched by this PR.\n3. Follow-up candidate (disclosed by the author in the PR description): the `how_to_add` JSON sample in `instructions/test_automation/test_automation_json_output.md:63` still mentions a secret-name field — a blocked-output example, not an instruction; worth a separate issue if the pack wants zero `gh secret set` strings anywhere.\n👥 Reviewer pool (hunks): candidates from security."
+    }
+  ]
+}
