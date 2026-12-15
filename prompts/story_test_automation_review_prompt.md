@@ -42,7 +42,7 @@ You MUST write the following files before finishing:
     {
       "path": "testing/tests/TS-124/...",
       "line": 42,
-      "body": "💡 **Suggestion**: ...",
+      "comment": "outputs/pr_review_comments/ts_124_line_42.md",
       "severity": "BLOCKING|IMPORTANT|SUGGESTION|NIT"
     }
   ],
@@ -55,6 +55,7 @@ You MUST write the following files before finishing:
 }
 ```
 
+- Each `inlineComments` entry references its text via the `comment` field — the file PATH of an `outputs/pr_review_comments/<name>.md` file you wrote. Never put comment text inline in a `body` field (machine contract: `instructions/pr_review/base/output_rules.md`).
 - `recommendation` rules:
   - `APPROVE` only when all blocking checks pass.
   - `REQUEST_CHANGES` for issues that can be fixed by the rework agent.
