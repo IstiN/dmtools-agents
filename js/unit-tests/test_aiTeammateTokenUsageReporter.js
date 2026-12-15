@@ -2,11 +2,14 @@
  * Unit tests for aiTeammateTokenUsageReporter.js
  */
 
-// gh-1108: the reporter now requires two pure siblings at the top (hoisted
+// gh-1108: the reporter now requires pure siblings at the top (hoisted
 // per the pack-require rule) — map them to the REAL modules so every
-// loadReporter call below exercises the production wiring.
+// loadReporter call below exercises the production wiring. gh-1615: the
+// anchor module needs the real event-dedup (its own legRunVocab shim),
+// tokenUsageNopRows requires nothing and resolves via the harness map.
 var dedupModule = loadModule('js/common/teammateEventDedup.js', makeRequire({ './legRunVocab.js': legRunVocabReal() }), {});
 var tokenUsageModule = loadModule('js/factory/token_usage.js', makeRequire({}), {});
+var anchorModule = loadModule('js/common/tokenUsageAnchor.js', makeRequire({ './teammateEventDedup.js': dedupModule }), {});
 
 function loadReporter(overrides, projectConfig) {
     var configLoaderMock = {
@@ -22,6 +25,7 @@ function loadReporter(overrides, projectConfig) {
         makeRequire({
             './configLoader.js': configLoaderMock,
             './common/teammateEventDedup.js': dedupModule,
+            './common/tokenUsageAnchor.js': anchorModule,
             './factory/token_usage.js': tokenUsageModule
         }),
         globals);
@@ -3089,6 +3093,7 @@ suite('aiTeammateTokenUsageReporter — downloadRunLogs per-job fallback (gh-122
             makeRequire({
                 './configLoader.js': { loadProjectConfig: function() { return { repository: { owner: 'IstiN', repo: 'trackstate' } }; } },
                 './common/teammateEventDedup.js': dedupModule,
+                './common/tokenUsageAnchor.js': anchorModule,
                 './factory/token_usage.js': tokenUsageModule
             }),
             globals);

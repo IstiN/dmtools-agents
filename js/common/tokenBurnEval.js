@@ -48,12 +48,12 @@ var rowAtMs = tokenBurnEvalRows.rowAtMs;
 var firstDefined = tokenBurnEvalRows.firstDefined;
 var normalizeRow = tokenBurnEvalRows.normalizeRow;
 var normalizedRowsSorted = tokenBurnEvalRows.normalizedRowsSorted;
-// gh-1615: 2 missed every long-post-tail leg (the row publishes at the
-// leg's own post step while `endedAt` waits for ALL post steps — the live
-// case landed 29 s outside). 10 absorbs the verdict/registry/resolve
-// tail; deterministic runId rows bypass the window entirely.
-var DEFAULT_ROW_WINDOW_BEFORE_MINUTES = 10;
-var DEFAULT_GRACE_MINUTES = 15;
+var joinGraceMs = tokenBurnEvalRows.joinGraceMs;
+var joinBeforeMs = tokenBurnEvalRows.joinBeforeMs;
+var rowInWindow = tokenBurnEvalRows.rowInWindow;
+var matchRow = tokenBurnEvalRows.matchRow;
+var runIdOf = tokenBurnEvalRows.runIdOf;
+var matchRowForRunId = tokenBurnEvalRows.matchRowForRunId;
 var DEFAULT_WORKFLOW_FILE = 'ai-teammate.yml';
 var MS_PER_MINUTE = 60000;
 
@@ -258,58 +258,14 @@ function rowsFor(rowsMap, key) {
     return normalizedRowsSorted(rawRowsFor(rowsMap, key));
 }
 
-/** The join window's grace half in ms. */
-function joinGraceMs(cfg) {
-    return ((cfg && cfg.graceMinutes) || DEFAULT_GRACE_MINUTES) * MS_PER_MINUTE;
-}
-
-/** The join window's before half in ms (a junk/negative cfg keeps the default). */
-function joinBeforeMs(cfg) {
-    var beforeCfg = cfg ? cfg.rowWindowBeforeMinutes : undefined;
-    return (typeof beforeCfg === 'number' && beforeCfg >= 0
-        ? beforeCfg : DEFAULT_ROW_WINDOW_BEFORE_MINUTES) * MS_PER_MINUTE;
-}
-
-/** Row `at` inside the join window [end − before, end + grace]. */
-function rowInWindow(row, endedMs, cfg) {
-    var at = rowAtMs(row);
-    if (at === null || endedMs === null) return false;
-    return at >= (endedMs - joinBeforeMs(cfg)) && at <= (endedMs + joinGraceMs(cfg));
-}
-
-/** Closest-to-run-end row inside the join window, or null. */
-function matchRow(rows, endedMs, cfg) {
-    var best = null;
-    var bestDelta = null;
-    for (var i = 0; i < rows.length; i++) {
-        if (!rowInWindow(rows[i], endedMs, cfg)) continue;
-        var delta = Math.abs(rowAtMs(rows[i]) - endedMs);
-        if (bestDelta === null || delta < bestDelta) {
-            best = rows[i];
-            bestDelta = delta;
-        }
-    }
-    return best;
-}
-
 // ── deterministic runId join (gh-1615) ───────────────────────────────────────
 // The producer stamps `at` at publish time while GitHub stamps run `endedAt`
 // only after ALL post steps finish — a long-post-tail leg's row lands outside
 // any fixed window and the run reads rowless (false P4b). Rows published with
 // a `runId` (the leg's own workflow run id) therefore join their run
 // DIRECTLY; the timestamp window stays only as the fallback for legacy rows.
-
-/** The run's id as a string ('' when the run record carries none). */
-function runIdOf(run) {
-    var id = run ? run.id : null;
-    return (id === null || id === undefined) ? '' : String(id);
-}
-
-/** The row's runId as a string ('' for legacy rows — absent/blank). */
-function rowRunIdOf(row) {
-    var id = row ? row.runId : null;
-    return (id === null || id === undefined || id === '') ? '' : String(id);
-}
+// The window/join primitives themselves live in tokenBurnEvalRows.js (the
+// module-size ratchet's rows module) — aliased in at the top.
 
 /** runId-first join: among the rows published for THIS run's id the newest
  *  `at` wins; with no such row the timestamp window applies to the legacy
@@ -317,21 +273,7 @@ function rowRunIdOf(row) {
  *  stolen into another run's window. Runs without an id skip straight to
  *  the legacy fallback. */
 function matchRowForRun(rows, run, cfg) {
-    var runId = runIdOf(run);
-    var best = null;
-    var i;
-    if (runId) {
-        for (i = 0; i < rows.length; i++) {
-            if (rowRunIdOf(rows[i]) !== runId) continue;
-            if (best === null || rowAtMs(rows[i]) >= rowAtMs(best)) best = rows[i];
-        }
-        if (best !== null) return best;
-    }
-    var legacy = [];
-    for (i = 0; i < rows.length; i++) {
-        if (rowRunIdOf(rows[i]) === '') legacy.push(rows[i]);
-    }
-    return matchRow(legacy, runEndedMs(run), cfg);
+    return matchRowForRunId(rows, runIdOf(run), runEndedMs(run), cfg);
 }
 
 // ── frame assembly (issue+PR family entities) ───────────────────────────────
