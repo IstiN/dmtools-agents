@@ -47,7 +47,18 @@ function rowSourceOf(raw) {
     return (raw.source === undefined || raw.source === null) ? '' : String(raw.source);
 }
 
-/** Normalize one agents-tokens.json row (unknown fields dropped). */
+/** The row's runId in its string form (null for legacy rows — absent/blank).
+ *  REST ids arrive numeric, the producer's printf row is a string — one
+ *  spelling for the join comparisons. */
+function rowRunIdRaw(raw) {
+    var id = firstDefined(raw.runId, null);
+    return (id === null || id === undefined || id === '') ? null : String(id);
+}
+
+/** Normalize one agents-tokens.json row (unknown fields dropped).
+ *  `runId` (gh-1615): the producing leg's workflow run id — the defender's
+ *  deterministic row↔run join key; null on legacy rows (they ride the
+ *  timestamp window fallback). */
 function normalizeRow(raw) {
     if (!raw || typeof raw !== 'object') return null;
     return {
@@ -59,7 +70,8 @@ function normalizeRow(raw) {
         prompt: numberOrNull(raw.prompt),
         completion: numberOrNull(raw.completion),
         cacheRead: numberOrNull(raw.cacheRead),
-        model: firstDefined(raw.model, null)
+        model: firstDefined(raw.model, null),
+        runId: rowRunIdRaw(raw)
     };
 }
 

@@ -1303,7 +1303,7 @@ function getCachedRunState(cache, runId, useCache) {
     var cached = cache.entries[runId];
     if (!cached) return null;
     if (cached.row) return { kind: 'row', row: cached.row, attemptRows: cached.attemptRows || [] };
-    if (cached.noUsage) return { kind: 'noUsage' };
+    if (cached.noUsage) return { kind: 'noUsage', noop: cached.nop || null };
     return null;
 }
 
@@ -1316,14 +1316,17 @@ function applyCachedRunState(state, cachedRun) {
         verboseLog(state.verbose, '    cache hit');
         return true;
     }
+    if (cachedRun.nop) state.nopRows.push(cachedRun.nop);
     state.cacheHits += 1;
     verboseLog(state.verbose, '    cache hit: no token summary');
     return true;
 }
 
-function cacheNoUsage(state, runId, options) {
+function cacheNoUsage(state, runId, options, nop) {
     if (!options.useCache) return;
-    state.cache.entries[runId] = { runId: runId, noUsage: true, cachedAt: new Date().toISOString() };
+    var entry = { runId: runId, noUsage: true, cachedAt: new Date().toISOString() };
+    if (nop) entry.nop = nop; // gh-1615: the no-op projection survives cache-only rebuilds
+    state.cache.entries[runId] = entry;
 }
 
 function cacheRunUsage(state, runId, row, attemptRows, options) {
@@ -1340,6 +1343,7 @@ function newUsageCollectionState(custom, paths, options) {
     return {
         rows: [],
         attemptRows: [],
+        nopRows: [],
         cache: options.useCache ? loadUsageCache(paths.cachePath) : { version: 1, entries: {} },
         downloadedLogs: 0,
         cacheHits: 0,
@@ -1369,8 +1373,14 @@ function processRunLogs(custom, run, runId, meta, durationSeconds, duration, sta
     state.downloadedLogs += 1;
     var usage = extractTokenUsage(logs);
     if (!usage) {
-        cacheNoUsage(state, runId, options);
-        verboseLog(state.verbose, '    no token summary found');
+        // gh-1615: a fast success with zero usage is the guard latch-off /
+        // duplicate-dispatch no-op shape — project a zero-token row so the
+        // defender's walk joins AND resets on it. Slow zero-usage runs get
+        // none: a burn with no ledger must stay rowless (P4b's population).
+        var nop = buildNopTokenRow(run, meta, durationSeconds);
+        if (nop) (state.nopRows = state.nopRows || []).push(nop);
+        cacheNoUsage(state, runId, options, nop);
+        verboseLog(state.verbose, '    no token summary found' + (nop ? ' (no-op row projected)' : ''));
         return;
     }
     var row = buildUsageRow(run, meta, durationSeconds, duration, usage);
@@ -1465,7 +1475,10 @@ function legFromAgent(agent) {
     return '';
 }
 
-/** One reporter row → the printf row contract (see buildTokensMap). */
+/** One reporter row → the printf row contract (see buildTokensMap).
+ *  `runId` (gh-1615): the run's own id rides the projected row — the
+ *  defender's deterministic row↔run join key ('' when the report row
+ *  predates the field). */
 function tokenRowOf(row, anchor) {
     var prompt = +row.readTokens || 0;
     var completion = +row.writeTokens || 0;
@@ -1476,7 +1489,8 @@ function tokenRowOf(row, anchor) {
         completion: completion,
         total: prompt + completion,
         cacheRead: +row.cachedTokens || 0,
-        model: ''
+        model: '',
+        runId: String(row.runId || '')
     };
 }
 
@@ -1488,6 +1502,63 @@ function collectTokenRows(rows, byKey) {
         if (!anchor.key) return;
         (byKey[anchor.key] = byKey[anchor.key] || []).push(tokenRowOf(row, anchor));
     });
+}
+
+// ── gh-1615 — no-op zero-token rows ──────────────────────────────────────────
+// A fast SUCCESS run with NO token usage is the guard latch-off /
+// duplicate-dispatch shape (zero AI work — genuinely nothing to report).
+// The defender's P4b walk counts such a run as rowless-violating; the
+// projected no-op row makes it join AND reset instead. Bound to the
+// defender's rowlessMinDurationMinutes default (3 min): published no-op
+// rows cover exactly the population the exemption covers. Slow zero-usage
+// runs project NOTHING — a burn whose ledger never landed must stay
+// rowless or P4b goes blind. Reports (CSV/JSON/HTML) are untouched: the
+// no-op rows ride the keyed tokens projection only.
+
+/** Fast-success bound: the defender's 3-min rowlessMinDurationMinutes. */
+var NOP_ROW_MAX_SECONDS = 180;
+
+/** True when a zero-usage run is the no-op shape: concluded success and
+ *  fast. durationSeconds 0 (unparseable stamps) never projects — an
+ *  untimed run cannot prove it was fast. */
+function isNoOpRun(run, durationSeconds) {
+    return String((run && run.conclusion) || '') === 'success' &&
+        durationSeconds > 0 && durationSeconds < NOP_ROW_MAX_SECONDS;
+}
+
+/** The no-op projection entry { key, row } — null when the run's title
+ *  anchors nowhere (never a wrong key) or the run is not the no-op shape.
+ *  `at` is the run END stamp: the row joins the defender's legacy window
+ *  fallback too (delta ≈ 0), not just the runId join. */
+function buildNopTokenRow(run, meta, durationSeconds) {
+    if (!isNoOpRun(run, durationSeconds)) return null;
+    var anchor = parseRunAnchor(meta && meta.title);
+    if (!anchor.key) return null;
+    return {
+        key: anchor.key,
+        row: {
+            leg: anchor.leg || legFromAgent(meta && meta.agent),
+            at: String(runEndStampOf(run) || ''),
+            prompt: 0,
+            completion: 0,
+            total: 0,
+            cacheRead: 0,
+            requests: 0,
+            source: 'no-op',
+            model: '',
+            runId: String(firstDefined(run.id, run.databaseId) || '')
+        }
+    };
+}
+
+/** The cache's no-op entries (cache-only rebuild): [{ key, row }]. */
+function collectCacheNops(cache) {
+    var nops = [];
+    Object.keys((cache && cache.entries) || {}).forEach(function(runId) {
+        var entry = cache.entries[runId];
+        if (entry && entry.nop) nops.push(entry.nop);
+    });
+    return nops;
 }
 
 /** Retention cut for one key's rows: window filter + at-sort + tail cap. */
@@ -1528,10 +1599,16 @@ function retentionOpts(opts) {
  * ROW_KEEP = 200 — the honest cap) survive per key, at ascending. Numbers only —
  * no log text, no URLs (the snapshot's privacy invariant).
  */
-function buildTokensMap(rows, opts) {
+function buildTokensMap(rows, opts, nopRows) {
     var retention = retentionOpts(opts);
     var byKey = {};
     collectTokenRows(rows, byKey);
+    // gh-1615: the no-op zero-token rows bucket straight into the same
+    // retention (window filter + tail cap) — they are rows like any other.
+    (Array.isArray(nopRows) ? nopRows : []).forEach(function(nop) {
+        if (!nop || !nop.key || !nop.row) return;
+        (byKey[nop.key] = byKey[nop.key] || []).push(nop.row);
+    });
     var map = {};
     Object.keys(byKey).forEach(function(key) {
         var kept = retainTokenKey(byKey[key], retention.cutoff, retention.keepPerKey);
@@ -1723,10 +1800,10 @@ function tokensPublishLine(res) {
  * publishTokens is set; every failure logs and returns null — the report
  * itself is never failed by the decorative tokens stream.
  */
-function publishKeyedTokens(custom, paths, rows) {
+function publishKeyedTokens(custom, paths, rows, nopRows) {
     var opts = parsePublishOptions(custom);
     if (!opts.enabled) return null;
-    var map = buildTokensMap(rows, opts);
+    var map = buildTokensMap(rows, opts, nopRows);
     opts.asset = opts.asset || defaultTokensAsset(opts.repo);
     var localPath = (paths && paths.outputDir ? paths.outputDir :
         'outputs/token_usage') + '/' + opts.asset;
@@ -1764,8 +1841,9 @@ function actionResultOf(paths, summary, tokensPublish) {
  */
 function cacheOnlyReportAndPublish(custom, paths) {
     var cachedResult = cacheOnlyReport(paths);
+    var cache = loadUsageCache(paths.cachePath);
     publishKeyedTokens(custom, paths,
-        buildRowsFromCache(loadUsageCache(paths.cachePath)).rows);
+        buildRowsFromCache(cache).rows, collectCacheNops(cache));
     return cachedResult;
 }
 
@@ -1803,8 +1881,9 @@ function action(params) {
     // gh-1108: the keyed tokens projection + factory-data publish (opt-in,
     // customParams.publishTokens) — the producer→publish→tick link. Runs
     // AFTER the report outputs so a publish miss can never lose the report.
+    // gh-1615: the no-op rows ride along (state.nopRows).
     return actionResultOf(paths, summary,
-        publishKeyedTokens(custom, paths, state.rows));
+        publishKeyedTokens(custom, paths, state.rows, state.nopRows));
 }
 
 if (typeof module !== 'undefined' && module.exports) {
@@ -1917,6 +1996,10 @@ if (typeof module !== 'undefined' && module.exports) {
         parseRunAnchor: parseRunAnchor,
         legFromAgent: legFromAgent,
         buildTokensMap: buildTokensMap,
+        isNoOpRun: isNoOpRun,
+        buildNopTokenRow: buildNopTokenRow,
+        collectCacheNops: collectCacheNops,
+        NOP_ROW_MAX_SECONDS: NOP_ROW_MAX_SECONDS,
         parsePublishOptions: parsePublishOptions,
         publishTokensMap: publishTokensMap,
         publishKeyedTokens: publishKeyedTokens

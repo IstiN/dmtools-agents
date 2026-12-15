@@ -248,8 +248,23 @@ suite('tokenBurnEval — row join window (grace)', function() {
     test('row up to rowWindowBeforeMinutes before end joins', function() {
         var rows = [row('dev', '2026-12-01T10:59:00Z', 10)];
         assert.ok(tokenBurnEval.matchRow(rows, ended, cfgOf({})));
-        var tooEarly = [row('dev', '2026-12-01T10:55:00Z', 10)];
-        assert.equal(tokenBurnEval.matchRow(tooEarly, ended, cfgOf({})), null);
+        var tooEarly = [row('dev', '2026-12-01T10:49:00Z', 10)];
+        assert.equal(tokenBurnEval.matchRow(tooEarly, ended, cfgOf({})), null,
+            '11 min before end is outside even the pinned 2-min window');
+    });
+
+    test('the shipped default widened 2 → 10 (gh-1615): a post-tail stamp joins', function() {
+        // cfgOf({}) pins rowWindowBeforeMinutes: 2 (deployment override shape);
+        // strip the key to exercise DEFAULT_ROW_WINDOW_BEFORE_MINUTES.
+        var noPin = cfgOf({ rowWindowBeforeMinutes: undefined });
+        var atEdge = [row('dev', '2026-12-01T10:50:00Z', 10)];
+        assert.ok(tokenBurnEval.matchRow(atEdge, ended, noPin),
+            'the widened default boundary (exactly 10 min before end) joins');
+        var postTail = [row('review', '2026-12-01T10:57:30Z', 10)];
+        assert.ok(tokenBurnEval.matchRow(postTail, ended, noPin),
+            'gh-1615: the live-case stamp (29 s outside the old 2-min window) joins');
+        var beyond = [row('dev', '2026-12-01T10:49:00Z', 10)];
+        assert.equal(tokenBurnEval.matchRow(beyond, ended, noPin), null);
     });
 
     test('closest-`at` row wins when several fall in the window', function() {
@@ -264,6 +279,74 @@ suite('tokenBurnEval — row join window (grace)', function() {
     test('rowInWindow respects a zero before-window override', function() {
         var rows = [row('dev', '2026-12-01T10:59:00Z', 10)];
         assert.equal(tokenBurnEval.matchRow(rows, ended, cfgOf({ rowWindowBeforeMinutes: 0 })), null);
+    });
+});
+
+// ── run↔row join — deterministic runId (gh-1615) ────────────────────────────
+
+suite('tokenBurnEval — matchRowForRun (runId-first join)', function() {
+
+    var ended = Date.parse('2026-12-01T11:00:00Z');
+    var run9001 = { id: 9001, createdAt: '2026-12-01T10:30:00Z', updatedAt: '2026-12-01T11:00:00Z' };
+
+    function rowWithRunId(leg, atIso, runId) {
+        var r = row(leg, atIso, 10);
+        r.runId = runId;
+        return r;
+    }
+
+    test('the live-case shape: row 16 min before end (outside the widened window) joins by runId', function() {
+        var rows = [tokenBurnEval.normalizeRow(rowWithRunId('review', '2026-12-01T10:44:00Z', 9001))];
+        var matched = tokenBurnEval.matchRowForRun(rows, run9001, cfgOf({}));
+        assert.ok(matched, 'the leg row published by its own post step must join its run');
+        assert.equal(matched.leg, 'review');
+    });
+
+    test('row far outside any window joins by runId', function() {
+        var rows = [tokenBurnEval.normalizeRow(rowWithRunId('dev', '2026-12-01T10:20:00Z', '9001'))];
+        assert.ok(tokenBurnEval.matchRowForRun(rows, run9001, cfgOf({})),
+            'runId join ignores the timestamp window entirely');
+    });
+
+    test('a foreign runId row never joins — even inside the window', function() {
+        var rows = [tokenBurnEval.normalizeRow(rowWithRunId('dev', '2026-12-01T10:59:30Z', 9002))];
+        assert.equal(tokenBurnEval.matchRowForRun(rows, run9001, cfgOf({})), null,
+            'another run\'s deterministic row must not be stolen into this run\'s window');
+    });
+
+    test('no own runId row → the window fallback applies to runId-LESS rows only', function() {
+        var legacy = [tokenBurnEval.normalizeRow(row('dev', '2026-12-01T10:59:00Z', 10))];
+        var foreign = [tokenBurnEval.normalizeRow(rowWithRunId('review', '2026-12-01T10:59:00Z', 9002))];
+        assert.ok(tokenBurnEval.matchRowForRun(legacy, run9001, cfgOf({})),
+            'legacy (runId-less) rows keep the timestamp window fallback');
+        assert.equal(tokenBurnEval.matchRowForRun(foreign, run9001, cfgOf({})), null,
+            'a foreign runId row cannot ride the window as a fallback either');
+    });
+
+    test('a run without an id falls back to the legacy window over runId-less rows', function() {
+        var idless = { id: null, createdAt: '2026-12-01T10:30:00Z', updatedAt: '2026-12-01T11:00:00Z' };
+        var legacy = [tokenBurnEval.normalizeRow(row('dev', '2026-12-01T10:59:00Z', 10))];
+        assert.ok(tokenBurnEval.matchRowForRun(legacy, idless, cfgOf({})));
+        var outside = [tokenBurnEval.normalizeRow(row('dev', '2026-12-01T10:20:00Z', 10))];
+        assert.equal(tokenBurnEval.matchRowForRun(outside, idless, cfgOf({})), null);
+    });
+
+    test('several rows of the same runId: the newest at wins', function() {
+        var rows = [
+            tokenBurnEval.normalizeRow(rowWithRunId('dev', '2026-12-01T10:40:00Z', 9001)),
+            tokenBurnEval.normalizeRow(rowWithRunId('rework', '2026-12-01T10:58:00Z', 9001))
+        ];
+        var matched = tokenBurnEval.matchRowForRun(rows, run9001, cfgOf({}));
+        assert.equal(matched.leg, 'rework', 'the newest same-run row wins');
+    });
+
+    test('mixed population: own runId row beats a closer legacy row', function() {
+        var rows = [
+            tokenBurnEval.normalizeRow(row('review', '2026-12-01T10:59:50Z', 5)),          // legacy, closest at
+            tokenBurnEval.normalizeRow(rowWithRunId('dev', '2026-12-01T10:57:00Z', 9001))  // own run
+        ];
+        var matched = tokenBurnEval.matchRowForRun(rows, run9001, cfgOf({}));
+        assert.equal(matched.leg, 'dev', 'the deterministic own-run row wins over a closer legacy row');
     });
 });
 
@@ -392,8 +475,16 @@ suite('tokenBurnEval — buildFrame', function() {
         var n = tokenBurnEval.normalizeRow({ leg: 'dev', at: '2026-12-01T10:00:00Z', requests: 3 });
         assert.equal(n.source, '');
         assert.equal(n.total, null);
+        assert.equal(n.runId, null, 'gh-1615: legacy row without runId normalizes to null');
         assert.equal(tokenBurnEval.normalizeRow(null), null);
         assert.equal(tokenBurnEval.normalizeRow('junk'), null);
+    });
+
+    test('normalizeRow keeps runId (gh-1615 deterministic join key)', function() {
+        var n = tokenBurnEval.normalizeRow({ leg: 'dev', at: '2026-12-01T10:00:00Z', runId: 1234567890 });
+        assert.equal(n.runId, '1234567890', 'numeric REST id normalized to its string form');
+        assert.equal(tokenBurnEval.normalizeRow({ leg: 'dev', at: 'x', runId: '' }).runId, null,
+            'blank runId degrades to null (legacy row)');
     });
 });
 

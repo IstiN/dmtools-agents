@@ -32,8 +32,11 @@ Behavior contract is identical:
 4. **Key** — `pr-<n>` passes through; `gh-<n>` → `issue-<n>`.
 5. **Row** — printf field order:
    `{"leg","at","prompt","completion","total","cacheRead","requests",
-   "source","model"}`,
-   `at` = UTC ISO-8601 seconds, `total = prompt + completion`.
+   "source","model","runId"}`,
+   `at` = UTC ISO-8601 seconds, `total = prompt + completion`, `runId` =
+   the leg's workflow run id (gh-1615 — the defender's deterministic
+   row↔run join key; `''` on legacy wiring, those rows ride the
+   defender's widened timestamp window instead).
 6. **Publish** — bootstrap the data branch from the default-branch head
    (422 already-exists is normal), then up to 3 attempts: GET contents
    (sha + body), append the row under the key, drop rows older than 14
@@ -71,6 +74,7 @@ counter-level check (six-field sentinel hand-off + retention cap).
 | `ANCHOR`      | `anchor`     | work anchor: `pr-<n>` \| `gh-<n>`              | — (absent → skip)    |
 | `REPO`        | `repo`       | factory-data target `owner/repo`               | — (needed to publish)|
 | `DATA_BRANCH` | `dataBranch` | target branch                                  | `factory-data`       |
+| `RUN_ID`      | `runId`      | the leg's workflow run id (row `runId`, gh-1615)| `GITHUB_RUN_ID` (automatic; absent → `''`)|
 
 (The target path is not in the table — see the canonical-path section.)
 

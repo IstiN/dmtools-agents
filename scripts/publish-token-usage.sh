@@ -182,8 +182,11 @@ case "${ANCHOR}" in
   *) echo "::warning::unrecognized anchor '${ANCHOR}' — skipping token publish"; exit 0 ;;
 esac
 AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-ROW="$(printf '{"leg":"%s","at":"%s","prompt":%s,"completion":%s,"total":%s,"cacheRead":%s,"requests":%s,"source":"%s","model":"%s"}' \
-  "${LEG}" "${AT}" "${SUM_IN}" "${SUM_OUT}" "$((SUM_IN + SUM_OUT))" "${SUM_CR}" "${SUM_REQ}" "${SOURCE}" "${MODEL}")"
+# gh-1615: runId = the leg's workflow run id (GITHUB_RUN_ID is automatic in
+# Actions; RUN_ID is the explicit env) — the defender's deterministic
+# row↔run join key. '' keeps the legacy timestamp-window behavior.
+ROW="$(printf '{"leg":"%s","at":"%s","prompt":%s,"completion":%s,"total":%s,"cacheRead":%s,"requests":%s,"source":"%s","model":"%s","runId":"%s"}' \
+  "${LEG}" "${AT}" "${SUM_IN}" "${SUM_OUT}" "$((SUM_IN + SUM_OUT))" "${SUM_CR}" "${SUM_REQ}" "${SOURCE}" "${MODEL}" "${RUN_ID:-${GITHUB_RUN_ID:-}}")"
 echo "leg tokens: ${KEY} ${LEG} prompt=${SUM_IN} completion=${SUM_OUT} cached=${SUM_CR} requests=${SUM_REQ} source=${SOURCE:-none} model=${MODEL:-none}"
 # Bootstrap the data branch exactly like the tick's state publish
 # (422 "already exists" is the normal case) — then PUT with the

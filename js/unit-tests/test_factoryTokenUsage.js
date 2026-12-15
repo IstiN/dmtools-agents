@@ -186,7 +186,15 @@ suite('factoryTokenUsage — buildRow / utcStampZ / cutoffIso', function () {
     });
     assert.equal(JSON.stringify(row),
       '{"leg":"dev","at":"' + NOW + '","prompt":1200,"completion":340,' +
-      '"total":1540,"cacheRead":9900,"requests":33,"source":"reported","model":"gpt-y"}');
+      '"total":1540,"cacheRead":9900,"requests":33,"source":"reported","model":"gpt-y","runId":""}');
+  });
+
+  test('gh-1615: runId rides the row (string-coerced, last field)', function () {
+    var row = tuModule.buildRow({ leg: 'dev', at: NOW, prompt: 10, completion: 5, runId: 1234567890 });
+    assert.equal(row.runId, '1234567890', 'numeric REST id lands as its string form');
+    assert.equal(JSON.stringify(row),
+      '{"leg":"dev","at":"' + NOW + '","prompt":10,"completion":5,"total":15,' +
+      '"cacheRead":0,"requests":0,"source":"","model":"","runId":"1234567890"}');
   });
 
   test('gh-1521-adjacent: requests/source default to 0/empty (absent ledger parity)', function () {
@@ -404,7 +412,8 @@ suite('factoryTokenUsage — gh-1152 base64EncodeUtf8 & --input PUT transport', 
     var expectedRowJson = JSON.stringify({
       "pr-1665": [{
         leg: "rework", at: NOW, prompt: 500, completion: 100,
-        total: 600, cacheRead: 2000, requests: 0, source: "", model: "claude-opus-4-7"
+        total: 600, cacheRead: 2000, requests: 0, source: "", model: "claude-opus-4-7",
+        runId: ""
       }]
     });
     assert.equal(parsedBody.content, tuModule.base64EncodeUtf8(expectedRowJson));
@@ -520,7 +529,7 @@ suite('factoryTokenUsage — publishTokenUsage', function () {
     assert.equal(r.result.attempts, 1);
     assert.deepEqual(r.result.row, {
       leg: 'dev', at: NOW, prompt: 1200, completion: 340, total: 1540,
-      cacheRead: 9900, requests: 0, source: '', model: 'gpt-y'
+      cacheRead: 9900, requests: 0, source: '', model: 'gpt-y', runId: ''
     });
     var cmds = r.stub.state.commands;
     assert.equal(cmds.length, 4, 'bootstrap, sha probe, body probe, PUT');
@@ -534,6 +543,21 @@ suite('factoryTokenUsage — publishTokenUsage', function () {
     assert.contains(put, '"prompt":1200');
     assert.contains(put, '"cacheRead":9900');
     assert.equal(put.indexOf('-f sha'), -1, 'first publish creates without sha');
+  });
+
+  test('gh-1615: opts.runId rides the published row and the PUT body', function () {
+    var r = run({ runId: '1234567890' });
+    assert.equal(r.result.status, 'published');
+    assert.equal(r.result.row.runId, '1234567890');
+    var put = r.stub.state.commands[3];
+    assert.contains(put, '"runId":"1234567890"',
+      'the deterministic join key reaches factory-data');
+  });
+
+  test('gh-1615: runId absent (legacy wiring) → empty runId, row still publishes', function () {
+    var r = run({});
+    assert.equal(r.result.status, 'published');
+    assert.equal(r.result.row.runId, '');
   });
 
   test('update: existing sha + body → PUT with sha and prior rows preserved (append, not clobber)', function () {
@@ -642,6 +666,18 @@ suite('factoryTokenUsage — entry action (token_usage_publish.js)', function ()
     assert.equal(d.kind, '');
     assert.equal(d.dataBranch, 'factory-data', 'default branch');
     assert.equal(d.dataPath, undefined, 'no dataPath option');
+  });
+
+  test('gh-1615: runId — customParams > RUN_ID > GITHUB_RUN_ID, absent → empty', function () {
+    var p = entry.resolveParams({ jobParams: { customParams: { runId: '111' } } },
+        { RUN_ID: '222', GITHUB_RUN_ID: '333' });
+    assert.equal(p.runId, '111', 'customParams win');
+    var envPick = entry.resolveParams({}, { RUN_ID: '222', GITHUB_RUN_ID: '333' });
+    assert.equal(envPick.runId, '222', 'the awf env block beats the automatic var');
+    var auto = entry.resolveParams({}, { GITHUB_RUN_ID: '333' });
+    assert.equal(auto.runId, '333', 'GitHub\'s automatic GITHUB_RUN_ID is the fallback — zero workflow changes');
+    var none = entry.resolveParams({}, { RUN_ID: '', GITHUB_RUN_ID: '' });
+    assert.equal(none.runId, '', 'legacy wiring degrades to empty (row rides the window fallback)');
   });
 
   function recordPath(arr) {
