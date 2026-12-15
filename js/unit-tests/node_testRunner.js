@@ -237,6 +237,12 @@ var REAL_COMMON_MODULES = {
     // module-size ratchet). Pure chain — mirror of the testRunner.js entry
     // (same failure class the comment above warns about).
     tokenBurnFixability: 'js/common/tokenBurnFixability.js',
+    // gh-1615 reporter split: tokenUsageNopRows (the no-op zero-token row
+    // projection, extracted for the module-size ratchet) — mirror of the
+    // testRunner.js entry. Pure chain — no requires. (tokenUsageAnchor is
+    // mapped per-suite: its teammateEventDedup chain needs the legRunVocab
+    // shim the empty-map fallback here cannot provide.)
+    tokenUsageNopRows: 'js/common/tokenUsageNopRows.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
     runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the

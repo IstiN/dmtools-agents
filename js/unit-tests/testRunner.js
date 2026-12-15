@@ -271,6 +271,13 @@ var REAL_COMMON_MODULES = {
     // module-size ratchet). The chain is pure: tokenBurnFixability has no
     // requires of its own — suites resolve it for real.
     tokenBurnFixability: 'js/common/tokenBurnFixability.js',
+    // gh-1615 reporter split: aiTeammateTokenUsageReporter hoisted a sibling
+    // require on tokenUsageNopRows (the no-op zero-token row projection,
+    // extracted for the module-size ratchet). Pure chain — no requires of
+    // its own. (tokenUsageAnchor is mapped per-suite instead: it requires
+    // teammateEventDedup, which itself needs the legRunVocab shim — the
+    // empty-map fallback here could never resolve that chain.)
+    tokenUsageNopRows: 'js/common/tokenUsageNopRows.js',
     gitlabTracker: 'js/common/gitlabTracker.js',
     runAgentPath: 'js/common/runAgentPath.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the

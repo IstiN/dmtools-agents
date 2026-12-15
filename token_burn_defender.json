@@ -39,7 +39,7 @@
         "workflowFile": "ai-teammate.yml",
         "maxKeysPerTick": 25,
         "perPage": 100,
-        "rowWindowBeforeMinutes": 2,
+        "rowWindowBeforeMinutes": 10,
         "dataBranch": "factory-data",
         "tokensAsset": "agents-tokens.json",
         "verdictCommentMarkers": [

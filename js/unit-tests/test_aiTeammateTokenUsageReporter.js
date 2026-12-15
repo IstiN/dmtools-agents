@@ -2,11 +2,14 @@
  * Unit tests for aiTeammateTokenUsageReporter.js
  */
 
-// gh-1108: the reporter now requires two pure siblings at the top (hoisted
+// gh-1108: the reporter now requires pure siblings at the top (hoisted
 // per the pack-require rule) — map them to the REAL modules so every
-// loadReporter call below exercises the production wiring.
+// loadReporter call below exercises the production wiring. gh-1615: the
+// anchor module needs the real event-dedup (its own legRunVocab shim),
+// tokenUsageNopRows requires nothing and resolves via the harness map.
 var dedupModule = loadModule('js/common/teammateEventDedup.js', makeRequire({ './legRunVocab.js': legRunVocabReal() }), {});
 var tokenUsageModule = loadModule('js/factory/token_usage.js', makeRequire({}), {});
+var anchorModule = loadModule('js/common/tokenUsageAnchor.js', makeRequire({ './teammateEventDedup.js': dedupModule }), {});
 
 function loadReporter(overrides, projectConfig) {
     var configLoaderMock = {
@@ -22,6 +25,7 @@ function loadReporter(overrides, projectConfig) {
         makeRequire({
             './configLoader.js': configLoaderMock,
             './common/teammateEventDedup.js': dedupModule,
+            './common/tokenUsageAnchor.js': anchorModule,
             './factory/token_usage.js': tokenUsageModule
         }),
         globals);
@@ -1322,8 +1326,100 @@ suite('aiTeammateTokenUsageReporter buildTokensMap (gh-1108 UT-prod)', function(
         assert.deepEqual(map['pr-1123'], [{
             leg: 'review', at: '2026-10-13T09:00:00Z',
             prompt: 2000, completion: 300, total: 2300,
-            cacheRead: 1500, model: ''
+            cacheRead: 1500, model: '', runId: '1'
         }]);
+    });
+
+    test('gh-1615: projected rows carry the run id (the defender join key)', function() {
+        var reporter = loadReporter();
+        var map = reporter.buildTokensMap([row({ runId: '1234567890' })], { now: '2026-10-16T10:00:00Z' });
+        assert.equal(map['issue-1040'][0].runId, '1234567890');
+        var legacy = reporter.buildTokensMap([row({ runId: '' })], { now: '2026-10-16T10:00:00Z' });
+        assert.equal(legacy['issue-1040'][0].runId, '', 'pre-field report rows degrade to empty');
+    });
+
+    test('gh-1615: no-op rows bucket into the map and ride the same retention', function() {
+        var reporter = loadReporter();
+        var nop = {
+            key: 'issue-1040',
+            row: { leg: 'review', at: '2026-10-15T09:00:00Z', prompt: 0, completion: 0,
+                total: 0, cacheRead: 0, requests: 0, source: 'no-op', model: '', runId: '99' }
+        };
+        var map = reporter.buildTokensMap([row()], { now: '2026-10-16T10:00:00Z' }, [nop]);
+        assert.equal(map['issue-1040'].length, 2, 'the no-op row rides the key beside the usage row');
+        assert.equal(map['issue-1040'][1].source, 'no-op');
+        assert.equal(map['issue-1040'][1].total, 0);
+        assert.equal(map['issue-1040'][1].runId, '99');
+        assert.deepEqual(reporter.buildTokensMap([], {}, [null, {}]), {},
+            'junk no-op entries are ignored, never a wrong key');
+    });
+
+    test('gh-1615: isNoOpRun — fast success only; untimed runs never project', function() {
+        var reporter = loadReporter();
+        assert.equal(reporter.isNoOpRun({ conclusion: 'success' }, 36), true);
+        assert.equal(reporter.isNoOpRun({ conclusion: 'success' }, reporter.NOP_ROW_MAX_SECONDS), false,
+            'exactly 3 min is NOT fast — the defender exemption boundary mirrors it');
+        assert.equal(reporter.isNoOpRun({ conclusion: 'failure' }, 36), false,
+            'fast reds are ci-heal\'s population — no row');
+        assert.equal(reporter.isNoOpRun({ conclusion: 'success' }, 0), false,
+            'an untimed run cannot prove it was fast — no row');
+    });
+
+    test('gh-1615: buildNopTokenRow — the run-end stamp, the anchor key, the runId', function() {
+        var reporter = loadReporter();
+        var run = { id: 9001, conclusion: 'success',
+            created_at: '2026-10-13T09:00:00Z', updated_at: '2026-10-13T09:00:36Z' };
+        var meta = { title: 'gh-1040 · review', agent: 'pr_review' };
+        var nop = reporter.buildNopTokenRow(run, meta, 36);
+        assert.equal(nop.key, 'issue-1040');
+        assert.deepEqual(nop.row, {
+            leg: 'review', at: '2026-10-13T09:00:36Z',
+            prompt: 0, completion: 0, total: 0, cacheRead: 0, requests: 0,
+            source: 'no-op', model: '', runId: '9001'
+        });
+        assert.equal(reporter.buildNopTokenRow(
+            { id: 1, conclusion: 'success', updated_at: '2026-10-13T09:01:00Z' },
+            { title: 'agents/bug_development.json : TS-1307 : bug_development' }, 36), null,
+            'an unanchorable run never fabricates a key');
+        assert.equal(reporter.buildNopTokenRow(run, meta, 600), null, 'slow zero-usage runs stay rowless');
+    });
+
+    test('gh-1615: a fast no-usage success projects a no-op row (processRunLogs + cache)', function() {
+        var reporter = loadReporter({
+            github_get_workflow_run_logs: function() { return 'guard log noise, no token lines'; }
+        });
+        var run = { id: 9001, run_number: 2, conclusion: 'success',
+            created_at: '2026-10-13T09:00:00Z', updated_at: '2026-10-13T09:00:36Z',
+            display_title: 'gh-1040 · review', html_url: 'https://example.test/run/9001' };
+        var meta = { title: 'gh-1040 · review', configFile: 'c.json', agent: 'pr_review', ticketKey: '' };
+        var cache = { version: 1, entries: {} };
+        var state = { rows: [], attemptRows: [], nopRows: [], cache: cache,
+            downloadedLogs: 0, cacheHits: 0, stoppedByDownloadLimit: false,
+            verbose: false, cachePath: 'cache.json' };
+        reporter.processRunLogs({}, run, '9001', meta, 36, '36s', state,
+            { useCache: true, cacheWriteEvery: 25, logDownloadSleepMs: '0', maxLogDownloads: null });
+        assert.equal(state.rows.length, 0, 'no report row — the reports stay usage-only');
+        assert.equal(state.nopRows.length, 1, 'the no-op projection rides the state');
+        assert.equal(state.nopRows[0].key, 'issue-1040');
+        assert.equal(cache.entries['9001'].noUsage, true);
+        assert.equal(cache.entries['9001'].nop.row.source, 'no-op', 'the no-op survives cache-only rebuilds');
+        assert.deepEqual(reporter.collectCacheNops(cache), [state.nopRows[0]]);
+    });
+
+    test('gh-1615: a slow no-usage success projects NOTHING (a ledger-less burn stays rowless)', function() {
+        var reporter = loadReporter({
+            github_get_workflow_run_logs: function() { return 'log noise, no token lines'; }
+        });
+        var run = { id: 9002, run_number: 3, conclusion: 'success',
+            created_at: '2026-10-13T09:00:00Z', updated_at: '2026-10-13T09:20:00Z',
+            display_title: 'gh-1040 · rework', html_url: 'https://example.test/run/9002' };
+        var meta = { title: 'gh-1040 · rework', configFile: 'c.json', agent: 'pr_rework', ticketKey: '' };
+        var state = { rows: [], attemptRows: [], nopRows: [], cache: { version: 1, entries: {} },
+            downloadedLogs: 0, cacheHits: 0, stoppedByDownloadLimit: false,
+            verbose: false, cachePath: 'cache.json' };
+        reporter.processRunLogs({}, run, '9002', meta, 1200, '20m 0s', state,
+            { useCache: false, cacheWriteEvery: 25, logDownloadSleepMs: '0', maxLogDownloads: null });
+        assert.equal(state.nopRows.length, 0, 'P4b must keep its eyes on this population');
     });
 
     test('unresolvable run yields NO row (never a wrong key)', function() {
@@ -1649,6 +1745,54 @@ suite('gh-1108 action wiring — publish rides the scan', function() {
         assert.equal(res.success, true);
         assert.equal(res.tokens, undefined, 'no tokens key when the knob is off');
         assert.equal(execCalls.length, 0, 'zero gh traffic without the knob');
+    });
+
+    test('gh-1615: a fast latched-off success run publishes a zero-token no-op row', function() {
+        var puts = [];
+        var writes = [];
+        var reporter = loadReporter({
+            file_write: function (o) { writes.push(o); },
+            github_list_workflow_runs: function () {
+                return JSON.stringify({ total_count: 1, workflow_runs: [{
+                    id: 9001, status: 'completed', conclusion: 'success',
+                    created_at: '2026-10-13T09:00:00Z',
+                    run_started_at: '2026-10-13T09:00:00Z',
+                    updated_at: '2026-10-13T09:00:36Z',
+                    display_title: 'gh-1040 · review',
+                    html_url: 'https://example.test/run/9001', run_number: 2
+                }] });
+            },
+            github_get_workflow_run_logs: function () {
+                return 'the guard latched off — zero AI work, no fa-tokens lines';
+            },
+            cli_execute_command: function (args) {
+                var cmd = String((args && args.command) || '');
+                if (cmd.indexOf('-X PUT') !== -1) { puts.push(cmd); return { output: '' }; }
+                if (cmd.indexOf('--jq .sha') !== -1) throw new Error('gh: Not Found (404)');
+                return { output: '' };
+            }
+        });
+        var res = reporter.action({ jobParams: { customParams: {
+            workspace: 'o', repository: 'r',
+            publishTokens: true, tokensAsset: 'agents-tokens.json',
+            tokensNow: '2026-10-16T10:00:00Z'
+        } } });
+        assert.equal(res.success, true);
+        assert.ok(res.tokens, 'publish summary rides the action result');
+        assert.equal(res.tokens.rowCount, 1, 'exactly the no-op row');
+        assert.equal(res.tokens.keyCount, 1);
+        assert.equal(puts.length, 1, 'the branch PUT ran');
+        var keyed = writes.filter(function (w) {
+            return w.path === 'outputs/token_usage/agents-tokens.json';
+        })[0];
+        assert.ok(keyed, 'the local keyed copy exists');
+        var map = JSON.parse(keyed.content);
+        assert.equal(map['issue-1040'].length, 1);
+        assert.equal(map['issue-1040'][0].source, 'no-op');
+        assert.equal(map['issue-1040'][0].total, 0);
+        assert.equal(map['issue-1040'][0].at, '2026-10-13T09:00:36Z', 'stamped at run end — the window fallback joins too');
+        assert.equal(map['issue-1040'][0].runId, '9001');
+        assert.contains(puts[0], '"source":"no-op"', 'the branch PUT carries the no-op row');
     });
 });
 
@@ -2949,6 +3093,7 @@ suite('aiTeammateTokenUsageReporter — downloadRunLogs per-job fallback (gh-122
             makeRequire({
                 './configLoader.js': { loadProjectConfig: function() { return { repository: { owner: 'IstiN', repo: 'trackstate' } }; } },
                 './common/teammateEventDedup.js': dedupModule,
+                './common/tokenUsageAnchor.js': anchorModule,
                 './factory/token_usage.js': tokenUsageModule
             }),
             globals);
