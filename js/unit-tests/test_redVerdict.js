@@ -28,7 +28,7 @@ var RED = run(43399381538, 'failure', '2026-11-01T09:32:00Z');
 
 function harness(o) {
     o = o || {};
-    var h = { comments: [], adds: [], removes: [], reruns: [], stamps: [], logs: [], latchArms: 0 };
+    var h = { comments: [], adds: [], removes: [], reruns: [], cancels: [], stamps: [], logs: [], latchArms: 0 };
     h.deps = {
         dry: !!o.dry, jobParams: o.jobParams || {},
         log: function (m) { h.logs.push(m); },
@@ -40,6 +40,10 @@ function harness(o) {
         rerunFailed: function (id) {
             if (o.rerunThrows) throw new Error('HTTP 403');
             h.reruns.push(id);
+        },
+        cancelRun: function (id) {
+            if (o.cancelThrows) throw new Error('cancel 500');
+            h.cancels.push(id);
         },
         stampInProgress: function (head) { h.stamps.push(head); },
         postComment: function (n, b) {
@@ -278,5 +282,27 @@ suite('redVerdict: moved helpers', function () {
         assert.equal(rv.failedRunLinksFromList([GREEN], HEAD), '');
         assert.equal(rv.failedRunLinksFromList(null, HEAD), '');
         assert.equal(rv.failedRunLinksFromList([RED], null), '');
+    });
+    test('inFlightHeadRuns + failVerdict force-cancels still-running CI tail on condemned red head', function () {
+        var activeSameHead = run(901, null, '2026-11-01T09:50:00Z', { status: 'in_progress' });
+        var queuedSameHead = run(902, null, '2026-11-01T09:51:00Z', { status: 'queued' });
+        var activeOtherHead = run(903, null, '2026-11-01T09:52:00Z', { status: 'in_progress', head_sha: 'othersha' });
+        var pushSameHead = run(904, null, '2026-11-01T09:53:00Z', { status: 'in_progress', event: 'push' });
+        var h = harness({ runs: [RED, activeSameHead, queuedSameHead, activeOtherHead, pushSameHead] });
+        assert.equal(rv.handle(ctx(), h.deps), 'failed');
+        assert.deepEqual(h.cancels, [901, 902], 'only in-flight workflow_dispatch runs on the condemned red head are cancelled');
+
+        var dryH = harness({ dry: true, runs: [RED, activeSameHead] });
+        rv.handle(ctx(), dryH.deps);
+        assert.deepEqual(dryH.cancels, [], 'dry-run logs without cancelling');
+
+        var errH = harness({ cancelThrows: true, runs: [RED, activeSameHead] });
+        assert.equal(rv.handle(ctx(), errH.deps), 'failed', 'cancel error is soft-warned, never aborts rework arming');
+        assert.ok(errH.logs.some(function (l) { return l.indexOf('cancel of red-head CI run 901 failed') !== -1; }));
+        assert.deepEqual(rv.inFlightHeadRuns(null, 'h'), []);
+        assert.deepEqual(rv.inFlightHeadRuns([activeSameHead], ''), []);
+        var noCancelDeps = harness({ runs: [RED, activeSameHead] }).deps;
+        delete noCancelDeps.cancelRun;
+        assert.equal(rv.handle(ctx(), noCancelDeps), 'failed');
     });
 });

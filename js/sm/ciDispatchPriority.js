@@ -182,6 +182,10 @@ function shouldDeferFresh(rule, state) {
   return !!(rule && rule.deferWhileApprovedPending && state && state.approvedPending);
 }
 
+function forceCancelRunCommand(ownerRepo, runId) {
+  return 'gh api -X POST repos/' + ownerRepo + '/actions/runs/' + runId + '/force-cancel || ' +
+    'gh api -X POST repos/' + ownerRepo + '/actions/runs/' + runId + '/cancel || true';
+}
 function cancelRun(deps, repoInfo, r, why) {
   var line = 'CI run ' + r.id + ' (' + r.head_branch + ' @ ' + String(r.head_sha || '').slice(0, 7) + ', ' + r.status + ') — ' + why;
   if (deps.dry) {
@@ -189,10 +193,8 @@ function cancelRun(deps, repoInfo, r, why) {
     return;
   }
   try {
-    deps.exec({
-      command: 'gh api -X POST repos/' + repoKey(repoInfo) + '/actions/runs/' + r.id + '/cancel || true'
-    });
-    deps.log('  🛑 cancelled ' + line);
+    deps.exec({ command: forceCancelRunCommand(repoKey(repoInfo), r.id) });
+    deps.log('  🛑 force-cancelled ' + line);
   } catch (e) {
     deps.warn('  ⚠️  cancel of CI run ' + r.id + ' failed: ' + (e.message || e));
   }

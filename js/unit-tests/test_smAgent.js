@@ -21264,6 +21264,57 @@ suite('smAgent: cancelled workflow run aggregator checks and rework-loop-escalat
             'real job failure in partially cancelled run must unarm ai_validating');
     });
 
+    test('fail_validation force-cancels still-running workflow_dispatch CI tail on the condemned red head', function () {
+        var RED_SHA = 'c28679d370737e14e98010ab5e55bde6eb1ce557';
+        var sm = makeSmAgent({
+            fileMap: { '../.dmtools/config.js': 'module.exports = { repository: { owner: "IstiN", repo: "flutter_agent_harness" } };' },
+            github: {
+                items: [{
+                    key: 'pr-2788',
+                    labels: ['pr_approved', 'ai_validating'],
+                    issueNumber: null,
+                    prNumber: 2788,
+                    draft: false,
+                    branch: 'ai/gh-2786',
+                    author: 'ai-teammate',
+                    headSha: RED_SHA
+                }],
+                pr: { number: 2788, labels: ['pr_approved', 'ai_validating'], body: 'Closes #2786', head: { sha: RED_SHA } },
+                commitCheckRuns: {
+                    check_runs: [
+                        { id: 10, name: 'Hostile shard 3/4', status: 'completed', conclusion: 'failure',
+                          details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/49902425419/job/10' },
+                        { id: 11, name: 'Golden suite (macOS baselines)', status: 'in_progress', conclusion: null,
+                          details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/49902425419/job/11' }
+                    ]
+                },
+                workflowApiRuns: [
+                    { id: 49902425419, event: 'workflow_dispatch', head_branch: 'ai/gh-2786', head_sha: RED_SHA, status: 'in_progress', conclusion: null }
+                ],
+                prComments: []
+            }
+        });
+        sm.action({
+            jobParams: {
+                owner: 'IstiN',
+                repo: 'flutter_agent_harness',
+                ciWorkflow: 'ci.yml',
+                machineAuthor: 'ai-teammate',
+                rules: [{
+                    source: 'github',
+                    query: { type: 'pr', labels: ['pr_approved', 'ai_validating'], checks: 'red' },
+                    localAction: 'fail_validation',
+                    limit: 1,
+                    id: 'fail-validation'
+                }]
+            }
+        });
+        var cancelCmds = sm.capturedCliCommands.filter(function (c) {
+            return c.command.indexOf('/actions/runs/49902425419/force-cancel') !== -1;
+        });
+        assert.equal(cancelCmds.length, 1, 'the condemned in-flight CI run is force-cancelled immediately');
+    });
+
     test('update_branch skips runGuardedSilentRefresh when rework-loop-escalated remains on the PR', function () {
         var gitMergeCalled = false;
         var sm = makeSmAgent({
