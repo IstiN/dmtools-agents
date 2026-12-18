@@ -41,6 +41,8 @@ run_claude_code() {
     claude_code_model="${claude_code_model:-claude-sonnet-4-6}"
   fi
   local claude_code_max_turns="${CLAUDE_CODE_MAX_TURNS:-10}"
+  # Headless -p mode has no prompt to approve tools. "all" is not a tool name, so Write/Edit were denied.
+  local claude_allowed_tools="${CLAUDE_CODE_ALLOWED_TOOLS:-Bash,Read,Write,Edit,Glob,Grep,Skill,Task,WebFetch,WebSearch}"
 
   if ! command -v claude >/dev/null 2>&1; then
     echo "Error: claude CLI not found. Install with: npm install -g @anthropic-ai/claude-code" >&2
@@ -102,9 +104,9 @@ run_claude_code() {
       local claude_prompt_stdin_file
       claude_prompt_stdin_file="$(mktemp)"
       resumed_session_reread_pointer_notice "${claude_prompt_file}" > "${claude_prompt_stdin_file}"
-      echo "Running: claude --allowedTools all --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (resumed session: pointer to ${claude_prompt_file})"
+      echo "Running: claude --allowedTools ${claude_allowed_tools} --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (resumed session: pointer to ${claude_prompt_file})"
       echo ""
-      claude --allowedTools all \
+      claude --allowedTools "${claude_allowed_tools}" \
         --output-format stream-json \
         --verbose \
         --model "${claude_code_model}" \
@@ -119,10 +121,10 @@ run_claude_code() {
         rm -f "${claude_prompt_file}"
       fi
     elif [ -f "${PROMPT_ARG}" ]; then
-      echo "Running: claude --allowedTools all --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (prompt: ${PROMPT_BYTES} bytes via stdin)"
+      echo "Running: claude --allowedTools ${claude_allowed_tools} --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (prompt: ${PROMPT_BYTES} bytes via stdin)"
       echo ""
       # Use stdin redirect to avoid "Argument list too long" for large prompts (E2BIG).
-      claude --allowedTools all \
+      claude --allowedTools "${claude_allowed_tools}" \
         --output-format stream-json \
         --verbose \
         --model "${claude_code_model}" \
@@ -133,9 +135,9 @@ run_claude_code() {
         2>&1 | tee "${claude_code_log}"
       claude_code_exit_code=${PIPESTATUS[0]}
     else
-      echo "Running: claude --allowedTools all --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (inline prompt: ${PROMPT_BYTES} bytes)"
+      echo "Running: claude --allowedTools ${claude_allowed_tools} --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (inline prompt: ${PROMPT_BYTES} bytes)"
       echo ""
-      claude --allowedTools all \
+      claude --allowedTools "${claude_allowed_tools}" \
         --output-format stream-json \
         --verbose \
         --model "${claude_code_model}" \
