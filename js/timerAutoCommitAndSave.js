@@ -6,6 +6,10 @@
  *
  * Actions performed on each tick:
  * 1. If there are uncommitted changes in targetRepository workingDir → commit + push
+ *    (gh-1619: for dynamic-repo legs the workingDir comes from the
+ *    .dmtools-target-workingdir marker written by pre-CLI setup — verified as a
+ *    git checkout root BEFORE anything runs; unverifiable → the Git checkpoint
+ *    is skipped, never the orchestration checkout)
  * 2. If there is accumulated CLI output → save a snapshot as a release asset
  *    (GitHub or GitLab, resolved from config.scm.provider / customParams.scmProvider)
  *
@@ -136,21 +140,98 @@ function autoSaveMessage(ticketKey, timestamp, override, params) {
 
 var DEFAULT_AUTOSAVE_TEMPLATE = '{ticketKey} WIP auto-save {timestamp}';
 
+/** gh-1619: the working-dir marker written by pre-CLI setup at the job root. */
+var TARGET_WORKING_DIR_MARKER = '.dmtools-target-workingdir';
+
 /**
- * The working dir the timer operates on: the target repo checkout, or the job
- * directory when no targetRepository is configured. A missing config must
- * never silently disable crash-safety commits (dev legs ran for years without
- * targetRepository — the timer was a silent no-op there and kill-timeout runs
- * lost the workspace), so the fallback is loud.
+ * gh-1619: read the working-dir marker written by pre-CLI setup
+ * (js/common/dynamicRepoSetup.js, and preCliDevelopmentSetup.checkoutBranch
+ * when a config workingDir is set). JS-hook params mutations do not survive
+ * across hooks, so the targetRepository a dynamic-repo preCliJSAction resolved
+ * is invisible to this timer — the marker is that selection carried across the
+ * hook boundary (the same contract scripts/create_test_commit.sh already
+ * relies on). Null when the marker is absent or blank.
+ */
+function readTargetWorkingDirMarker() {
+    try {
+        var raw = file_read({ path: TARGET_WORKING_DIR_MARKER });
+        var dir = raw && String(raw).trim();
+        return dir || null;
+    } catch (e) {
+        return null;
+    }
+}
+
+/**
+ * gh-1619: a marker dir may name a checkout that no longer exists — or a plain
+ * subdirectory of the orchestration checkout. Running git there would let git
+ * discover the orchestration .git upwards (the wrong-checkout commit this fix
+ * exists for), so the dir must BE a git checkout root:
+ *   1. `git rev-parse --show-toplevel` succeeds → some repo owns the dir
+ *      (a missing dir fails right here);
+ *   2. `git rev-parse --show-prefix` is empty → the dir IS that repo's root
+ *      and git cannot escape above it.
+ * Never throws; the { ok, reason } shape keeps a skip loud and specific.
+ */
+function verifyTargetWorkingDir(workingDir) {
+    var probe = function (command) {
+        return cleanCommandOutput(cli_execute_command({
+            command: command,
+            workingDirectory: workingDir
+        }) || '').trim();
+    };
+    try {
+        var toplevel = probe('git rev-parse --show-toplevel');
+        if (!toplevel) {
+            return { ok: false, reason: 'git rev-parse --show-toplevel produced no output' };
+        }
+    } catch (e) {
+        return { ok: false, reason: 'git rev-parse --show-toplevel failed (' + String((e && e.message) || e).substring(0, 100) + ')' };
+    }
+    try {
+        var prefix = probe('git rev-parse --show-prefix');
+        if (prefix) {
+            return { ok: false, reason: 'git resolves it into the parent checkout at ' + toplevel + ' (show-prefix "' + prefix + '")' };
+        }
+    } catch (e) {
+        return { ok: false, reason: 'git rev-parse --show-prefix failed (' + String((e && e.message) || e).substring(0, 100) + ')' };
+    }
+    return { ok: true, toplevel: toplevel };
+}
+
+/**
+ * The working dir the timer operates on, in precedence order:
+ *   1. explicit targetRepository.workingDir in this hook's params (static
+ *      configs — unchanged);
+ *   2. the .dmtools-target-workingdir marker (gh-1619): a dynamic-repo (or
+ *      workingDir-configured) leg's pre-CLI setup selected a target checkout —
+ *      checkpoint THAT checkout. If it cannot be verified, skip the Git
+ *      checkpoint entirely: falling back to the job directory would commit and
+ *      push the orchestration checkout (the exact gh-1619 bug);
+ *   3. the job directory ('.') when NO marker exists — the intentional
+ *      fallback for non-dynamic agents that actually work in this checkout. A
+ *      missing config must never silently disable crash-safety commits (dev
+ *      legs ran for years without targetRepository — the timer was a silent
+ *      no-op there and kill-timeout runs lost the workspace), so the fallback
+ *      stays loud.
  */
 function resolveTimerWorkingDir(customParams) {
     var targetRepo = customParams.targetRepository || {};
-    var workingDir = targetRepo.workingDir || '.';
-    var warned = !targetRepo.workingDir;
-    if (warned) {
-        console.warn('⏱️ timer: targetRepository.workingDir not configured — falling back to the job directory');
+    if (targetRepo.workingDir) {
+        return { targetRepo: targetRepo, workingDir: targetRepo.workingDir, warned: false, skipReason: null };
     }
-    return { targetRepo: targetRepo, workingDir: workingDir, warned: warned };
+    var markerDir = readTargetWorkingDirMarker();
+    if (markerDir) {
+        var check = verifyTargetWorkingDir(markerDir);
+        if (!check.ok) {
+            var reason = 'dynamic target checkout "' + markerDir + '" could not be verified — skipping the Git checkpoint this tick (' + check.reason + ')';
+            console.warn('⏱️ timer: ' + reason);
+            return { targetRepo: targetRepo, workingDir: null, warned: true, skipReason: reason };
+        }
+        return { targetRepo: targetRepo, workingDir: markerDir, warned: false, skipReason: null };
+    }
+    console.warn('⏱️ timer: targetRepository.workingDir not configured — falling back to the job directory');
+    return { targetRepo: targetRepo, workingDir: '.', warned: true, skipReason: null };
 }
 
 /**
@@ -401,6 +482,12 @@ function pushAndLog(workingDir, commitMsg, amend) {
  */
 function autoCommitAndPush(customParams, ticketKey, params) {
     var repo = resolveTimerWorkingDir(customParams);
+    // gh-1619: workingDir null = a marker-named dynamic target that could not
+    // be verified — skip BEFORE any probing, staging or committing, so git
+    // never gets a chance to discover the orchestration .git in a parent
+    // directory. The session artefact save in action() is git-independent
+    // and still runs.
+    if (!repo.workingDir) return false;
     if (baseBranchGuardSkips(repo.targetRepo, repo.workingDir)) return false;
     if (mergeInProgressSkips(repo.workingDir)) return false;
     if (!hasDirtyChanges(repo.workingDir)) return false;
@@ -528,6 +615,8 @@ if (typeof module !== 'undefined' && module.exports) {
         pushBranchWithSelfHeal: pushBranchWithSelfHeal,
         isNonFastForwardError: isNonFastForwardError,
         resolveTimerWorkingDir: resolveTimerWorkingDir,
+        readTargetWorkingDirMarker: readTargetWorkingDirMarker,
+        verifyTargetWorkingDir: verifyTargetWorkingDir,
         baseBranchGuardSkips: baseBranchGuardSkips,
         mergeInProgressSkips: mergeInProgressSkips,
         hasDirtyChanges: hasDirtyChanges,

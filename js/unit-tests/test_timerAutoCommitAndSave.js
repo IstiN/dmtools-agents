@@ -47,8 +47,25 @@ function timerConfigLoader(opts) {
     };
 }
 
+/**
+ * Default `file_read` mock for the gh-1619 dynamic-repo marker: by default the
+ * marker is ABSENT (null) so tests stay hermetic — the real repo root carries a
+ * live `.dmtools-target-workingdir` left by the leg's own pre-CLI setup, and
+ * reading it here would couple unit tests to the runner's workspace state.
+ * `opts.marker` opts a test into a marker file with that content.
+ */
+function markerFileReadMock(opts) {
+    return function (args) {
+        var p = String((args && args.path) || '');
+        if (p === '.dmtools-target-workingdir') return opts.marker || null;
+        return null;
+    };
+}
+
 function loadTimer(mocks, opts) {
     opts = opts || {};
+    mocks = mocks || {};
+    if (!mocks.file_read) mocks.file_read = markerFileReadMock(opts);
     var uploadRawFileCalls = [];
     var releaseArtefactsMock = {
         buildTag: artefactBuildTag,
@@ -1449,4 +1466,290 @@ suite('timerAutoCommitAndSave — leg-context staging exclusions (gh-1318)', fun
         });
     });
 
+});
+
+// ── gh-1619: dynamic-repo checkpoint target (working-dir marker) ────────────
+
+/**
+ * Dir-keyed cli_execute_command mock for gh-1619 tests: records every call
+ * as { command, workingDirectory } into `calls` and routes each command to
+ * the handler registered for its working directory ('.' = the job/orchestration
+ * checkout, the marker path = the dynamic target checkout). An unregistered
+ * directory fails loudly — a tick that probes an unexpected checkout is a bug.
+ */
+function dirKeyedCliMock(calls, handlers) {
+    return function (args) {
+        var dir = (args && args.workingDirectory) || '.';
+        calls.push({ command: args.command, workingDirectory: dir });
+        var handler = handlers[dir];
+        if (!handler) {
+            throw new Error('unexpected timer git call in dir "' + dir + '": ' + args.command);
+        }
+        return handler(args.command, args);
+    };
+}
+
+/** True when a recorded call is a Git-mutating command (add/commit/push/rm). */
+function isMutatingGitCall(call) {
+    var c = call.command;
+    return c.indexOf('git add ') !== -1 ||
+        c.indexOf('git commit') !== -1 ||
+        c.indexOf('git push') !== -1 ||
+        c.indexOf('git rm ') !== -1;
+}
+
+/** Handlers for a VALID dynamic target checkout that carries dirty changes. */
+function validDirtyTargetHandlers(targetDir) {
+    var handlers = {};
+    handlers[targetDir] = function (command) {
+        if (command === 'git rev-parse --show-toplevel') return '/job/' + targetDir;
+        if (command === 'git rev-parse --show-prefix') return '';
+        if (command.indexOf('MERGE_HEAD') !== -1) throw new Error('exit 1 (no MERGE_HEAD)');
+        if (command === 'git status --porcelain') return ' M src/app.js\n';
+        if (command.indexOf('git ls-files') !== -1) return '';
+        if (command.indexOf('git check-ignore') !== -1) throw new Error('exit 1 (not ignored)');
+        if (command.indexOf('git log -1 --no-merges') !== -1) return 'feat: ticket work';
+        return '';
+    };
+    return handlers;
+}
+
+suite('timerAutoCommitAndSave — gh-1619 dynamic-repo checkpoint target', function() {
+
+    var MARKER_DIR = 'dependencies/payments-api';
+
+    test('resolved dynamic target: checkpoint runs in the marker checkout — never in the job directory', function() {
+        var calls = [];
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, validDirtyTargetHandlers(MARKER_DIR))
+        }, { marker: MARKER_DIR });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+        assert.equal(committed, true, 'the resolved target checkout must be checkpointed');
+
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.ok(mutating.length > 0, 'add/commit/push must have run');
+        for (var i = 0; i < mutating.length; i++) {
+            assert.equal(mutating[i].workingDirectory, MARKER_DIR,
+                'mutating git call must run in the dynamic target: ' + mutating[i].command);
+        }
+        var jobDirCalls = calls.filter(function (call) { return call.workingDirectory === '.'; });
+        assert.equal(jobDirCalls.length, 0,
+            'no git command at all may run in the orchestration checkout during a dynamic tick');
+    });
+
+    test('missing target checkout with a dirty orchestration worktree: NO git add/commit/push anywhere', function() {
+        var calls = [];
+        var missingDir = 'dependencies/missing-repo';
+        var handlers = {};
+        // The orchestration worktree IS dirty — if the tick ever touches it, it must fail the test.
+        handlers['.'] = function (command) {
+            if (command === 'git status --porcelain') return ' M orchestration-file.txt\n';
+            return '';
+        };
+        // A missing working directory: EVERY command executed inside it fails.
+        handlers[missingDir] = function (command) {
+            throw new Error('chdir ' + missingDir + ': No such file or directory');
+        };
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, handlers)
+        }, { marker: missingDir });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+
+        assert.equal(committed, false, 'an unverifiable dynamic target must skip the checkpoint');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0,
+            'no add/commit/push may run in ANY checkout when the target cannot be verified');
+        var jobDirCalls = calls.filter(function (call) { return call.workingDirectory === '.'; });
+        assert.equal(jobDirCalls.length, 0,
+            'the orchestration checkout must not even be probed for changes');
+    });
+
+    test('non-repo target dir inside the orchestration checkout (git would discover the parent .git): no add/commit/push', function() {
+        var calls = [];
+        var notARepo = 'dependencies/not-a-repo';
+        var handlers = {};
+        handlers['.'] = function (command) {
+            if (command === 'git status --porcelain') return ' M orchestration-file.txt\n';
+            return '';
+        };
+        handlers[notARepo] = function (command) {
+            // The dir exists but git walks UP to the orchestration .git:
+            // show-toplevel succeeds and points at the PARENT checkout,
+            // show-prefix is non-empty (the dir is a subdirectory of it).
+            if (command === 'git rev-parse --show-toplevel') return '/job';
+            if (command === 'git rev-parse --show-prefix') return 'dependencies/not-a-repo/';
+            throw new Error('unexpected command in ' + notARepo + ': ' + command);
+        };
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, handlers)
+        }, { marker: notARepo });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+
+        assert.equal(committed, false, 'a target dir that resolves into the parent checkout must be skipped');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0,
+            'the orchestration repository must not receive a WIP commit or push');
+        var jobDirCalls = calls.filter(function (call) { return call.workingDirectory === '.'; });
+        assert.equal(jobDirCalls.length, 0, 'the orchestration checkout must not be probed');
+    });
+
+    test('invalid dynamic target: the session artefact upload still runs (crash-safety is git-independent)', function() {
+        var calls = [];
+        var handlers = {};
+        handlers['dependencies/gone-repo'] = function () {
+            throw new Error('chdir: No such file or directory');
+        };
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, handlers),
+            file_write: function() {},
+            file_delete: function() {}
+        }, { marker: 'dependencies/gone-repo' });
+
+        m.action({
+            ticket: { key: 'PROJ-1619' },
+            jobParams: {
+                customParams: { artefactRepository: { owner: 'Org', repo: 'repo' } },
+                metadata: { contextId: 'bug_development_dynamic_repo' }
+            },
+            currentCliOutput: 'partial CLI output worth saving'
+        });
+        assert.equal(m._uploadRawFileCalls.length, 1,
+            'the git checkpoint skip must not disable the session artefact save');
+    });
+
+    test('non-dynamic run without a marker: the job-directory fallback still checkpoints (back-compat)', function() {
+        var calls = [];
+        var handlers = {
+            '.': function (command) {
+                if (command.indexOf('MERGE_HEAD') !== -1) throw new Error('exit 1');
+                if (command === 'git status --porcelain') return ' M agents/own-work.txt\n';
+                if (command.indexOf('git ls-files') !== -1) return '';
+                if (command.indexOf('git check-ignore') !== -1) throw new Error('exit 1');
+                if (command.indexOf('git log -1 --no-merges') !== -1) return 'chore: orchestration work';
+                return '';
+            }
+        };
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, handlers)
+        }); // no opts.marker — the marker file is absent
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-999', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development' } }
+        });
+        assert.equal(committed, true, 'non-dynamic agents still checkpoint the job directory');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.ok(mutating.length > 0, 'add/commit/push must have run in the job directory');
+        for (var i = 0; i < mutating.length; i++) {
+            assert.equal(mutating[i].workingDirectory, '.', 'mutating call stays in the job dir: ' + mutating[i].command);
+        }
+    });
+
+    test('explicit targetRepository.workingDir wins over the marker (static configs unchanged)', function() {
+        var calls = [];
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, {
+                '/repo': function (command) {
+                    if (command.indexOf('MERGE_HEAD') !== -1) throw new Error('exit 1');
+                    if (command === 'git status --porcelain') return ' M f.txt\n';
+                    if (command.indexOf('git ls-files') !== -1) return '';
+                    if (command.indexOf('git check-ignore') !== -1) throw new Error('exit 1');
+                    if (command.indexOf('git log -1 --no-merges') !== -1) return 'work';
+                    return '';
+                }
+            })
+        }, { marker: MARKER_DIR });
+
+        var committed = m.autoCommitAndPush(
+            { targetRepository: { workingDir: '/repo', baseBranch: 'main' } },
+            'PROJ-1',
+            { jobParams: { customParams: {}, metadata: { contextId: 'static_agent' } } }
+        );
+        assert.equal(committed, true);
+        var probes = calls.filter(function (call) { return call.command === 'git rev-parse --show-toplevel'; });
+        assert.equal(probes.length, 0, 'an explicit workingDir needs no marker verification');
+        var statusCalls = calls.filter(function (call) { return call.command === 'git status --porcelain'; });
+        assert.equal(statusCalls.length, 1);
+        assert.equal(statusCalls[0].workingDirectory, '/repo');
+    });
+});
+
+suite('timerAutoCommitAndSave — gh-1619 pure helpers (marker + verification)', function() {
+
+    test('resolveTimerWorkingDir: dynamic marker → marker dir; invalid marker → null workingDir; no marker → job-dir fallback', function() {
+        var valid = loadTimer({
+            cli_execute_command: function (args) {
+                if (args.command === 'git rev-parse --show-toplevel') return '/job/dependencies/tgt';
+                if (args.command === 'git rev-parse --show-prefix') return '';
+                throw new Error('unexpected: ' + args.command);
+            }
+        }, { marker: 'dependencies/tgt' });
+        var dyn = valid.resolveTimerWorkingDir({});
+        assert.equal(dyn.workingDir, 'dependencies/tgt');
+        assert.equal(dyn.warned, false);
+        assert.equal(dyn.skipReason, null);
+
+        var invalid = loadTimer({
+            cli_execute_command: function () { throw new Error('chdir: No such file or directory'); }
+        }, { marker: 'dependencies/gone' });
+        var bad = invalid.resolveTimerWorkingDir({});
+        assert.equal(bad.workingDir, null, 'an unverifiable marker must not fall back to the job directory');
+        assert.equal(bad.warned, true);
+        assert.ok(bad.skipReason, 'the skip reason is surfaced for the log');
+
+        var noMarker = loadTimer({});
+        var fallback = noMarker.resolveTimerWorkingDir({});
+        assert.equal(fallback.workingDir, '.');
+        assert.equal(fallback.warned, true);
+        assert.equal(fallback.skipReason, null);
+    });
+
+    test('readTargetWorkingDirMarker: trimmed value; null on empty/whitespace/missing', function() {
+        var present = loadTimer({}, { marker: '  dependencies/x  \n' });
+        assert.equal(present.readTargetWorkingDirMarker(), 'dependencies/x');
+
+        var blank = loadTimer({}, { marker: '   \n' });
+        assert.equal(blank.readTargetWorkingDirMarker(), null);
+
+        var absent = loadTimer({});
+        assert.equal(absent.readTargetWorkingDirMarker(), null);
+    });
+
+    test('verifyTargetWorkingDir: repo root passes; failed probe fails; non-empty show-prefix fails', function() {
+        var root = loadTimer({
+            cli_execute_command: function (args) {
+                if (args.command === 'git rev-parse --show-toplevel') return '/srv/target';
+                if (args.command === 'git rev-parse --show-prefix') return '';
+                throw new Error('unexpected: ' + args.command);
+            }
+        });
+        var ok = root.verifyTargetWorkingDir('dependencies/target');
+        assert.equal(ok.ok, true);
+
+        var broken = loadTimer({
+            cli_execute_command: function () { throw new Error('dir missing'); }
+        });
+        var failed = broken.verifyTargetWorkingDir('dependencies/gone');
+        assert.equal(failed.ok, false);
+        assert.ok(failed.reason);
+
+        var nested = loadTimer({
+            cli_execute_command: function (args) {
+                if (args.command === 'git rev-parse --show-toplevel') return '/job';
+                if (args.command === 'git rev-parse --show-prefix') return 'dependencies/plain-dir/';
+                throw new Error('unexpected: ' + args.command);
+            }
+        });
+        var parentDiscovered = nested.verifyTargetWorkingDir('dependencies/plain-dir');
+        assert.equal(parentDiscovered.ok, false, 'git walking up to a parent .git must fail verification');
+        assert.ok(parentDiscovered.reason);
+    });
 });
