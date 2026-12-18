@@ -8,7 +8,7 @@
  * 1. If there are uncommitted changes in targetRepository workingDir → commit + push
  *    (gh-1619: for dynamic-repo legs the workingDir comes from the
  *    .dmtools-target-workingdir marker written by pre-CLI setup — verified as a
- *    git checkout root BEFORE anything runs; unverifiable → the Git checkpoint
+ *    checkout root BEFORE anything runs; unverifiable → the Git checkpoint
  *    is skipped, never the orchestration checkout)
  * 2. If there is accumulated CLI output → save a snapshot as a release asset
  *    (GitHub or GitLab, resolved from config.scm.provider / customParams.scmProvider)
@@ -150,13 +150,47 @@ var TARGET_WORKING_DIR_MARKER = '.dmtools-target-workingdir';
  * across hooks, so the targetRepository a dynamic-repo preCliJSAction resolved
  * is invisible to this timer — the marker is that selection carried across the
  * hook boundary (the same contract scripts/create_test_commit.sh already
- * relies on). Null when the marker is absent or blank.
+ * relies on).
+ *
+ * gh-1619 rework: ABSENT and UNREADABLE are distinct states. A marker that
+ * exists but cannot be read (EACCES, transient FS error, path momentarily a
+ * directory mid-setup) must NOT degrade to "no marker" — that would fall back
+ * to the job directory and checkpoint the orchestration checkout, the exact
+ * bug this fix exists for. Returns { state, dir, error }:
+ *   absent    — no marker file, or a present-but-blank marker (no selection);
+ *   ok        — marker read, dir = trimmed content;
+ *   unreadable — marker present but the read failed (fail safe → skip).
  */
+function markerFileExists() {
+    try {
+        return !!file_exists({ path: TARGET_WORKING_DIR_MARKER });
+    } catch (e) {
+        return true; // cannot tell whether it exists — attempt the read; its error decides
+    }
+}
+
 function readTargetWorkingDirMarker() {
+    if (!markerFileExists()) return { state: 'absent', dir: null, error: null };
     try {
         var raw = file_read({ path: TARGET_WORKING_DIR_MARKER });
         var dir = raw && String(raw).trim();
-        return dir || null;
+        return dir ? { state: 'ok', dir: dir, error: null } : { state: 'absent', dir: null, error: null };
+    } catch (e) {
+        return { state: 'unreadable', dir: null, error: String((e && e.message) || e).substring(0, 100) };
+    }
+}
+
+/**
+ * One read-only git probe: trimmed output, or null on failure/empty. Never
+ * throws — the caller formats the skip reason (gh-1619 rework: keeps
+ * verifyTargetWorkingDir straight-line under the CRAP ratchet).
+ */
+function probeGitOutput(command, workingDir) {
+    try {
+        return cleanCommandOutput(cli_execute_command({
+            command: command,
+            workingDirectory: workingDir
+        }) || '').trim() || null;
     } catch (e) {
         return null;
     }
@@ -166,7 +200,7 @@ function readTargetWorkingDirMarker() {
  * gh-1619: a marker dir may name a checkout that no longer exists — or a plain
  * subdirectory of the orchestration checkout. Running git there would let git
  * discover the orchestration .git upwards (the wrong-checkout commit this fix
- * exists for), so the dir must BE a git checkout root:
+ * exists for), so the dir must BE a checkout root:
  *   1. `git rev-parse --show-toplevel` succeeds → some repo owns the dir
  *      (a missing dir fails right here);
  *   2. `git rev-parse --show-prefix` is empty → the dir IS that repo's root
@@ -174,29 +208,44 @@ function readTargetWorkingDirMarker() {
  * Never throws; the { ok, reason } shape keeps a skip loud and specific.
  */
 function verifyTargetWorkingDir(workingDir) {
-    var probe = function (command) {
-        return cleanCommandOutput(cli_execute_command({
-            command: command,
-            workingDirectory: workingDir
-        }) || '').trim();
-    };
-    try {
-        var toplevel = probe('git rev-parse --show-toplevel');
-        if (!toplevel) {
-            return { ok: false, reason: 'git rev-parse --show-toplevel produced no output' };
-        }
-    } catch (e) {
-        return { ok: false, reason: 'git rev-parse --show-toplevel failed (' + String((e && e.message) || e).substring(0, 100) + ')' };
+    var toplevel = probeGitOutput('git rev-parse --show-toplevel', workingDir);
+    if (!toplevel) {
+        return { ok: false, reason: 'git rev-parse --show-toplevel failed or produced no output' };
     }
-    try {
-        var prefix = probe('git rev-parse --show-prefix');
-        if (prefix) {
-            return { ok: false, reason: 'git resolves it into the parent checkout at ' + toplevel + ' (show-prefix "' + prefix + '")' };
-        }
-    } catch (e) {
-        return { ok: false, reason: 'git rev-parse --show-prefix failed (' + String((e && e.message) || e).substring(0, 100) + ')' };
+    var prefix = probeGitOutput('git rev-parse --show-prefix', workingDir);
+    if (prefix) {
+        return { ok: false, reason: 'git resolves it into the parent checkout at ' + toplevel + ' (show-prefix "' + prefix + '")' };
     }
     return { ok: true, toplevel: toplevel };
+}
+
+/**
+ * gh-1619 rework (review: path containment, CWE-22 family): repo-root-ness is
+ * not enough — the marker value comes from operator-controlled config, so a
+ * misconfigured `workingDir` of '.', a `..`-escaping relative, or an absolute
+ * path to an unrelated checkout would otherwise be committed and PUSHED (with
+ * the runner's credentials) on every tick. The verified toplevel must be
+ * strictly inside the job checkout — never equal to it. Null when contained,
+ * the refusal reason otherwise; an unprovable containment anchor (no git repo
+ * at the job root) refuses too — fail safe.
+ */
+function orchestrationCheckoutGuardSkips(targetToplevel) {
+    var jobRoot = probeGitOutput('git rev-parse --show-toplevel', '.');
+    if (!jobRoot) {
+        return 'the job checkout root could not be determined — containment cannot be proven';
+    }
+    if (targetToplevel === jobRoot) {
+        return 'the marker resolves to the orchestration checkout itself (' + jobRoot + ')';
+    }
+    if (targetToplevel.indexOf('/../') !== -1 || targetToplevel.indexOf('../') === 0) {
+        // Real git canonicalizes --show-toplevel, so this input should be
+        // impossible — refuse it anyway (defense in depth, gh-1619 rework).
+        return 'the marker resolves through parent-path segments (' + targetToplevel + ')';
+    }
+    if (targetToplevel.indexOf(jobRoot + '/') !== 0) {
+        return 'the marker resolves outside the job checkout (' + targetToplevel + ' is not under ' + jobRoot + '/)';
+    }
+    return null;
 }
 
 /**
@@ -205,9 +254,13 @@ function verifyTargetWorkingDir(workingDir) {
  *      configs — unchanged);
  *   2. the .dmtools-target-workingdir marker (gh-1619): a dynamic-repo (or
  *      workingDir-configured) leg's pre-CLI setup selected a target checkout —
- *      checkpoint THAT checkout. If it cannot be verified, skip the Git
- *      checkpoint entirely: falling back to the job directory would commit and
- *      push the orchestration checkout (the exact gh-1619 bug);
+ *      checkpoint THAT checkout. If it cannot be verified (missing checkout,
+ *      parent-checkout subdir), is UNREADABLE (gh-1619 rework — absent and
+ *      unreadable are not the same state), or fails the containment guard
+ *      (gh-1619 rework — never the orchestration checkout itself, never
+ *      outside the job checkout), skip the Git checkpoint entirely: falling
+ *      back to the job directory would commit and push the orchestration
+ *      checkout (the exact gh-1619 bug);
  *   3. the job directory ('.') when NO marker exists — the intentional
  *      fallback for non-dynamic agents that actually work in this checkout. A
  *      missing config must never silently disable crash-safety commits (dev
@@ -220,15 +273,26 @@ function resolveTimerWorkingDir(customParams) {
     if (targetRepo.workingDir) {
         return { targetRepo: targetRepo, workingDir: targetRepo.workingDir, warned: false, skipReason: null };
     }
-    var markerDir = readTargetWorkingDirMarker();
-    if (markerDir) {
-        var check = verifyTargetWorkingDir(markerDir);
+    var marker = readTargetWorkingDirMarker();
+    if (marker.state === 'unreadable') {
+        var unreadableReason = '.dmtools-target-workingdir exists but cannot be read (' + marker.error + ') — skipping the Git checkpoint this tick instead of falling back to the job directory';
+        console.warn('⏱️ timer: ' + unreadableReason);
+        return { targetRepo: targetRepo, workingDir: null, warned: true, skipReason: unreadableReason };
+    }
+    if (marker.state === 'ok') {
+        var check = verifyTargetWorkingDir(marker.dir);
         if (!check.ok) {
-            var reason = 'dynamic target checkout "' + markerDir + '" could not be verified — skipping the Git checkpoint this tick (' + check.reason + ')';
+            var reason = 'dynamic target checkout "' + marker.dir + '" could not be verified — skipping the Git checkpoint this tick (' + check.reason + ')';
             console.warn('⏱️ timer: ' + reason);
             return { targetRepo: targetRepo, workingDir: null, warned: true, skipReason: reason };
         }
-        return { targetRepo: targetRepo, workingDir: markerDir, warned: false, skipReason: null };
+        var guard = orchestrationCheckoutGuardSkips(check.toplevel);
+        if (guard) {
+            var guardReason = 'dynamic target checkout "' + marker.dir + '" refused by the orchestration-checkout guard — skipping the Git checkpoint this tick (' + guard + ')';
+            console.warn('⏱️ timer: ' + guardReason);
+            return { targetRepo: targetRepo, workingDir: null, warned: true, skipReason: guardReason };
+        }
+        return { targetRepo: targetRepo, workingDir: marker.dir, warned: false, skipReason: null };
     }
     console.warn('⏱️ timer: targetRepository.workingDir not configured — falling back to the job directory');
     return { targetRepo: targetRepo, workingDir: '.', warned: true, skipReason: null };
@@ -617,6 +681,8 @@ if (typeof module !== 'undefined' && module.exports) {
         resolveTimerWorkingDir: resolveTimerWorkingDir,
         readTargetWorkingDirMarker: readTargetWorkingDirMarker,
         verifyTargetWorkingDir: verifyTargetWorkingDir,
+        probeGitOutput: probeGitOutput,
+        orchestrationCheckoutGuardSkips: orchestrationCheckoutGuardSkips,
         baseBranchGuardSkips: baseBranchGuardSkips,
         mergeInProgressSkips: mergeInProgressSkips,
         hasDirtyChanges: hasDirtyChanges,

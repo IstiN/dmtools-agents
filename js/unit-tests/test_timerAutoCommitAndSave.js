@@ -48,17 +48,33 @@ function timerConfigLoader(opts) {
 }
 
 /**
- * Default `file_read` mock for the gh-1619 dynamic-repo marker: by default the
- * marker is ABSENT (null) so tests stay hermetic — the real repo root carries a
- * live `.dmtools-target-workingdir` left by the leg's own pre-CLI setup, and
- * reading it here would couple unit tests to the runner's workspace state.
- * `opts.marker` opts a test into a marker file with that content.
+ * Default `file_read`/`file_exists` mocks for the gh-1619 dynamic-repo marker:
+ * by default the marker is ABSENT (null) so tests stay hermetic — the real repo
+ * root carries a live `.dmtools-target-workingdir` left by the leg's own
+ * pre-CLI setup, and reading it here would couple unit tests to the runner's
+ * workspace state.
+ * `opts.marker` opts a test into a marker file with that content;
+ * `opts.markerUnreadable` makes the marker PRESENT but unreadable (file_exists
+ * true, file_read throws) — the review-rework fail-safe case.
  */
 function markerFileReadMock(opts) {
     return function (args) {
         var p = String((args && args.path) || '');
-        if (p === '.dmtools-target-workingdir') return opts.marker || null;
+        if (p === '.dmtools-target-workingdir') {
+            if (opts.markerUnreadable) throw new Error('EACCES: permission denied, open');
+            return opts.marker || null;
+        }
         return null;
+    };
+}
+
+function markerFileExistsMock(opts) {
+    return function (args) {
+        var p = String((args && args.path) || '');
+        if (p === '.dmtools-target-workingdir') {
+            return !!(opts.marker !== undefined || opts.markerUnreadable);
+        }
+        return false;
     };
 }
 
@@ -66,6 +82,7 @@ function loadTimer(mocks, opts) {
     opts = opts || {};
     mocks = mocks || {};
     if (!mocks.file_read) mocks.file_read = markerFileReadMock(opts);
+    if (!mocks.file_exists) mocks.file_exists = markerFileExistsMock(opts);
     var uploadRawFileCalls = [];
     var releaseArtefactsMock = {
         buildTag: artefactBuildTag,
@@ -1498,11 +1515,11 @@ function isMutatingGitCall(call) {
         c.indexOf('git rm ') !== -1;
 }
 
-/** Handlers for a VALID dynamic target checkout that carries dirty changes. */
-function validDirtyTargetHandlers(targetDir) {
-    var handlers = {};
-    handlers[targetDir] = function (command) {
-        if (command === 'git rev-parse --show-toplevel') return '/job/' + targetDir;
+/** Full dirty-checkout git flow: probes + dirty status + add/commit/push accepted.
+ *  Used for a target checkout that WOULD be checkpointed if the guard let it. */
+function dirtyCheckoutHandlers(dir, toplevel) {
+    return function (command) {
+        if (command === 'git rev-parse --show-toplevel') return toplevel;
         if (command === 'git rev-parse --show-prefix') return '';
         if (command.indexOf('MERGE_HEAD') !== -1) throw new Error('exit 1 (no MERGE_HEAD)');
         if (command === 'git status --porcelain') return ' M src/app.js\n';
@@ -1511,6 +1528,19 @@ function validDirtyTargetHandlers(targetDir) {
         if (command.indexOf('git log -1 --no-merges') !== -1) return 'feat: ticket work';
         return '';
     };
+}
+
+/** Handlers for a VALID dynamic target checkout that carries dirty changes.
+ *  `.` answers the gh-1619-rework containment guard's job-root probe (and a
+ *  dirty status that must never be touched). */
+function validDirtyTargetHandlers(targetDir, toplevelOverride) {
+    var handlers = {};
+    handlers['.'] = function (command) {
+        if (command === 'git rev-parse --show-toplevel') return '/job';
+        if (command === 'git status --porcelain') return ' M orchestration-file.txt\n';
+        throw new Error('unexpected job-dir command: ' + command);
+    };
+    handlers[targetDir] = dirtyCheckoutHandlers(targetDir, toplevelOverride || ('/job/' + targetDir));
     return handlers;
 }
 
@@ -1536,8 +1566,11 @@ suite('timerAutoCommitAndSave — gh-1619 dynamic-repo checkpoint target', funct
                 'mutating git call must run in the dynamic target: ' + mutating[i].command);
         }
         var jobDirCalls = calls.filter(function (call) { return call.workingDirectory === '.'; });
-        assert.equal(jobDirCalls.length, 0,
-            'no git command at all may run in the orchestration checkout during a dynamic tick');
+        for (var j = 0; j < jobDirCalls.length; j++) {
+            assert.equal(jobDirCalls[j].command, 'git rev-parse --show-toplevel',
+                'the job dir may only be probed read-only for containment (got: ' + jobDirCalls[j].command + ')');
+        }
+        assert.ok(mutating.length > 0, 'the target checkpoint itself must have run');
     });
 
     test('missing target checkout with a dirty orchestration worktree: NO git add/commit/push anywhere', function() {
@@ -1680,6 +1713,98 @@ suite('timerAutoCommitAndSave — gh-1619 dynamic-repo checkpoint target', funct
         assert.equal(statusCalls.length, 1);
         assert.equal(statusCalls[0].workingDirectory, '/repo');
     });
+
+    test('gh-1619 rework: PRESENT but UNREADABLE marker skips the checkpoint — never the job-dir fallback', function() {
+        var calls = [];
+        var handlers = {
+            '.': function (command) {
+                if (command === 'git status --porcelain') return ' M orchestration-file.txt\n';
+                return '';
+            }
+        };
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, handlers)
+        }, { markerUnreadable: true }); // exists, but file_read throws (EACCES / transient FS)
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+        assert.equal(committed, false, 'an unreadable marker must skip, not fall back to the job dir');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0, 'the orchestration checkout must not be committed or pushed');
+        var jobDirCalls = calls.filter(function (call) { return call.workingDirectory === '.'; });
+        assert.equal(jobDirCalls.length, 0, 'the orchestration checkout must not even be probed');
+    });
+
+    test('gh-1619 rework: a marker pointing AT the orchestration checkout (".") is refused', function() {
+        var calls = [];
+        // The orchestration checkout itself: a repo root whose full flow answers
+        // everything — WITHOUT the fix the tick really commits and pushes here.
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, {
+                '.': dirtyCheckoutHandlers('.', '/job')
+            })
+        }, { marker: '.' });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+        assert.equal(committed, false, 'the marker must never re-enable checkpointing the orchestration checkout');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0, 'no WIP add/commit/push in the orchestration checkout');
+    });
+
+    test('gh-1619 rework: a marker escaping the job root (..) is refused', function() {
+        var calls = [];
+        // Canonical toplevel OUTSIDE the job root; the full flow would commit
+        // and push there if containment were not enforced.
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls,
+                validDirtyTargetHandlers('../sibling-checkout', '/srv/sibling-checkout'))
+        }, { marker: '../sibling-checkout' });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+        assert.equal(committed, false, 'a ..-escaping marker must not be checkpointed');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0, 'no add/commit/push outside the job checkout');
+    });
+
+    test('gh-1619 rework: an absolute marker outside the job root is refused', function() {
+        var calls = [];
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls,
+                validDirtyTargetHandlers('/opt/other-checkout', '/opt/other-checkout'))
+        }, { marker: '/opt/other-checkout' });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+        assert.equal(committed, false, 'an unrelated local checkout must not receive the WIP push');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0, 'no credential-bearing push to an arbitrary checkout');
+    });
+
+    test('gh-1619 rework: no job-root git repo — containment unprovable, skip (fail safe)', function() {
+        var calls = [];
+        var handlers = validDirtyTargetHandlers('dependencies/tgt', '/workspace/dependencies/tgt');
+        handlers['.'] = function (command) {
+            if (command === 'git rev-parse --show-toplevel') throw new Error('not a git repository');
+            if (command === 'git status --porcelain') return ' M orchestration-file.txt\n';
+            throw new Error('unexpected job-dir command: ' + command);
+        };
+        var m = loadTimer({
+            cli_execute_command: dirKeyedCliMock(calls, handlers)
+        }, { marker: 'dependencies/tgt' });
+
+        var committed = m.autoCommitAndPush({}, 'PROJ-1619', {
+            jobParams: { customParams: {}, metadata: { contextId: 'bug_development_dynamic_repo' } }
+        });
+        assert.equal(committed, false, 'containment cannot be proven against a repo-less job root');
+        var mutating = calls.filter(function (call) { return isMutatingGitCall(call); });
+        assert.equal(mutating.length, 0, 'no checkpoint without a provable containment anchor');
+    });
 });
 
 suite('timerAutoCommitAndSave — gh-1619 pure helpers (marker + verification)', function() {
@@ -1687,7 +1812,11 @@ suite('timerAutoCommitAndSave — gh-1619 pure helpers (marker + verification)',
     test('resolveTimerWorkingDir: dynamic marker → marker dir; invalid marker → null workingDir; no marker → job-dir fallback', function() {
         var valid = loadTimer({
             cli_execute_command: function (args) {
-                if (args.command === 'git rev-parse --show-toplevel') return '/job/dependencies/tgt';
+                if (args.command === 'git rev-parse --show-toplevel') {
+                    // gh-1619 rework: the target answers inside the job root,
+                    // the job root answers for the containment guard.
+                    return args.workingDirectory === '.' ? '/job' : '/job/dependencies/tgt';
+                }
                 if (args.command === 'git rev-parse --show-prefix') return '';
                 throw new Error('unexpected: ' + args.command);
             }
@@ -1712,15 +1841,60 @@ suite('timerAutoCommitAndSave — gh-1619 pure helpers (marker + verification)',
         assert.equal(fallback.skipReason, null);
     });
 
-    test('readTargetWorkingDirMarker: trimmed value; null on empty/whitespace/missing', function() {
+    test('resolveTimerWorkingDir: an unreadable-but-present marker takes the skip path (gh-1619 rework)', function() {
+        var unreadable = loadTimer({}, { markerUnreadable: true });
+        var res = unreadable.resolveTimerWorkingDir({});
+        assert.equal(res.workingDir, null, 'unreadable marker must not fall back to the job directory');
+        assert.equal(res.warned, true);
+        assert.ok(res.skipReason, 'the skip reason names the unreadable marker');
+        assert.ok(res.skipReason.indexOf('cannot be read') !== -1 || res.skipReason.indexOf('unreadable') !== -1,
+            'skip reason should say the marker was unreadable: ' + res.skipReason);
+    });
+
+    test('readTargetWorkingDirMarker: ok / absent (missing or blank) / unreadable states', function() {
         var present = loadTimer({}, { marker: '  dependencies/x  \n' });
-        assert.equal(present.readTargetWorkingDirMarker(), 'dependencies/x');
+        var ok = present.readTargetWorkingDirMarker();
+        assert.equal(ok.state, 'ok');
+        assert.equal(ok.dir, 'dependencies/x');
 
         var blank = loadTimer({}, { marker: '   \n' });
-        assert.equal(blank.readTargetWorkingDirMarker(), null);
+        assert.equal(blank.readTargetWorkingDirMarker().state, 'absent');
 
         var absent = loadTimer({});
-        assert.equal(absent.readTargetWorkingDirMarker(), null);
+        assert.equal(absent.readTargetWorkingDirMarker().state, 'absent');
+
+        var unreadable = loadTimer({}, { markerUnreadable: true });
+        var bad = unreadable.readTargetWorkingDirMarker();
+        assert.equal(bad.state, 'unreadable');
+        assert.ok(bad.error, 'the read error is carried for the skip reason');
+
+        // A failing file_exists probe must not read as "absent": treat as
+        // present and let the read decide (fail-safe, gh-1619 rework).
+        var existsBroken = loadTimer({
+            file_exists: function () { throw new Error('fs hiccup'); }
+        }, { marker: 'dependencies/y' });
+        assert.equal(existsBroken.readTargetWorkingDirMarker().state, 'ok',
+            'file_exists failure falls through to the read, which succeeds here');
+    });
+
+    test('orchestrationCheckoutGuardSkips: inside passes; equal and outside refuse; unanchored fails safe', function() {
+        var anchored = loadTimer({
+            cli_execute_command: function (args) {
+                if (args.workingDirectory === '.' && args.command === 'git rev-parse --show-toplevel') return '/job';
+                throw new Error('unexpected: ' + args.command);
+            }
+        });
+        assert.equal(anchored.orchestrationCheckoutGuardSkips('/job/dependencies/tgt'), null);
+        assert.ok(anchored.orchestrationCheckoutGuardSkips('/job'), 'equal to the orchestration checkout is refused');
+        assert.ok(anchored.orchestrationCheckoutGuardSkips('/srv/elsewhere'), 'outside the job checkout is refused');
+        assert.ok(anchored.orchestrationCheckoutGuardSkips('/job/../elsewhere'),
+            'a textual prefix game must not pass containment');
+
+        var unanchored = loadTimer({
+            cli_execute_command: function () { throw new Error('not a git repository'); }
+        });
+        assert.ok(unanchored.orchestrationCheckoutGuardSkips('/workspace/dependencies/tgt'),
+            'no job-root repo → containment unprovable → refuse');
     });
 
     test('verifyTargetWorkingDir: repo root passes; failed probe fails; non-empty show-prefix fails', function() {
