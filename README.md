@@ -1014,6 +1014,11 @@ module.exports = {
             READY_FOR_DEVELOPMENT: 'Ready For Development',
             IN_DEVELOPMENT: 'In Development',
             DONE: 'Done',
+            // A stage that has no Jira status of its own: a status PLUS a label.
+            // Code moves the ticket to `status`, sets `label` (default stage_<key>) and
+            // drops the other stage labels. SM queries and state checks use both.
+            // A plain key that shares the status means "the status without sibling labels".
+            PO_REVIEW: { status: 'Definition', label: 'stage_po_review' },
             // ... see config.js for all default status keys
         },
 

@@ -1022,3 +1022,52 @@ suite('createQuestionsAndAssignForReview — extracted question helpers (gh-1191
         assert.contains(message, 'BICE-1');
     });
 });
+
+suite('createQuestionsAndAssignForReview — postQuestionsSummary', function () {
+    function run(customParams) {
+        var loaded = loadCreateQuestionsModule({
+            'outputs/questions.json': JSON.stringify([
+                { summary: 'Clarify X', description: 'outputs/questions/question-1.md' },
+                { summary: 'Clarify Y', description: 'outputs/questions/question-2.md' }
+            ]),
+            'outputs/questions/question-1.md': '*Question*: X?\n\n*Recommended Decision*: Use A, as the code does today.',
+            'outputs/questions/question-2.md': '*Question*: Y?'
+        });
+        loaded.mod.action({
+            ticket: { key: 'BICE-829' },
+            metadata: { contextId: 'story_questions' },
+            jobParams: { customParams: customParams }
+        });
+        return loaded;
+    }
+
+    test('off by default: no summary comment', function () {
+        assert.equal(run({}).comments.filter(function (c) { return /recommended answers/.test(c.comment); }).length, 0);
+    });
+
+    test('on via jobParamPatches in the project config', function () {
+        var loaded = loadCreateQuestionsModule({
+            'outputs/questions.json': JSON.stringify([{ summary: 'Clarify X', description: 'outputs/questions/question-1.md' }]),
+            'outputs/questions/question-1.md': '*Recommended Decision*: Use A.'
+        }, null, {
+            './configLoader.js': Object.assign({}, configLoaderModule, {
+                loadProjectConfig: function () {
+                    return Object.assign({}, configLoaderModule.loadProjectConfig({}), {
+                        jobParamPatches: { story_questions: { customParams: { postQuestionsSummary: true } } }
+                    });
+                }
+            })
+        });
+        loaded.mod.action({ ticket: { key: 'BICE-829' }, metadata: { contextId: 'story_questions' }, jobParams: { customParams: {} } });
+        assert.equal(loaded.comments.filter(function (c) { return /recommended answers/.test(c.comment); }).length, 1);
+    });
+
+    test('on: one parent comment lists each question with its key and recommended decision', function () {
+        var summary = run({ postQuestionsSummary: true }).comments.filter(function (c) { return /recommended answers/.test(c.comment); });
+        assert.equal(summary.length, 1);
+        assert.equal(summary[0].key, 'BICE-829');
+        assert.contains(summary[0].comment, '*1. BICE-901: [Q] Clarify X*');
+        assert.contains(summary[0].comment, 'Recommended: Use A, as the code does today.');
+        assert.contains(summary[0].comment, 'No recommendation found');
+    });
+});

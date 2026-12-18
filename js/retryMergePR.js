@@ -152,7 +152,7 @@ function escalateToInRework(opts) {
     removeApprovedLabels(opts.scm, opts.prNumber, opts.ticketKey);
     releaseLock(opts.ticketKey, opts.customParams);
     getTracker().postComment(opts.ticketKey, opts.commentBody);
-    getTracker().moveToStatus(opts.ticketKey, opts.config.jira.statuses.IN_REWORK);
+    getTracker().moveToStatus(opts.ticketKey, opts.config.jira.statuses.IN_REWORK, 'IN_REWORK');
     console.log('✅ Ticket moved to In Rework (' + opts.reason + ')');
     triggerAutoStartRework(opts.ticketKey, opts.customParams, opts.config, opts.scm, opts.ticket);
 }

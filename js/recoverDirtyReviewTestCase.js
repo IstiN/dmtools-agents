@@ -190,7 +190,7 @@ function action(params) {
 
     console.log('PR #' + pr.number + ' is dirty — moving ticket to In Rework for conflict resolution');
     try {
-        tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK);
+        tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
         console.log('Moved', ticketKey, 'to In Rework');
     } catch (e) {
         console.error('Failed to move to In Rework:', e);
