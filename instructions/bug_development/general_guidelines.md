@@ -9,11 +9,12 @@ flowchart TD
     PREV --> RCA_RET["Write/Update RCA explaining why previous fix failed — see output_rules.md for rca.md format"]
     RETURNED -->|No| RCA_FRESH["Write fresh RCA from ticket description and linked_tests.md"]
     RCA_RET --> REPRO
-    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug. Run it — it MUST FAIL for the expected reason (a build error, zero tests run, or an infra failure is not RED)"]
-    REPRO --> EXISTS{Test fails?}
-    EXISTS -->|No| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
+    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug<br/>— BEFORE running, note the failure the RCA predicts (site + reason) (record it in the RCA)<br/>— RED = the test fails exactly that way; any other failure is NOT RED (build error, zero tests run, infra failure, or a failure at a different site than predicted)<br/>— a compile/reference error naming the missing production symbol IS the predicted first failure for a new site; once the site exists, any build error (including one caused by your own test) is NOT RED<br/>— re-check only against the reported behavior as written — never rewrite the prediction to match what your test happened to do"]
+    REPRO --> EXISTS{"Test fails exactly as predicted?"}
+    EXISTS -->|Green — no failure| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
     ALREADY --> END_FIXED([End — bug already fixed])
-    EXISTS -->|Yes| BLOCKED{Fix requires external decision, secrets, or infra changes?}
+    EXISTS -->|Fails, not as predicted| REPRO
+    EXISTS -->|RED — fails as predicted| BLOCKED{Fix requires external decision, secrets, or infra changes?}
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
@@ -21,8 +22,9 @@ flowchart TD
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY
-    PASS -->|Yes| BROAD["Run the FULL test suite ONCE, before finishing — no regressions allowed"]
-    BROAD --> POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    PASS -->|Yes| BROAD["Run the FULL test suite (the repo's configured full test run) before finishing — no regressions allowed<br/>a run counts only on the final revision: any change after it requires a re-run<br/>— the run must complete and pass: fix failures your change caused, then re-run; report failures you did not cause"]
+    BROAD -->|Passes, or only failures you did not cause (report them)| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    BROAD -->|Failures your change may have caused| FIX
     POSTCHECK -->|Gaps found| CONCERNS["Write outputs/concerns.md:<br/>what is missing + what is needed to make it work"]
     CONCERNS --> GITSTATUS["Run git status and review every new/modified file"]
     POSTCHECK -->|Self-sufficient| GITSTATUS["Run git status and review every new/modified file"]
