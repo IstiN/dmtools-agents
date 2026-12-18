@@ -9,7 +9,7 @@ flowchart TD
     PREV --> RCA_RET["Write/Update RCA explaining why previous fix failed — see output_rules.md for rca.md format"]
     RETURNED -->|No| RCA_FRESH["Write fresh RCA from ticket description and linked_tests.md"]
     RCA_RET --> REPRO
-    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug<br/>— BEFORE running, note the failure the RCA predicts (site + reason) (record it in the RCA)<br/>— RED = the test fails exactly that way; any other failure is NOT RED (build error, zero tests run, infra failure, or a failure at a different site than predicted)<br/>— a compile/reference error naming the missing production symbol IS the predicted first failure for a new site; once the site exists, any build error (including one caused by your own test) is NOT RED<br/>— re-check only against the reported behavior as written — never rewrite the prediction to match what your test happened to do"]
+    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug<br/>— RED = it fails exactly as the pre-recorded prediction"]
     REPRO --> EXISTS{"Test fails exactly as predicted?"}
     EXISTS -->|Green — no failure| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
     ALREADY --> END_FIXED([End — bug already fixed])
@@ -18,11 +18,11 @@ flowchart TD
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
-    FIX --> VERIFY["Run the reproducing test (must PASS), plus any tests you already know cover the changed code"]
+    FIX --> VERIFY["Run the reproducing test, plus tests you already know cover the change"]
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY
-    PASS -->|Yes| BROAD["Run the FULL test suite (the repo's configured full test run) before finishing — no regressions allowed<br/>a run counts only on the final revision: any change after it requires a re-run<br/>— the run must complete and pass: fix failures your change caused, then re-run; report failures you did not cause"]
+    PASS -->|Yes| BROAD["Run the FULL test suite before finishing<br/>a run counts only on the final revision"]
     BROAD -->|Passes, or only failures you did not cause (report them)| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
     BROAD -->|Failures your change may have caused| FIX
     POSTCHECK -->|Gaps found| CONCERNS["Write outputs/concerns.md:<br/>what is missing + what is needed to make it work"]
@@ -34,6 +34,22 @@ flowchart TD
     IGNORE --> SUMMARY
     SUMMARY --> END([End — post-processing handles git/PR])
 ```
+
+## RED quality
+
+- Before running, record the predicted failure in the RCA: the site and the reason.
+- RED means the test fails exactly as predicted.
+- Everything else is not RED: a green test, a build error, zero tests run, an infrastructure failure, or a failure at a different site than predicted.
+- Bootstrap for compiled languages: a compile or reference error naming the missing production symbol is the predicted first failure on a new site. Once the site exists, any build error (including one caused by your own test) is not RED.
+- If the test fails any other way, rework the test or re-check the RCA and run again before any production code.
+- Re-check only against the reported behavior as written. Never rewrite the prediction to match what your test happened to do.
+
+## Full suite
+
+- While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
+- Run the full test suite (the repo's configured full test run) once, before finishing. It is not part of the iteration loop.
+- A run counts only on the final revision: any change after it requires a re-run.
+- The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.
 
 ## Returning from test-automation failure
 

@@ -9,7 +9,7 @@ flowchart TD
     ANALYZE --> ARCH["Understand existing codebase patterns, architecture, and test structure"]
     ARCH --> PRINCIPLES["Apply OOP principles: SRP, OCP, DI, Encapsulation, Composition over inheritance"]
     PRINCIPLES --> TDD["Follow TDD approach — see the TDD approach section included later in this prompt"]
-    TDD --> TEST_LOC["Write TDD tests in the repository's existing test tree matching the defect boundary — unit-test tree by default<br/>— a higher-level existing tree only when unit mocks cannot reproduce the defect<br/>— discover the path from build/test config and nearby tests — see the TDD test directory rules<br/>— NEVER in testing/ (owned by test-automation agents)"]
+    TDD --> TEST_LOC["Write TDD tests in the repository's existing test tree matching the defect boundary — see the TDD test directory rules<br/>— NEVER in testing/ (owned by test-automation agents)"]
     TEST_LOC --> IMPLEMENT["Implement source code and unit tests following existing patterns"]
     IMPLEMENT --> DOCS["Update documentation ONLY if ticket explicitly requires it"]
     DOCS --> RUN["Run all unit tests — MUST pass before finishing"]
