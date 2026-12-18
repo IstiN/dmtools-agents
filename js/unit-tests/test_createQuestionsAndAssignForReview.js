@@ -22,7 +22,12 @@ function makeOutputFiles(fileReadImpl) {
     });
 }
 
-function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides) {
+// The recommended-answer gate is covered in its own suite below. Other suites test unrelated
+// behavior with minimal fixtures, so they load the module with the gate switched off.
+var questionRecommendation = loadModule('js/common/questionRecommendation.js');
+var gateOff = { './common/questionRecommendation.js': { extract: questionRecommendation.extract, assertAll: function () { } } };
+
+function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides, gateOn) {
     var comments = [];
     var labels = [];
     var moves = [];
@@ -72,6 +77,7 @@ function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides) {
         './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
         './common/trackers.js': d2Trackers(globals)
     };
+    requireMap['./common/questionRecommendation.js'] = gateOn ? questionRecommendation : gateOff['./common/questionRecommendation.js'];
     Object.assign(requireMap, requireOverrides || {});
 
     var mod = loadModule(
@@ -1073,6 +1079,57 @@ suite('createQuestionsAndAssignForReview — postQuestionsSummary', function () 
     });
 });
 
+suite('createQuestionsAndAssignForReview — recommended answer is mandatory', function () {
+    function run(files) {
+        var loaded = loadCreateQuestionsModule(files, null, null, true);
+        var error = null;
+        try {
+            loaded.mod.action({ ticket: { key: 'BICE-829' }, metadata: { contextId: 'story_questions' }, jobParams: { customParams: {} } });
+        } catch (e) {
+            error = e;
+        }
+        return { loaded: loaded, error: error };
+    }
+    function one(body) {
+        var files = { 'outputs/questions.json': JSON.stringify([{ summary: 'Clarify X', description: 'outputs/questions/question-1.md' }]) };
+        if (body !== null) files['outputs/questions/question-1.md'] = body;
+        return files;
+    }
+
+    test('missing recommendation fails the job before any Jira write', function () {
+        var r = run({
+            'outputs/questions.json': JSON.stringify([
+                { summary: 'Clarify X', description: 'outputs/questions/question-1.md' },
+                { summary: 'Clarify Y', description: 'outputs/questions/question-2.md' }
+            ]),
+            'outputs/questions/question-1.md': '*Question*: X?\n\n*Recommended Answer*: Use A.',
+            'outputs/questions/question-2.md': '*Question*: Y?'
+        });
+        assert.ok(r.error);
+        assert.contains(String(r.error.message), '2. Clarify Y');
+        assert.equal(r.loaded.createdTickets.length, 0);
+        assert.equal(r.loaded.comments.length, 0);
+    });
+
+    test('an empty recommendation section counts as missing', function () {
+        assert.ok(run(one('*Question*: X?\n\n*Recommended Answer*:   ')).error);
+    });
+
+    test('a missing description file counts as missing', function () {
+        assert.ok(run(one(null)).error);
+    });
+
+    test('a recommended answer passes', function () {
+        var r = run(one('*Question*: X?\n\n*Recommended Answer*: Use A.'));
+        assert.equal(r.error, null);
+        assert.equal(r.loaded.createdTickets.length, 1);
+    });
+
+    test('legacy "Recommended Decision" label still counts', function () {
+        assert.equal(run(one('*Question*: X?\n\n*Recommended Decision*: Use A.')).error, null);
+    });
+});
+
 suite('createQuestionsAndAssignForReview — questions as comment (jira.questionsMode)', function () {
     var files = {
         'outputs/questions.json': JSON.stringify([
@@ -1101,5 +1158,14 @@ suite('createQuestionsAndAssignForReview — questions as comment (jira.question
         assert.contains(posted[0].comment, '[Q] Clarify X');
         assert.contains(posted[0].comment, 'Use B.');
         assert.contains(posted[0].comment, 'questions_answered');
+    });
+});
+
+suite('questionRecommendation — extract', function () {
+    test('reads Answer and legacy Decision labels, Jira and markdown bold', function () {
+        assert.equal(questionRecommendation.extract('*Recommended Answer*: Use A.'), 'Use A.');
+        assert.equal(questionRecommendation.extract('**Recommended Decision**: Use B.'), 'Use B.');
+        assert.equal(questionRecommendation.extract('no section'), '');
+        assert.equal(questionRecommendation.extract(null), '');
     });
 });

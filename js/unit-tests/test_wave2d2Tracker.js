@@ -229,6 +229,7 @@ suite('wave2d2 ado — createQuestionsAndAssignForReview', function() {
             './common/tokenUsageComment.js': { postTokenUsageComments: function() {}, postTokenUsageSafely: function() {} },
             './common/outputFiles.js': outputFiles,
             './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
+            './common/questionRecommendation.js': loadModule('js/common/questionRecommendation.js'),
             './common/trackers.js': w2Trackers(rec.mocks)
         }), Object.assign({ file_read: function() { return null; } }, rec.mocks));
         var r = mod.action({ ticket: { key: '829' }, metadata: { contextId: 'story_questions' }, initiator: 'a@b.c', jobParams: W2_ADO });
