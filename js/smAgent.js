@@ -373,14 +373,21 @@ function buildRuleProcessorDeps(effectiveConfig) {
     });
 }
 
+// jobParams.ticketKey: run only the rules that query Jira, each narrowed to that one ticket.
+function interpolateRuleJql(rule, effectiveConfig, provider) {
+    var jql = configLoader.interpolateJql(configLoader.selectRuleQuery(rule, provider), effectiveConfig, provider);
+    return configLoader.scopeJqlToTicket(jql, RUN_JOB_PARAMS && RUN_JOB_PARAMS.ticketKey);
+}
+
 function processRule(rule, globalRepoInfo, ruleIndex, workflowBudget) {
+    if (RUN_JOB_PARAMS && RUN_JOB_PARAMS.ticketKey && rule.source && rule.source !== 'jira') rule = Object.assign({}, rule, { enabled: false });
     var effectiveConfig = loadRuleConfig(rule, projectConfig);
     var ruleTrackerProvider = smTracker(effectiveConfig).provider();
     if (rule.localExecution) {
-        var localJql = configLoader.interpolateJql(configLoader.selectRuleQuery(rule, ruleTrackerProvider), effectiveConfig, ruleTrackerProvider);
+        var localJql = interpolateRuleJql(rule, effectiveConfig, ruleTrackerProvider);
         return localAndStateRunnerModule.processRuleLocally(buildLocalAndStateDeps(effectiveConfig), rule, globalRepoInfo, ruleIndex, effectiveConfig, localJql);
     }
-    var interpolatedJql = configLoader.interpolateJql(configLoader.selectRuleQuery(rule, ruleTrackerProvider), effectiveConfig, ruleTrackerProvider);
+    var interpolatedJql = interpolateRuleJql(rule, effectiveConfig, ruleTrackerProvider);
     var rpDeps = buildRuleProcessorDeps(effectiveConfig);
     var early = ruleProcessorModule.checkProcessRuleEarlyExit(rpDeps, rule, ruleIndex, workflowBudget, !rule.localTeammate && !rule.localAction);
     if (early) return early;

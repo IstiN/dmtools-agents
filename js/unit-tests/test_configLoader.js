@@ -1688,8 +1688,10 @@ suite('smAgent builds every rule query through selectRuleQuery (agents#855)', fu
     test('both rule processors pick the per-tracker query and pass the provider to interpolateJql', function() {
         var src = file_read({ path: 'js/smAgent.js' });
         // Whitespace-insensitive: the coverage job reads an nyc-instrumented copy.
-        var uses = src.replace(/\s+/g, '').split('configLoader.selectRuleQuery(rule,ruleTrackerProvider)').length - 1;
-        assert.equal(uses, 2, 'expected the local and the dispatch rule processor to use selectRuleQuery');
+        var flat = src.replace(/\s+/g, '');
+        assert.equal(flat.split('configLoader.selectRuleQuery(rule,provider)').length - 1, 1, 'interpolateRuleJql must use selectRuleQuery');
+        assert.equal(flat.split('interpolateRuleJql(rule,effectiveConfig,ruleTrackerProvider)').length - 1, 2,
+            'expected the local and the dispatch rule processor to build the query through interpolateRuleJql');
         assert.equal(src.indexOf('configLoader.interpolateJql(rule.jql, effectiveConfig)'), -1,
             'a rule processor still interpolates rule.jql directly and would ignore jqlByTracker/{stage.*}');
     });
@@ -2545,5 +2547,20 @@ suite('configLoader — status + label stage mapping', function() {
         var plain = { jira: { statuses: configModule.STATUSES } };
         assert.equal(configLoaderModule.interpolateJql("status in ('{status.IN_REVIEW:In Review}')", plain, 'jira'),
             "status in ('In Review')");
+    });
+});
+
+suite('scopeJqlToTicket (SM jobParams.ticketKey)', function() {
+    var scope = configLoaderModule.scopeJqlToTicket;
+
+    test('narrows the query to one key and keeps ORDER BY last', function() {
+        assert.equal(scope("project = P AND status = 'Open'", 'P-1'), "(project = P AND status = 'Open') AND key = 'P-1'");
+        assert.equal(scope('project = P ORDER BY updated ASC', 'P-1'), "(project = P) AND key = 'P-1' ORDER BY updated ASC");
+    });
+
+    test('no key leaves the query alone; a non-key value throws', function() {
+        assert.equal(scope('project = P', ''), 'project = P');
+        assert.equal(scope('project = P', undefined), 'project = P');
+        assert.throws(function() { scope('project = P', "P-1' OR 1=1"); });
     });
 });
