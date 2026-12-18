@@ -1113,6 +1113,18 @@ function selectRuleQuery(rule, trackerProvider) {
 }
 
 /**
+ * Narrow a JQL query to one ticket (SM jobParams.ticketKey). Keeps a trailing ORDER BY outside the
+ * parentheses, and rejects keys that are not a plain Jira key so the value cannot alter the query.
+ */
+function scopeJqlToTicket(jql, ticketKey) {
+    var key = String(ticketKey == null ? '' : ticketKey).trim();
+    if (!key) return jql;
+    if (!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key)) throw new Error('Invalid ticketKey: ' + key);
+    var parts = String(jql).split(/\s+(?=ORDER\s+BY\s)/i);
+    return '(' + parts[0] + ") AND key = '" + key + "'" + (parts[1] ? ' ' + parts[1] : '');
+}
+
+/**
  * Interpolate JQL template placeholders using config.
  * Replaces {jiraProject}, {parentTicket}, {status.KEY[:Literal]} (see interpolateStatusPlaceholders) and
  * {stage.KEY[:Literal]} (see interpolateStagePlaceholders; needs trackerProvider for the ADO syntax).
@@ -1475,6 +1487,7 @@ module.exports = {
     applyFullReplaceSections: applyFullReplaceSections,
     formatTemplate: formatTemplate,
     interpolateJql: interpolateJql,
+    scopeJqlToTicket: scopeJqlToTicket,
     interpolateStatusPlaceholders: interpolateStatusPlaceholders,
     interpolateStagePlaceholders: interpolateStagePlaceholders,
     selectRuleQuery: selectRuleQuery,
