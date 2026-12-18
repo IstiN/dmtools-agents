@@ -554,7 +554,7 @@ function findPrForRework(prAnchor, scm, config, ticketKey) {
 function moveTicketToReworkStatus(config, tracker, ticketKey, statuses, prAnchor) {
     if (config.jira && config.jira.markReworkInDevelopment && !prAnchor) {
         try {
-            tracker.moveToStatus(ticketKey, statuses.IN_REWORK);
+            tracker.moveToStatus(ticketKey, statuses.IN_REWORK, 'IN_REWORK');
             console.log('Moved ' + ticketKey + ' to ' + statuses.IN_REWORK);
         } catch (e) {
             // Log the error CONTENT — the host console renders a raw Error

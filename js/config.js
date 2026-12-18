@@ -178,6 +178,7 @@ function _copyStringEntries(base, source) {
     for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
         if (typeof source[k] === 'string') base[k] = source[k];
+        else if (isStageEntry(source[k])) base[k] = source[k].status;
     }
     return base;
 }
@@ -230,6 +231,52 @@ const DEFAULT_FORMATS = {
 function stageLabel(stageKey) {
     return 'stage_' + String(stageKey == null ? '' : stageKey)
         .toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '');
+}
+
+/**
+ * `jira.statuses.KEY` is a status name, or `{ status, label }` when the stage is a status PLUS a label
+ * (e.g. PO_REVIEW: { status: 'Definition', label: 'stage_po_review' }). The label is optional and
+ * defaults to stageLabel(KEY). Use it when the tracker has no status of its own for the stage.
+ */
+function isStageEntry(value) {
+    return !!value && typeof value === 'object' && typeof value.status === 'string';
+}
+
+/**
+ * Splits a raw statuses map into the plain status-name map every caller reads and a stageMap
+ * (KEY -> { status, label }) for the status+label entries. Other values (provider sub-maps) pass through.
+ */
+function splitStageEntries(raw) {
+    var statuses = {};
+    var stageMap = {};
+    Object.keys(raw || {}).forEach(function(key) {
+        var value = raw[key];
+        if (!isStageEntry(value)) {
+            statuses[key] = value;
+            return;
+        }
+        statuses[key] = value.status;
+        stageMap[key] = { status: value.status, label: value.label || stageLabel(key) };
+    });
+    return { statuses: statuses, stageMap: stageMap };
+}
+
+/**
+ * Where a stage sits inside its Jira status: the `label` that marks it (null when the stage has none)
+ * and the `excluded` labels of the other stages that share the status. A stage without a label is "the
+ * status without any sibling stage label".
+ */
+function stageScope(stageMap, key, statusName) {
+    stageMap = stageMap || {};
+    if (stageMap[key]) return { label: stageMap[key].label, excluded: [] };
+    var target = String(statusName || '').trim().toLowerCase();
+    var excluded = [];
+    Object.keys(stageMap).forEach(function(k) {
+        if (String(stageMap[k].status).trim().toLowerCase() === target && excluded.indexOf(stageMap[k].label) === -1) {
+            excluded.push(stageMap[k].label);
+        }
+    });
+    return { label: null, excluded: excluded };
 }
 
 // ── Rework-round cap helpers (Jira autoStartRework & GitHub machineSm) ──────
@@ -342,6 +389,9 @@ function triggerCappedAutoRework(opts) {
 
 module.exports = {
     stageLabel,
+    isStageEntry,
+    splitStageEntries,
+    stageScope,
     DEFAULT_MAX_AUTO_REWORK_ROUNDS,
     NEEDS_HUMAN_LABEL,
     countReworkRounds,

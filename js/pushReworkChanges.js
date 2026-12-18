@@ -1837,7 +1837,7 @@ function handleFailedReworkCli(tracker, ticketKey, branchName, customParams, sta
         console.warn('Failed to post failed-rework comment:', e.message || e);
     }
     try {
-        tracker.moveToStatus(ticketKey, statuses.IN_REWORK);
+        tracker.moveToStatus(ticketKey, statuses.IN_REWORK, 'IN_REWORK');
         console.log('✅ Moved', ticketKey, 'back to', statuses.IN_REWORK, 'for retry');
     } catch (e) {
         console.warn('Failed to move ticket back to ' + statuses.IN_REWORK + ':', e.message || e);
@@ -1907,7 +1907,7 @@ function handleInterruptedRework(tracker, ticketKey, branchName, customParams, s
         console.warn('Failed to post interrupted rework comment:', e.message || e);
     }
     try {
-        tracker.moveToStatus(ticketKey, statuses.IN_REWORK);
+        tracker.moveToStatus(ticketKey, statuses.IN_REWORK, 'IN_REWORK');
         console.log('✅ Moved', ticketKey, 'back to', statuses.IN_REWORK, 'for retry');
     } catch (e) {
         console.warn('Failed to move ticket back to ' + statuses.IN_REWORK + ':', e.message || e);
@@ -2375,7 +2375,7 @@ function wipLabelOf(actualParams) {
 function finalizeTicketState(tracker, ticketKey, statuses, actualParams, customParams, scm, pr) {
     var linked = isPrAnchoredKey(ticketKey) && resolveLinkedIssueKeyForPr(pr);
     [ticketKey].concat(linked ? [linked] : []).forEach(function (k) {
-        try { tracker.moveToStatus(k, statuses.IN_REVIEW); console.log('✅ Moved', k, 'to', statuses.IN_REVIEW); }
+        try { tracker.moveToStatus(k, statuses.IN_REVIEW, 'IN_REVIEW'); console.log('✅ Moved', k, 'to', statuses.IN_REVIEW); }
         catch (statusError) { console.warn('Failed to move ticket to In Review:', statusError); }
     });
 

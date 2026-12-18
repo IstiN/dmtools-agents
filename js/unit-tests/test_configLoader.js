@@ -2491,3 +2491,59 @@ suite('configLoader.resolveJiraBaseUrl and formatJiraTicketLink (gh-1266)', func
 
 });
 
+
+// ── status + label stages: jira.statuses.KEY = { status, label } ─────────────────────────────
+
+suite('configLoader — status + label stage mapping', function() {
+
+    var raw = {
+        jira: {
+            project: 'PRJ',
+            useConfiguredStatusesInQueries: true,
+            statuses: {
+                BACKLOG: 'Definition',
+                TODO: 'Definition',
+                BA_ANALYSIS: { status: 'Definition', label: 'stage_ba_analysis' },
+                IN_DEVELOPMENT: 'In Progress',
+                IN_REVIEW: { status: 'In Progress' },
+                DONE: 'Resolved'
+            }
+        }
+    };
+    var merged = configLoaderModule.mergeProjectConfig({ jira: { statuses: configModule.STATUSES } }, raw);
+    var jql = function(q) { return configLoaderModule.interpolateJql(q, merged, 'jira'); };
+
+    test('mergeProjectConfig splits entries: plain status names stay readable, labels go to jira.stageMap', function() {
+        assert.equal(merged.jira.statuses.BA_ANALYSIS, 'Definition');
+        assert.equal(merged.jira.statuses.IN_REVIEW, 'In Progress');
+        assert.deepEqual(merged.jira.stageMap.BA_ANALYSIS, { status: 'Definition', label: 'stage_ba_analysis' });
+        assert.deepEqual(merged.jira.stageMap.IN_REVIEW, { status: 'In Progress', label: 'stage_in_review' });
+    });
+
+    test('a labelled stage in a status list becomes status AND label', function() {
+        assert.equal(jql("status in ('{status.BA_ANALYSIS:BA Analysis}')"),
+            "(status in ('Definition') AND labels = 'stage_ba_analysis')");
+    });
+
+    test('a plain stage sharing its status excludes the sibling labels, lists are OR-ed and de-duplicated', function() {
+        assert.equal(jql("status in ('{status.BACKLOG:Backlog}', '{status.TODO:To Do}')"),
+            "(status in ('Definition') AND (labels is EMPTY OR labels NOT IN ('stage_ba_analysis')))");
+        assert.equal(jql("status in ('{status.IN_DEVELOPMENT:x}', '{status.IN_REVIEW:y}', 'Open')"),
+            "(status in ('Open') OR (status in ('In Progress') AND (labels is EMPTY OR labels NOT IN ('stage_in_review'))) OR (status in ('In Progress') AND labels = 'stage_in_review'))");
+    });
+
+    test('not in negates the whole clause; a stage with its own status is left untouched', function() {
+        assert.equal(jql("status not in ('{status.IN_REVIEW}')"), "NOT (status in ('In Progress') AND labels = 'stage_in_review')");
+        assert.equal(jql("status not in ({status.DONE:Done})"), 'status not in (Resolved)');
+    });
+
+    test('{stage.KEY} uses the mapped status and label whatever the literal and stageFallback', function() {
+        assert.equal(jql('{stage.BA_ANALYSIS:BA Analysis}'), "(status in ('Definition') AND labels = 'stage_ba_analysis')");
+    });
+
+    test('without a stage map the queries are unchanged', function() {
+        var plain = { jira: { statuses: configModule.STATUSES } };
+        assert.equal(configLoaderModule.interpolateJql("status in ('{status.IN_REVIEW:In Review}')", plain, 'jira'),
+            "status in ('In Review')");
+    });
+});
