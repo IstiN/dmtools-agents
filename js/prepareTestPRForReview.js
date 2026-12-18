@@ -122,7 +122,7 @@ function ensureReviewPrExists(scm, ticketKey, config, jiraConfig, issueType) {
         const err = 'No test PR and no remote branch found for test/' + ticketKey + '. Ticket needs re-automation.';
         try {
             getTracker().postComment(ticketKey, 'h3. ⚠️ Test PR Review Setup Failed\n\n' + err + '\n\n_Moving to In Rework so it can be re-automated._');
-            getTracker().moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK);
+            getTracker().moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
         } catch (e) {}
         return { result: false };
     }

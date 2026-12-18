@@ -28,6 +28,7 @@ function loadFetchQuestionsToInput() {
                 }),
                 {}
             ),
+            './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
             './fetchParentContextToInput.js': { action: function() {} }
         }),
         {}
@@ -205,6 +206,7 @@ function loadFetchQuestionsWithMocks(options) {
     };
     var projectConfig = {
         jira: {
+            questionsMode: options.questionsMode,
             questions: {
                 fetchJql: options.fetchJql !== undefined ? options.fetchJql : QUESTIONS_JQL,
                 answerField: options.answerField !== undefined ? options.answerField : 'Answer'
@@ -229,6 +231,7 @@ function loadFetchQuestionsWithMocks(options) {
                 loadProjectConfig: function () { return projectConfig; }
             },
             './common/trackers.js': trackersModule,
+            './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
             './fetchParentContextToInput.js': parentContextMock
         }),
         options.globals || {}
@@ -946,4 +949,31 @@ suite('fetchQuestionsToInput.extractLatestCommentAnswer — newest-by-created (g
         assert.equal(payload.questions[0].answer, 'Option B is incorrect, use option C');
     });
 
+});
+
+suite('fetchQuestionsToInput — questions as comment', function () {
+    test('writes the questions comment with the human replies as the answer', function () {
+        var written = {};
+        var loaded = loadFetchQuestionsWithMocks({
+            globals: {
+                file_write: function (path, content) { written[path] = content; },
+                jira_get_comments: function () {
+                    return { comments: [
+                        { body: 'h3. Open questions and recommended answers\n\nh4. 1. [Q] X', created: '2026-01-01T10:00:00.000+0000' },
+                        { body: 'Go with B.', created: '2026-01-01T11:00:00.000+0000' },
+                        { body: '[story_questions]: {"tokens":1}', created: '2026-01-01T12:00:00.000+0000' }
+                    ] };
+                },
+                jira_get_ticket: function (args) {
+                    return { key: args.key, fields: { summary: 's', status: { name: 'Definition' }, labels: ['questions_answered'] } };
+                }
+            },
+            questionsMode: 'comment'
+        });
+        loaded.mod.action({ inputFolderPath: 'input/K-1' });
+        var data = JSON.parse(written['input/K-1/existing_questions.json']);
+        assert.equal(data.questions.length, 1);
+        assert.equal(data.questions[0].answer, 'Go with B.');
+        assert.equal(data.questions[0].status, 'Done');
+    });
 });

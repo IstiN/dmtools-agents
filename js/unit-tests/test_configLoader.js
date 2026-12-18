@@ -1688,8 +1688,10 @@ suite('smAgent builds every rule query through selectRuleQuery (agents#855)', fu
     test('both rule processors pick the per-tracker query and pass the provider to interpolateJql', function() {
         var src = file_read({ path: 'js/smAgent.js' });
         // Whitespace-insensitive: the coverage job reads an nyc-instrumented copy.
-        var uses = src.replace(/\s+/g, '').split('configLoader.selectRuleQuery(rule,ruleTrackerProvider)').length - 1;
-        assert.equal(uses, 2, 'expected the local and the dispatch rule processor to use selectRuleQuery');
+        var flat = src.replace(/\s+/g, '');
+        assert.equal(flat.split('configLoader.selectRuleQuery(rule,provider)').length - 1, 1, 'interpolateRuleJql must use selectRuleQuery');
+        assert.equal(flat.split('interpolateRuleJql(rule,effectiveConfig,ruleTrackerProvider)').length - 1, 2,
+            'expected the local and the dispatch rule processor to build the query through interpolateRuleJql');
         assert.equal(src.indexOf('configLoader.interpolateJql(rule.jql, effectiveConfig)'), -1,
             'a rule processor still interpolates rule.jql directly and would ignore jqlByTracker/{stage.*}');
     });
@@ -2491,3 +2493,74 @@ suite('configLoader.resolveJiraBaseUrl and formatJiraTicketLink (gh-1266)', func
 
 });
 
+
+// ── status + label stages: jira.statuses.KEY = { status, label } ─────────────────────────────
+
+suite('configLoader — status + label stage mapping', function() {
+
+    var raw = {
+        jira: {
+            project: 'PRJ',
+            useConfiguredStatusesInQueries: true,
+            statuses: {
+                BACKLOG: 'Definition',
+                TODO: 'Definition',
+                BA_ANALYSIS: { status: 'Definition', label: 'stage_ba_analysis' },
+                IN_DEVELOPMENT: 'In Progress',
+                IN_REVIEW: { status: 'In Progress' },
+                DONE: 'Resolved'
+            }
+        }
+    };
+    var merged = configLoaderModule.mergeProjectConfig({ jira: { statuses: configModule.STATUSES } }, raw);
+    var jql = function(q) { return configLoaderModule.interpolateJql(q, merged, 'jira'); };
+
+    test('mergeProjectConfig splits entries: plain status names stay readable, labels go to jira.stageMap', function() {
+        assert.equal(merged.jira.statuses.BA_ANALYSIS, 'Definition');
+        assert.equal(merged.jira.statuses.IN_REVIEW, 'In Progress');
+        assert.deepEqual(merged.jira.stageMap.BA_ANALYSIS, { status: 'Definition', label: 'stage_ba_analysis' });
+        assert.deepEqual(merged.jira.stageMap.IN_REVIEW, { status: 'In Progress', label: 'stage_in_review' });
+    });
+
+    test('a labelled stage in a status list becomes status AND label', function() {
+        assert.equal(jql("status in ('{status.BA_ANALYSIS:BA Analysis}')"),
+            "(status in ('Definition') AND labels = 'stage_ba_analysis')");
+    });
+
+    test('a plain stage sharing its status excludes the sibling labels, lists are OR-ed and de-duplicated', function() {
+        assert.equal(jql("status in ('{status.BACKLOG:Backlog}', '{status.TODO:To Do}')"),
+            "(status in ('Definition') AND (labels is EMPTY OR labels NOT IN ('stage_ba_analysis')))");
+        assert.equal(jql("status in ('{status.IN_DEVELOPMENT:x}', '{status.IN_REVIEW:y}', 'Open')"),
+            "(status in ('Open') OR (status in ('In Progress') AND (labels is EMPTY OR labels NOT IN ('stage_in_review'))) OR (status in ('In Progress') AND labels = 'stage_in_review'))");
+    });
+
+    test('not in negates the whole clause; a stage with its own status is left untouched', function() {
+        assert.equal(jql("status not in ('{status.IN_REVIEW}')"), "NOT (status in ('In Progress') AND labels = 'stage_in_review')");
+        assert.equal(jql("status not in ({status.DONE:Done})"), 'status not in (Resolved)');
+    });
+
+    test('{stage.KEY} uses the mapped status and label whatever the literal and stageFallback', function() {
+        assert.equal(jql('{stage.BA_ANALYSIS:BA Analysis}'), "(status in ('Definition') AND labels = 'stage_ba_analysis')");
+    });
+
+    test('without a stage map the queries are unchanged', function() {
+        var plain = { jira: { statuses: configModule.STATUSES } };
+        assert.equal(configLoaderModule.interpolateJql("status in ('{status.IN_REVIEW:In Review}')", plain, 'jira'),
+            "status in ('In Review')");
+    });
+});
+
+suite('scopeJqlToTicket (SM jobParams.ticketKey)', function() {
+    var scope = configLoaderModule.scopeJqlToTicket;
+
+    test('narrows the query to one key and keeps ORDER BY last', function() {
+        assert.equal(scope("project = P AND status = 'Open'", 'P-1'), "(project = P AND status = 'Open') AND key = 'P-1'");
+        assert.equal(scope('project = P ORDER BY updated ASC', 'P-1'), "(project = P) AND key = 'P-1' ORDER BY updated ASC");
+    });
+
+    test('no key leaves the query alone; a non-key value throws', function() {
+        assert.equal(scope('project = P', ''), 'project = P');
+        assert.equal(scope('project = P', undefined), 'project = P');
+        assert.throws(function() { scope('project = P', "P-1' OR 1=1"); });
+    });
+});

@@ -62,6 +62,9 @@ var DEFAULTS = {
         // Set to true (uses jira.statuses.ON_START || jira.statuses.IN_DEVELOPMENT || 'In Progress')
         // or to an explicit transition/status name string (e.g. 'In Progress').
         moveOnStart: false,
+        // 'subtasks': one [Q] sub-task per question. 'comment': one comment on the story, answered by replies
+        // and the labels.QUESTIONS_ANSWERED label (see common/questionsComment.js).
+        questionsMode: 'subtasks',
         questions: {
             // JQL to fetch question subtasks. {ticketKey} is replaced at runtime.
             fetchJql: 'parent = {ticketKey} AND issuetype = Subtask ORDER BY created ASC',
@@ -284,7 +287,20 @@ function mergeProjectConfig(defaults, overrides) {
     applyFullReplaceSections(result, overrides);
 
     syncTrackerStatuses(result, defaults, overrides);
+    splitJiraStageEntries(result);
     return result;
+}
+
+/**
+ * `jira.statuses.KEY` may be { status, label } (a status plus the label that marks the stage inside it,
+ * see config.isStageEntry). Callers keep reading plain status names from jira.statuses; the labels move
+ * to jira.stageMap, which the query placeholders and the tracker read.
+ */
+function splitJiraStageEntries(result) {
+    var split = DEFAULT_CONFIG.splitStageEntries(result.jira && result.jira.statuses);
+    if (!result.jira || Object.keys(split.stageMap).length === 0) return;
+    result.jira.statuses = split.statuses;
+    result.jira.stageMap = Object.assign({}, result.jira.stageMap, split.stageMap);
 }
 
 /**
@@ -295,7 +311,7 @@ function _copyStringStatuses(target, statuses) {
     var keys = Object.keys(statuses);
     for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
-        if (typeof statuses[k] === 'string') target[k] = statuses[k];
+        if (typeof statuses[k] === 'string' || DEFAULT_CONFIG.isStageEntry(statuses[k])) target[k] = statuses[k];
     }
     return target;
 }
@@ -949,7 +965,11 @@ function _sectionOf(config, key) {
 function resolveEffectiveStatuses(config, trackerProvider) {
     var prov = _trackerProviderOf(config, trackerProvider);
     var merged = copyStatusEntries({}, _sectionOf(config, 'jira').statuses, prov);
-    return copyStatusEntries(merged, _sectionOf(config, 'tracker').statuses, prov);
+    return DEFAULT_CONFIG.splitStageEntries(copyStatusEntries(merged, _sectionOf(config, 'tracker').statuses, prov)).statuses;
+}
+
+function resolveStageMap(config) {
+    return _sectionOf(config, 'jira').stageMap || {};
 }
 
 function resolveUseConfiguredStatuses(config) {
@@ -997,6 +1017,24 @@ function interpolateStatusPlaceholders(jql, config, trackerProvider) {
     });
 }
 
+/**
+ * Clause for a stage that shares its status with other stages: the status AND its own label, or (no
+ * label) the status AND none of the sibling labels. Null when the stage owns its status outright.
+ */
+function refinedStatusClause(name, scope, ado) {
+    var quotedName = "'" + name.replace(/'/g, "\\'") + "'";
+    var statusClause = ado ? '[System.State] IN (' + quotedName + ')' : 'status in (' + quotedName + ')';
+    var quote = function(l) { return "'" + l + "'"; };
+    if (scope.label) {
+        return '(' + statusClause + ' AND ' + (ado ? "[System.Tags] CONTAINS " + quote(scope.label) : 'labels = ' + quote(scope.label)) + ')';
+    }
+    if (!scope.excluded.length) return null;
+    var none = ado
+        ? scope.excluded.map(function(l) { return '[System.Tags] NOT CONTAINS ' + quote(l); }).join(' AND ')
+        : '(labels is EMPTY OR labels NOT IN (' + scope.excluded.map(quote).join(', ') + '))';
+    return '(' + statusClause + ' AND ' + none + ')';
+}
+
 /** Build the status clause and optional stage-label fallback clause for `{stage.KEY[:Literal]}`. */
 function formatStageClause(name, key, withLabel, ado) {
     var quotedName = "'" + name.replace(/'/g, "\\'") + "'";
@@ -1015,16 +1053,50 @@ function formatStageClause(name, key, withLabel, ado) {
  * It is OFF by default — the placeholder then expands to the plain status clause the rule always had
  * (`status in ('X')` / `[System.State] IN ('X')`), so nothing changes unless the project sets
  * `tracker.stageFallback: 'label'` or `jira.stageFallback: 'label'`.
+ * A stage mapped to status + label (`jira.statuses.KEY = { status, label }`) is selected by both: the
+ * status AND the label. Its status is always the mapped one, whatever the Literal.
  */
 function interpolateStagePlaceholders(jql, config, trackerProvider) {
     var statuses = resolveEffectiveStatuses(config, trackerProvider);
     var useConfigured = resolveUseConfiguredStatuses(config);
+    var stageMap = resolveStageMap(config);
     var withLabel = resolveStageFallbackMode(config) === 'label';
     var ado = String(trackerProvider || '').toLowerCase() === 'ado';
     return String(jql).replace(/\{stage\.([A-Za-z0-9_]+)(?::([^}]*))?\}/g, function (match, key, literal) {
-        var name = pickPlaceholderStatus(statuses, useConfigured, key, literal);
+        var name = pickPlaceholderStatus(statuses, useConfigured || !!stageMap[key], key, literal);
         if (name === null || name === '') return match;
-        return formatStageClause(name, key, withLabel, ado);
+        return refinedStatusClause(name, DEFAULT_CONFIG.stageScope(stageMap, key, name), ado)
+            || formatStageClause(name, key, withLabel, ado);
+    });
+}
+
+var STATUS_LIST_RE = /\bstatus\s+(not\s+)?in\s*\(([^()]*)\)/gi;
+var STATUS_ITEM_RE = /^(['"]?)\{status\.([A-Za-z0-9_]+)(?::([^}]*))?\}\1$/;
+
+/**
+ * Rewrites `status [not] in ('{status.A}', '{status.B}')` when a listed stage shares its status with other
+ * stages (status + label mapping): that stage becomes `(status AND label)` and the list an OR of clauses.
+ * Lists without such a stage stay byte-identical. Jira syntax only.
+ */
+function interpolateStatusLists(jql, config, trackerProvider) {
+    var stageMap = resolveStageMap(config);
+    if (Object.keys(stageMap).length === 0 || String(trackerProvider || '').toLowerCase() === 'ado') return jql;
+    var statuses = resolveEffectiveStatuses(config, trackerProvider);
+    var useConfigured = resolveUseConfiguredStatuses(config);
+    return String(jql).replace(STATUS_LIST_RE, function (match, not, list) {
+        var plain = [];
+        var clauses = [];
+        list.split(',').forEach(function (raw) {
+            var item = raw.trim();
+            var m = STATUS_ITEM_RE.exec(item);
+            var name = m && pickPlaceholderStatus(statuses, useConfigured || !!stageMap[m[2]], m[2], m[3]);
+            var clause = name && refinedStatusClause(name, DEFAULT_CONFIG.stageScope(stageMap, m[2], name), false);
+            if (!clause) plain.push(item);
+            else if (clauses.indexOf(clause) === -1) clauses.push(clause);
+        });
+        if (clauses.length === 0) return match;
+        if (plain.length) clauses.unshift('status in (' + plain.join(', ') + ')');
+        return (not ? 'NOT ' : '') + (clauses.length > 1 ? '(' + clauses.join(' OR ') + ')' : clauses[0]);
     });
 }
 
@@ -1044,6 +1116,18 @@ function selectRuleQuery(rule, trackerProvider) {
 }
 
 /**
+ * Narrow a JQL query to one ticket (SM jobParams.ticketKey). Keeps a trailing ORDER BY outside the
+ * parentheses, and rejects keys that are not a plain Jira key so the value cannot alter the query.
+ */
+function scopeJqlToTicket(jql, ticketKey) {
+    var key = String(ticketKey == null ? '' : ticketKey).trim();
+    if (!key) return jql;
+    if (!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key)) throw new Error('Invalid ticketKey: ' + key);
+    var parts = String(jql).split(/\s+(?=ORDER\s+BY\s)/i);
+    return '(' + parts[0] + ") AND key = '" + key + "'" + (parts[1] ? ' ' + parts[1] : '');
+}
+
+/**
  * Interpolate JQL template placeholders using config.
  * Replaces {jiraProject}, {parentTicket}, {status.KEY[:Literal]} (see interpolateStatusPlaceholders) and
  * {stage.KEY[:Literal]} (see interpolateStagePlaceholders; needs trackerProvider for the ADO syntax).
@@ -1051,7 +1135,7 @@ function selectRuleQuery(rule, trackerProvider) {
 function interpolateJql(jql, config, trackerProvider) {
     if (!jql) return jql;
     var jiraCfg = (config && config.jira) || {};
-    var withStage = interpolateStagePlaceholders(jql, config, trackerProvider);
+    var withStage = interpolateStagePlaceholders(interpolateStatusLists(jql, config, trackerProvider), config, trackerProvider);
     var withStatus = interpolateStatusPlaceholders(withStage, config, trackerProvider);
     return formatTemplate(withStatus, {
         jiraProject: jiraCfg.project,
@@ -1406,11 +1490,13 @@ module.exports = {
     applyFullReplaceSections: applyFullReplaceSections,
     formatTemplate: formatTemplate,
     interpolateJql: interpolateJql,
+    scopeJqlToTicket: scopeJqlToTicket,
     interpolateStatusPlaceholders: interpolateStatusPlaceholders,
     interpolateStagePlaceholders: interpolateStagePlaceholders,
     selectRuleQuery: selectRuleQuery,
     resolveEffectiveStatuses: resolveEffectiveStatuses,
     resolveUseConfiguredStatuses: resolveUseConfiguredStatuses,
+    resolveStageMap: resolveStageMap,
     resolveStageFallbackMode: resolveStageFallbackMode,
     formatBranchName: formatBranchName,
     resolveBranchName: resolveBranchName,

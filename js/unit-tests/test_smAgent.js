@@ -83,6 +83,7 @@ function smLocalHelperRequireMap(trackersForSm, freshConfigLoader, mockScmModule
             './common/linkedIssuesReport.js': unreadable,
             './common/tokenUsageComment.js': unreadable,
             './common/smDoneCheck.js': unreadable,
+            './common/questionsComment.js': unreadable,
             './common/aiChat.js': unreadable,
             './common/validateInputJql.js': unreadable,
             './common/autoStart.js': unreadable,
@@ -105,6 +106,7 @@ function smLocalHelperRequireMap(trackersForSm, freshConfigLoader, mockScmModule
             '../configLoader.js': freshConfigLoader
         }), smMocks),
         './common/smDoneCheck.js': loadModule('js/common/smDoneCheck.js', makeRequire({}), smMocks),
+        './common/questionsComment.js': loadModule('js/common/questionsComment.js', makeRequire({}), smMocks),
         './common/aiChat.js': loadModule('js/common/aiChat.js', makeRequire({}), smMocks),
         './common/validateInputJql.js': loadModule('js/common/validateInputJql.js', makeRequire({
             './ticketKeyShapes.js': shapes,
@@ -16091,6 +16093,7 @@ suite('smAgent: runLocalAction require shim (gh-908)', function() {
             'common/linkedIssuesReport.js',
             'common/tokenUsageComment.js',
             'common/smDoneCheck.js',
+            'common/questionsComment.js',
             'common/aiChat.js',
             'common/validateInputJql.js',
             'common/buildEncodedConfig.js',
@@ -16129,6 +16132,7 @@ suite('smAgent: runLocalAction require shim (gh-908)', function() {
             'js/common/linkedIssuesReport.js',
             'js/common/tokenUsageComment.js',
             'js/common/smDoneCheck.js',
+            'js/common/questionsComment.js',
             'js/common/aiChat.js',
             'js/common/validateInputJql.js',
             'js/common/buildEncodedConfig.js',

@@ -52,7 +52,7 @@ Provider is controlled by AI_AGENT_PROVIDER environment variable (default: curso
 
 Providers:
   cursor       - Uses cursor-agent (default)
-  claude-code  - Uses Claude Code CLI via Bedrock proxy (ANTHROPIC_BASE_URL + ANTHROPIC_API_KEY)
+  claude-code  - Uses Claude Code CLI via proxy (CLAUDE_CODE_BASE_URL + CLAUDE_CODE_API_KEY) or AWS Bedrock (CLAUDE_CODE_USE_BEDROCK=1)
   codemie      - Uses codemie-claude
   copilot      - Uses GitHub Copilot CLI (npx @github/copilot)
   fa           - Uses the Fa CLI (fa); requires FA_PROVIDER_TYPE +

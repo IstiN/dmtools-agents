@@ -21,6 +21,8 @@ const scmModule = require('./common/scm.js');
 const autoStart = require('./common/autoStart.js');
 const tokenUsageComment = require('./common/tokenUsageComment.js');
 const outputFiles = require('./common/outputFiles.js');
+const questionsComment = require('./common/questionsComment.js');
+const recommendation = require('./common/questionRecommendation.js');
 
 // Tracker-agnostic ticket operations (jira / ado / github) — created lazily per action() run.
 var trackersModule = require('./common/trackers.js');
@@ -346,6 +348,55 @@ function assertAllQuestionsCreated(createdTickets, ticketKey) {
 }
 
 /**
+ * One parent-ticket comment that lists every created question with its recommended answer, so the plan
+ * is readable in one place. The sub-tasks stay the place to answer.
+ */
+function buildQuestionsSummary(questions, createdTickets) {
+    var lines = ['h3. Open questions and recommended answers', '',
+        'Each question is a sub-task. Answer or change the recommendation there.', ''];
+    questions.forEach(function (entry, i) {
+        var created = createdTickets[i] || {};
+        var recommended = recommendation.extract(outputFiles.readDescriptionFile(entry.description, ''));
+        lines.push('*' + (i + 1) + '. ' + (created.key ? created.key + ': ' : '') + ensureQPrefix(entry.summary || '') + '*');
+        lines.push(recommended ? 'Recommended: ' + recommended : '_No recommendation found in the question._');
+        lines.push('');
+    });
+    return lines.join('\n').trim();
+}
+
+/**
+ * postQuestionsSummary (true or 'true'; customParams > jobParamPatches[agentId].customParams): post the
+ * summary comment on the parent ticket. Non-fatal: the question sub-tasks already exist.
+ */
+function postQuestionsSummary(customParams, projectConfig, agentId, ticketKey, questions, createdTickets) {
+    var patch = projectConfig.jobParamPatches && projectConfig.jobParamPatches[agentId];
+    var flag = customParams.postQuestionsSummary !== undefined
+        ? customParams.postQuestionsSummary
+        : patch && patch.customParams && patch.customParams.postQuestionsSummary;
+    if (questions.length === 0 || (flag !== true && flag !== 'true')) return;
+    try {
+        getTracker().postComment(ticketKey, buildQuestionsSummary(questions, createdTickets));
+    } catch (error) {
+        console.warn('Could not post the questions summary comment on ' + ticketKey + ':', error);
+    }
+}
+
+/**
+ * Questions-as-comment mode: one comment with every question (full description incl. the
+ * recommended decision) instead of sub-tasks. Fatal on failure: the questions would be lost.
+ */
+function postQuestionsAsComment(ticketKey, questions, answeredLabel) {
+    var items = questions.map(function (entry) {
+        return {
+            title: ensureQPrefix(entry.summary || ''),
+            body: outputFiles.readDescriptionFile(entry.description, '')
+        };
+    });
+    if (items.length) getTracker().postComment(ticketKey, questionsComment.buildQuestionsComment(items, answeredLabel));
+    return [];
+}
+
+/**
  * Steps 3+4: the parent labels (non-fatal individually).
  */
 function addParentLabels(ticketKey, labels) {
@@ -494,9 +545,16 @@ function action(params) {
         }
 
         // 2. Create question subtasks
-        var createdTickets = createQuestionSubtasks(questions, ticketKey, projectKey,
-            Object.assign({}, jiraConfig, { labels: labels }), priorityMap);
+        recommendation.assertAll(questions, function (entry) {
+            return outputFiles.readDescriptionFile(entry.description, '');
+        });
+        var commentMode = questionsComment.isCommentMode(projectConfig);
+        var createdTickets = commentMode
+            ? postQuestionsAsComment(ticketKey, questions, questionsComment.answeredLabel(projectConfig))
+            : createQuestionSubtasks(questions, ticketKey, projectKey,
+                Object.assign({}, jiraConfig, { labels: labels }), priorityMap);
         assertAllQuestionsCreated(createdTickets, ticketKey);
+        if (!commentMode) postQuestionsSummary(customParams, projectConfig, agentId, ticketKey, questions, createdTickets);
 
         // 3-8. Parent labels, initiator assignment, PO Review stage, WIP cleanup,
         //      optional question-answer auto-start, token usage comments.
@@ -535,6 +593,9 @@ if (typeof module !== 'undefined' && module.exports) {
         bootstrapCustomParams: bootstrapCustomParams,
         handleFatalCliError: handleFatalCliError,
         createQuestionSubtasks: createQuestionSubtasks,
+        extractRecommendedDecision: recommendation.extract,
+        buildQuestionsSummary: buildQuestionsSummary,
+        postQuestionsSummary: postQuestionsSummary,
         assertAllQuestionsCreated: assertAllQuestionsCreated,
         addParentLabels: addParentLabels,
         assignToInitiator: assignToInitiator,

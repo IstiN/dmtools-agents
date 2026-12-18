@@ -18,6 +18,7 @@ var trackersModule = require('./common/trackers.js');
 var tokenUsageComment = require('./common/tokenUsageComment.js');
 var linkedIssuesReport = require('./common/linkedIssuesReport.js');
 var smDoneCheck = require('./common/smDoneCheck.js');
+var questionsComment = require('./common/questionsComment.js');
 
 function subtaskHasStatus(item) {
     if (!item) return false;
@@ -54,8 +55,34 @@ function moveStoryToBaAnalysis(tracker, ticketKey, baAnalysisStatus, commentBody
     return { success: true, action: actionName, total: totalSubtasks, ticketKey: ticketKey };
 }
 
+/**
+ * Questions-as-comment mode: the story moves on when there is no questions comment, or when a human
+ * added the questions-answered label. Otherwise the SM lock is released and the check repeats.
+ */
+function runCommentModeCheck(tracker, projectConfig, ticketKey, removeLabel, initiator) {
+    var baAnalysisStatus = projectConfig.jira.statuses.BA_ANALYSIS;
+    var answeredLabel = questionsComment.answeredLabel(projectConfig);
+    var asked = questionsComment.splitThread(tracker.getComments(ticketKey)).questions;
+    if (asked && !questionsComment.hasLabel(tracker.getTicket(ticketKey), answeredLabel)) {
+        return smDoneCheck.waitingResult(tracker, ticketKey, removeLabel,
+            'Questions comment is not answered (no "' + answeredLabel + '" label) — releasing lock, will re-check next cycle', 1, 1);
+    }
+    var reason = asked
+        ? 'The questions are answered (label *' + answeredLabel + '*).'
+        : 'No questions were asked for this story, so there is nothing waiting for answers.';
+    var result = moveStoryToBaAnalysis(tracker, ticketKey, baAnalysisStatus,
+        'h3. ✅ PO Review Complete — Moving to ' + baAnalysisStatus + '\n\n' + reason +
+            '\n\nThe story has been automatically moved to *' + baAnalysisStatus + '*.',
+        asked ? 1 : 0, asked ? 'moved_to_ba_analysis' : 'moved_to_ba_analysis_no_subtasks');
+    tokenUsageComment.postTokenUsageCommentsSafely(ticketKey, { initiator: initiator, tracker: tracker });
+    return result;
+}
+
 function runBaReadinessCheck(tracker, projectConfig, ticketKey, removeLabel, initiator) {
     console.log('=== BA readiness check for', ticketKey, '===');
+    if (questionsComment.isCommentMode(projectConfig)) {
+        return runCommentModeCheck(tracker, projectConfig, ticketKey, removeLabel, initiator);
+    }
     var baAnalysisStatus = projectConfig.jira.statuses.BA_ANALYSIS;
     var allQuery = linkedIssuesReport.buildChildrenQuery(
         tracker.provider(),

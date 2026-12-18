@@ -47,6 +47,7 @@ flowchart TD
         V4["If answer found in Confluence/specs → DELETE the question"]
         V5["Only keep questions with NO answer anywhere in code or docs"]
         V6["Final check: would a dev need to ask a human? If no → DELETE"]
+        V7["Every kept question MUST end with a concrete Recommended Answer (one choice + one-sentence reason). If you cannot recommend one → research more, or DELETE the question"]
     end
 
     subgraph BAD["❌ Stupid question examples — DO NOT ask these"]
@@ -117,6 +118,7 @@ flowchart TD
 flowchart TD
     O1["Write outputs/questions/question-1.md, question-2.md, ..."]
     O2["Write outputs/questions.json — plain JSON array [ ... ]"]
+    O2B["Every question .md ends with a Recommended Answer section — one committed answer, no hedging. Missing → job fails"]
     O3["Validate: dmtools file_validate_json $(cat outputs/questions.json)<br/>false → fix & rewrite"]
     O4["No questions → write [] (empty array)"]
     O4 --> O5["⚠️ MANDATORY when writing []: also write outputs/response.md"]
@@ -136,6 +138,7 @@ flowchart TD
     F2["Each item:<br/>- summary: string, max 120 chars, no [Q] prefix<br/>- priority: Highest | High | Medium | Low | Lowest<br/>- description: relative path to .md file (e.g. outputs/questions/question-1.md)"]
     F3["Avoid trailing commas"]
     F4["Description .md must NOT repeat summary — start directly with context/background/details"]
+    F5["Description .md must end with the Recommended Answer section"]
 ```
 
 
@@ -161,7 +164,7 @@ Structure:
 <bullet> Option A: [Brief description of behavior and impact]
 <bullet> Option B: [Brief description of behavior and impact — include ONLY when a genuine trade-off exists]
 
-<bold>Recommended Decision</bold>: [Write your proposed answer here, grounded in existing codebase conventions and updated AC/mockups]
+<bold>Recommended Answer</bold>: [One committed answer a human can accept with a plain "yes", plus a one-sentence reason grounded in existing codebase conventions and updated AC/mockups]
 ```
 
 Rules:
@@ -170,13 +173,15 @@ Rules:
 - **Business-first `<bold>Question</bold>` & one topic per question**: phrase the question in terms of user or system behavior so a Business Analyst or Product Owner understands the decision on the first read. Strictly **one decision topic per question subtask** — never bundle unrelated decisions (e.g., workflow step existence + ID naming format) into one question.
 - **Grounded `<bold>Options</bold>` (no artificial choices)**:
   - Present multiple options (`Option A` / `Option B`, max 2–3) **only** when there is a genuine product or technical trade-off.
-  - When the existing codebase already handles all comparable fields or flows with a single uniform convention (e.g., audit/history logging format, standard field validation limits), do **not** invent artificial alternatives just to fill Option B/C. Cite the existing codebase pattern and present a single confirmation option (or omit `<bold>Options</bold>` and state the confirmation directly in `<bold>Recommended Decision</bold>`).
+  - When the existing codebase already handles all comparable fields or flows with a single uniform convention (e.g., audit/history logging format, standard field validation limits), do **not** invent artificial alternatives just to fill Option B/C. Cite the existing codebase pattern and present a single confirmation option (or omit `<bold>Options</bold>` and state the confirmation directly in `<bold>Recommended Answer</bold>`).
 - **Self-contained citations (never bare numeric IDs)**:
   - Never cite a bare inline comment ID (e.g., `inline comment 7065501717`) or an unquoted section/AC number by itself — a reviewer cannot locate a comment by numeric ID alone.
   - Always include the **short quoted text** of the inline comment, open question, or Acceptance Criterion (plus a direct link when available in the input context).
-- **Evidence weighting in `<bold>Recommended Decision</bold>`**:
-  - `<bold>Recommended Decision</bold>` is required — always provide a concrete recommendation.
-  - Updated Acceptance Criteria and current UI mockups carry higher weight than older notes in `Assumptions` or `Open Questions` sections. When a stale note conflicts with updated AC or mockups, flag the discrepancy so the spec can be cleaned up, but base your `<bold>Recommended Decision</bold>` on the updated AC and mockups.
+- **Evidence weighting in `<bold>Recommended Answer</bold>`**:
+  - `<bold>Recommended Answer</bold>` is required and must be the LAST section of the file. A question without one is invalid: the job fails.
+  - Commit to ONE answer, with a one-sentence reason. No "it depends", no "either is fine", no "needs discussion". If you cannot pick one, research more (code, specs, Confluence) until you can.
+  - Every `Options` entry must be answerable by it, for example "Option A, because ...". Write it so the human can reply "ok" and move on: unanswered questions use the recommendation.
+  - Updated Acceptance Criteria and current UI mockups carry higher weight than older notes in `Assumptions` or `Open Questions` sections. When a stale note conflicts with updated AC or mockups, flag the discrepancy so the spec can be cleaned up, but base your `<bold>Recommended Answer</bold>` on the updated AC and mockups.
 - Replace every placeholder tag with the equivalent markup defined in the tracker-specific transformation table.
 - Do NOT leave literal XML-style tags such as `<bold>` or `<bullet>` in the final question description.
 
@@ -189,6 +194,22 @@ Rules:
 flowchart TD
     E1["{<br/>summary: Clarify expected behavior when user has no payment method,<br/>priority: High,<br/>description: outputs/questions/question-1.md<br/>}"]
     E2["{<br/>summary: Confirm scope: does this include mobile flows?,<br/>priority: Medium,<br/>description: outputs/questions/question-2.md<br/>}"]
+```
+
+Example `outputs/questions/question-1.md` (Jira markup). It starts with Background and ends with the Recommended Answer:
+
+```
+*Background*:
+* *Spec*: AC 3 says "the user can complete checkout" but does not cover users without a saved payment method.
+* *Codebase / Gap*: {{CheckoutService}} throws {{NoPaymentMethodError}} and the UI shows a generic error.
+
+*Question*: What should a user without a payment method see at checkout?
+
+*Options*:
+* Option A: Block checkout and show an "Add payment method" form.
+* Option B: Let the user continue and ask for payment on the last step.
+
+*Recommended Answer*: Option A. The existing profile page already has the "Add payment method" form, so we reuse it and avoid a new payment step.
 ```
 
 
@@ -347,6 +368,7 @@ flowchart TD
         R4["summary → subtask title automatically"]
         R5["Title: field value → summary in JSON, NOT description .md"]
         R6[".md starts directly with body content"]
+        R7[".md ends with a Recommended Answer: one committed choice + one-sentence reason"]
     end
 
     subgraph EXAMPLES["Correct vs Wrong"]
@@ -362,6 +384,7 @@ flowchart TD
     subgraph OUTPUT["Write outputs"]
         O1["outputs/questions/question-1.md, question-2.md, ..."]
         O2["outputs/questions.json — plain JSON array [ ... ]"]
+        O2B["Every question .md has a Recommended Answer, else the job fails"]
         O3["No questions → write []"]
         O3 --> O4["⚠️ MANDATORY when writing []: also write outputs/response.md<br/>explaining WHY no questions were needed — what was<br/>investigated and what confirmed the story is fully clear"]
         O4 --> O5["If the feature is already implemented in code and evolved beyond<br/>original ticket/comment text, include a 'Spec vs. Implementation Drift'<br/>section in outputs/response.md noting each difference for BA/QA"]
