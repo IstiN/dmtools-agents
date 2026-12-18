@@ -4,7 +4,7 @@ flowchart TD
         T0["Start with a clear understanding of the bug from RCA"]
         T1["RED: Write the smallest test that REPRODUCES the bug<br/>— must describe the exact failure scenario<br/>— run it to confirm it FAILS for the expected reason — a build error, zero tests run, or an infra failure is not RED"]
         T2["GREEN: Write minimum fix to make the reproduction test PASS<br/>— simplest possible change<br/>— do not refactor unrelated code"]
-        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— improve naming, remove duplication<br/>— after each change re-run the reproducer + the tests closest to your change"]
+        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— improve naming, remove duplication<br/>— after each change re-run the reproducing test (plus any tests you already know cover the changed code)"]
         T4{"More edge cases to cover?"}
         T5["Repeat RED-GREEN-REFACTOR for next edge case"]
         T0 --> T1 --> T2 --> T3 --> T4

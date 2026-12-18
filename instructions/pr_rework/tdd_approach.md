@@ -4,7 +4,7 @@ flowchart TD
         T0["Start from the concrete issue: a CI failure, a review thread, or a BLOCKING/IMPORTANT finding"]
         T1["RED: Write or extend a test that REPRODUCES the reported issue<br/>— must fail before the fix<br/>— cover the exact scenario called out (including boundary/multi-item cases, not just the happy path)"]
         T2["GREEN: Make the minimum code change to turn the test PASS<br/>— do not expand scope beyond the reported issue"]
-        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— after each change re-run the reproducer + the tests closest to your change"]
+        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— after each change re-run the reproducing test (plus any tests you already know cover the changed code)"]
         T4{"More findings to address?"}
         T5["Repeat RED-GREEN-REFACTOR for the next finding"]
         T0 --> T1 --> T2 --> T3 --> T4

@@ -17,7 +17,7 @@ flowchart TD
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
-    FIX --> VERIFY["Run the reproducer (must PASS) + the tests closest to your change"]
+    FIX --> VERIFY["Run the reproducing test (must PASS), plus any tests you already know cover the changed code"]
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY

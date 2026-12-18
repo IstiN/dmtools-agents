@@ -4,7 +4,7 @@ flowchart TD
         T0["Start with a clear understanding of the requirement"]
         T1["RED: Write the smallest failing test FIRST that exercises the expected behavior<br/>— unit tree by default; before any production code<br/>— run it to confirm it FAILS for the expected reason (a build error, zero tests run, or an infra failure is not RED)"]
         T2["GREEN: Write minimum production code to make the test PASS<br/>— no over-engineering<br/>— simplest possible implementation"]
-        T3["REFACTOR: Clean up code while keeping tests GREEN<br/>— improve naming, remove duplication<br/>— apply OOP principles<br/>— after each change re-run the tests closest to your change"]
+        T3["REFACTOR: Clean up code while keeping tests GREEN<br/>— improve naming, remove duplication<br/>— apply OOP principles<br/>— after each change re-run the reproducing test (plus any tests you already know cover the changed code)"]
         T4{"More requirements to implement?"}
         T5["Repeat RED-GREEN-REFACTOR for next behavior"]
         T0 --> T1 --> T2 --> T3 --> T4
