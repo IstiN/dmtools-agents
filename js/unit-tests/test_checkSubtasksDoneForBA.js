@@ -15,6 +15,7 @@ function loadBaCheck(mocks) {
         loadProjectConfig: function() {
             return {
                 jira: {
+                    questionsMode: mocks.questionsMode,
                     questions: {
                         fetchJql: 'parent = {ticketKey} AND issuetype = Subtask ORDER BY created ASC'
                     },
@@ -40,6 +41,7 @@ function loadBaCheck(mocks) {
             },
             './common/linkedIssuesReport.js': loadModule('js/common/linkedIssuesReport.js'),
             './common/trackers.js': baTrackers(mocks),
+            './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
             './common/smDoneCheck.js': loadModule('js/common/smDoneCheck.js', makeRequire({}))
         }),
         mocks
@@ -212,5 +214,45 @@ suite('checkSubtasksDoneForBA', function() {
 
         var errRes = baCheck.action({ jobParams: { customParams: { removeLabel: 'sm_lbl' } } });
         assert.equal(errRes.success, false);
+    });
+});
+
+suite('checkSubtasksDoneForBA — questions as comment', function() {
+    var QUESTIONS = { body: 'h3. Open questions and recommended answers\n\nh4. 1. [Q] X', created: '2026-01-01T10:00:00.000+0000' };
+
+    function run(comments, labels) {
+        var moved = [];
+        var removed = [];
+        var baCheck = loadBaCheck({
+            questionsMode: 'comment',
+            jira_get_comments: function() { return { comments: comments }; },
+            jira_get_ticket: function(args) {
+                return { key: args.key, fields: { summary: 's', status: { name: 'Definition' }, labels: labels } };
+            },
+            jira_search_by_jql: function() { throw new Error('no sub-task search in comment mode'); },
+            jira_move_to_status: function(args) { moved.push(args); },
+            jira_post_comment: function() {},
+            jira_remove_label: function(args) { removed.push(args); }
+        });
+        var result = baCheck.action({ ticket: { key: 'K-1' }, jobParams: { customParams: { removeLabel: 'sm_lock' } } });
+        return { result: result, moved: moved, removed: removed };
+    }
+
+    test('waits while the questions comment has no answered label', function() {
+        var r = run([QUESTIONS], []);
+        assert.equal(r.result.action, 'waiting');
+        assert.equal(r.moved.length, 0);
+        assert.equal(r.removed.length, 1, 'lock released for the next cycle');
+    });
+
+    test('moves to BA Analysis when the answered label is set', function() {
+        var r = run([QUESTIONS], ['questions_answered']);
+        assert.equal(r.result.action, 'moved_to_ba_analysis');
+        assert.deepEqual(r.moved[0], { key: 'K-1', statusName: 'BA Analysis' });
+    });
+
+    test('moves on when no questions comment exists', function() {
+        var r = run([{ body: 'hello', created: '2026-01-01T10:00:00.000+0000' }], []);
+        assert.equal(r.result.action, 'moved_to_ba_analysis_no_subtasks');
     });
 });

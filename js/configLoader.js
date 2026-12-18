@@ -62,6 +62,9 @@ var DEFAULTS = {
         // Set to true (uses jira.statuses.ON_START || jira.statuses.IN_DEVELOPMENT || 'In Progress')
         // or to an explicit transition/status name string (e.g. 'In Progress').
         moveOnStart: false,
+        // 'subtasks': one [Q] sub-task per question. 'comment': one comment on the story, answered by replies
+        // and the labels.QUESTIONS_ANSWERED label (see common/questionsComment.js).
+        questionsMode: 'subtasks',
         questions: {
             // JQL to fetch question subtasks. {ticketKey} is replaced at runtime.
             fetchJql: 'parent = {ticketKey} AND issuetype = Subtask ORDER BY created ASC',

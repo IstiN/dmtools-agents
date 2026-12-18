@@ -59,6 +59,7 @@ const LABELS = {
     AI_REVIEWING: 'ai_reviewing',           // gh-1540: review leg in progress (the ai_validating twin) — set at leg start, removed at verdict
     AI_INTAKE: 'ai_intake',
     QUESTION: 'q',
+    QUESTIONS_ANSWERED: 'questions_answered', // Human adds it in questions-as-comment mode (jira.questionsMode: 'comment')
     SD_CORE: 'sd_core',
     SD_API: 'sd_api',
     SD_UI: 'sd_ui',

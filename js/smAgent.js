@@ -60,6 +60,7 @@ var ticketKeyShapesModule = require('./common/ticketKeyShapes.js');
 var linkedIssuesReportModule = require('./common/linkedIssuesReport.js');
 var tokenUsageCommentModule = require('./common/tokenUsageComment.js');
 var smDoneCheckModule = require('./common/smDoneCheck.js');
+var questionsCommentModule = require('./common/questionsComment.js');
 var aiChatModule = require('./common/aiChat.js');
 var validateInputJqlModule = require('./common/validateInputJql.js');
 var autoStartModule = require('./common/autoStart.js');
@@ -303,7 +304,7 @@ function buildLocalAndStateDeps(effectiveConfig) {
     if (effectiveConfig) Object.defineProperty(d, 'projectConfig', { get: function () { return effectiveConfig; } });
     d.runtimeModules = {
         ticketKeyShapesModule: ticketKeyShapesModule, gitlabTrackerModule: gitlabTrackerModule, trackersModule: trackersModule,
-        linkedIssuesReportModule: linkedIssuesReportModule, tokenUsageCommentModule: tokenUsageCommentModule, smDoneCheckModule: smDoneCheckModule,
+        linkedIssuesReportModule: linkedIssuesReportModule, tokenUsageCommentModule: tokenUsageCommentModule, smDoneCheckModule: smDoneCheckModule, questionsCommentModule: questionsCommentModule,
         aiChatModule: aiChatModule, validateInputJqlModule: validateInputJqlModule, buildEncodedConfigModule: buildEncodedConfigModule,
         autoStartModule: autoStartModule, commentMarkupModule: commentMarkupModule, quotaBreakerModule: quotaBreakerModule,
         machineAuthorModule: machineAuthorModule, reviewVerdictsModule: reviewVerdictsModule, tcRunRegistryModule: tcRunRegistryModule,

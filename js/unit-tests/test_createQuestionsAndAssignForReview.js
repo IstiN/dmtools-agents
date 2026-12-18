@@ -69,6 +69,7 @@ function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides) {
         './common/autoStart.js': { triggerConfiguredWorkflowForTicket: function (opts) { autoStarts.push(opts); return false; } },
         './common/tokenUsageComment.js': { postTokenUsageComments: function () { }, postTokenUsageSafely: function () { } },
         './common/outputFiles.js': outputFiles,
+        './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
         './common/trackers.js': d2Trackers(globals)
     };
     Object.assign(requireMap, requireOverrides || {});
@@ -1069,5 +1070,36 @@ suite('createQuestionsAndAssignForReview — postQuestionsSummary', function () 
         assert.contains(summary[0].comment, '*1. BICE-901: [Q] Clarify X*');
         assert.contains(summary[0].comment, 'Recommended: Use A, as the code does today.');
         assert.contains(summary[0].comment, 'No recommendation found');
+    });
+});
+
+suite('createQuestionsAndAssignForReview — questions as comment (jira.questionsMode)', function () {
+    var files = {
+        'outputs/questions.json': JSON.stringify([
+            { summary: 'Clarify X', description: 'outputs/questions/question-1.md' },
+            { summary: 'Clarify Y', description: 'outputs/questions/question-2.md' }
+        ]),
+        'outputs/questions/question-1.md': 'Question X?\n\n*Recommended Decision*: Use A.',
+        'outputs/questions/question-2.md': 'Question Y?\n\n*Recommended Decision*: Use B.'
+    };
+    var commentMode = {
+        './configLoader.js': Object.assign({}, configLoaderModule, {
+            loadProjectConfig: function () {
+                var cfg = configLoaderModule.loadProjectConfig({});
+                return Object.assign({}, cfg, { jira: Object.assign({}, cfg.jira, { questionsMode: 'comment' }) });
+            }
+        })
+    };
+
+    test('posts one comment with every question and creates no sub-tasks', function () {
+        var loaded = loadCreateQuestionsModule(files, null, commentMode);
+        var result = loaded.mod.action({ ticket: { key: 'BICE-829' }, metadata: { contextId: 'story_questions' }, jobParams: { customParams: {} } });
+        assert.equal(result.success, true);
+        assert.equal(loaded.createdTickets.length, 0);
+        var posted = loaded.comments.filter(function (c) { return /Open questions and recommended answers/.test(c.comment); });
+        assert.equal(posted.length, 1);
+        assert.contains(posted[0].comment, '[Q] Clarify X');
+        assert.contains(posted[0].comment, 'Use B.');
+        assert.contains(posted[0].comment, 'questions_answered');
     });
 });
