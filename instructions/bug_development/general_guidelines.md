@@ -9,7 +9,7 @@ flowchart TD
     PREV --> RCA_RET["Write/Update RCA explaining why previous fix failed — see output_rules.md for rca.md format"]
     RETURNED -->|No| RCA_FRESH["Write fresh RCA from ticket description and linked_tests.md"]
     RCA_RET --> REPRO
-    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug (unit tree by default). Run it — it MUST FAIL for the expected reason: a build error, zero tests run, or an infra failure is NOT RED"]
+    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug. Run it — it MUST FAIL for the expected reason (a build error, zero tests run, or an infra failure is not RED)"]
     REPRO --> EXISTS{Test fails?}
     EXISTS -->|No| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
     ALREADY --> END_FIXED([End — bug already fixed])
@@ -17,11 +17,11 @@ flowchart TD
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
-    FIX --> VERIFY["Run the reproducer (must PASS) + affected-module tests — narrow set only"]
+    FIX --> VERIFY["Run the reproducer (must PASS) + the tests closest to your change"]
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY
-    PASS -->|Yes| BROAD["Broad check ONCE, on the final revision:<br/>run the full suite or leave it to the MR pipeline<br/>report pending CI until it passes — never claim passed without evidence"]
+    PASS -->|Yes| BROAD["Run the FULL test suite ONCE, before finishing — no regressions allowed"]
     BROAD --> POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
     POSTCHECK -->|Gaps found| CONCERNS["Write outputs/concerns.md:<br/>what is missing + what is needed to make it work"]
     CONCERNS --> GITSTATUS["Run git status and review every new/modified file"]
