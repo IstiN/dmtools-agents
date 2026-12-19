@@ -2417,6 +2417,8 @@ suite('sm github source: validate-fresh-masked-green CLEAN arm (gh-829)', functi
         assert.equal(r.workflowRef, '{branch}', 'the leg runs on the PR head');
         assert.deepEqual(r.query.notPrLabels, ['agent:review', 'pr_approved', 'ai_reviewing'],
             'defers to the PR-carrier rule, skips concluded reviews, and skips a running leg (gh-1540)');
+        assert.deepEqual(r.query.prLabels, ['ai_validated'],
+            'CI-first rule: issue-carried agent:review never bypasses pre-review CI (requires ai_validated on the linked PR)');
         assert.deepEqual(r.query.notLabels, ['agent:rework', 'ai_reviewing'],
             'a PR sent to rework must not simultaneously arm a re-review (#683), and a running review leg blocks a second arm (gh-1540)');
         // Catalog order: the PR-carrier arm must stay ahead of the issue one
@@ -3118,7 +3120,9 @@ suite('sm github source: dev-on-assignment re-derive (gh-944)', function () {
         assert.contains(script, 'status:Blocked',
             'hand-issue-to-reviewer.sh must skip adding agent:review when issue moved to Blocked');
         assert.contains(script, 'ai_developed',
-            'hand-issue-to-reviewer.sh must require ai_developed or status:In Review before stamping agent:review');
+            'hand-issue-to-reviewer.sh must check ai_developed or status:In Review and strip stale agent:review/agent:rework without pre-arming review before green CI');
+        assert.notContains(script, '--add-label "agent:review"',
+            'CI-first rule (live fa #2804): dev completion must NOT stamp agent:review before validate-fresh runs CI');
     });
 
     test('gh-1301: the ai_questions_asked gate runs AFTER the In Review / ai_developed guards (sticky label must not gate a shipped ticket)', function () {
@@ -3129,7 +3133,7 @@ suite('sm github source: dev-on-assignment re-derive (gh-944)', function () {
         assert.ok(askGateAt !== -1, 'the ask-mode gate is present');
         assert.ok(reviewGuardAt < askGateAt,
             'a ticket that demonstrably reached In Review / ai_developed must be handed off regardless of the stale ask label');
-        assert.ok(/has_q"\s*=\s*"true"\s*\]/.test(script) && /&&\s*!/.test(script.slice(script.indexOf('has_q'), script.indexOf('--add-label "agent:review"') + 25)),
+        assert.ok(/has_q"\s*=\s*"true"\s*\]/.test(script) && /&&\s*!/.test(script.slice(script.indexOf('has_q'))),
             'the ask gate is conditioned on NOT having reached review');
     });
 });
