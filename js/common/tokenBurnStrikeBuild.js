@@ -93,12 +93,15 @@ function withinGrace(ended, grace, nowMs) {
     return ended !== null && nowMs !== null && nowMs !== undefined && ended + grace >= nowMs;
 }
 
-/** True when a rowless red run died so fast (< minMinutes) that it failed in
- *  pre-agent infra/install setup before any model could run (FP guard:
- *  install-fa-cli / pre-agent failures belong to ci-heal, not P4b token burn). */
+/** True when a rowless run died so fast (< minMinutes) that it never got to
+ *  the model: it failed in pre-agent infra/install setup (ci-heal's domain,
+ *  not P4b token burn) — or it exited as a guard no-op (gh-1615: a fast
+ *  SUCCESS run with no row is the duplicate-dispatch / guard latch-off
+ *  shape, zero AI work, genuinely nothing to report). */
 function isPreAgentInfraFailure(obs, minMinutes) {
     var c = obs && obs.run && obs.run.conclusion;
-    return (c === 'failure' || c === 'timed_out') && obs.durationMinutes > 0 && obs.durationMinutes < minMinutes;
+    if (c !== 'success' && c !== 'failure' && c !== 'timed_out') return false;
+    return obs.durationMinutes > 0 && obs.durationMinutes < minMinutes;
 }
 
 /** The trailing run observations since the last landing/reset (a row or the

@@ -55,12 +55,30 @@ GitHub-only and runs from a cron kicker workflow.
 - `graceMinutes` absorbs token-row landing lag (`at` ∈ [runEnd −
   `rowWindowBeforeMinutes`, runEnd + grace], closest row wins).
 
+**Deterministic row↔run join (gh-1615):** rows published WITH a `runId`
+(the producing leg's workflow run id — both producers carry it) join their
+run DIRECTLY; the timestamp window never applies to them, so the
+publish-time-`at` vs post-tail-`endedAt` race is gone for new rows. The
+window remains the fallback for legacy runId-less rows only — a foreign
+run's runId row can never be stolen into another run's window. The before
+window itself is widened 2 → 10 minutes: the producer stamps `at` at
+publish time while GitHub stamps `endedAt` only after ALL post steps land
+(verdict + registry comments, thread resolution, artifact commits — the
+live case landed 29 s outside the old 2-min window).
+
+**No-op rows:** a guard latch-off / duplicate-dispatch leg exits fast
+SUCCESS with zero usage and no row — the reporter projects a zero-token
+row (`source: "no-op"`, `at` = run end, `runId` carried) for exactly that
+population (fast success runs under 3 min = the `rowlessMinDurationMinutes`
+default). The run then joins AND resets the P4b walk. `no-op` is a
+legitimate source — never the P4a empty-source population.
+
 | id | Fires when | Threshold |
 |---|---|---|
 | P1 | success ∧ leg=dev ∧ no PR on `ai/gh-<n>` ∧ no branch commit in window ∧ no `ai_developed` | strikeThreshold |
 | P2 | success ∧ leg=review ∧ no review object (ANY state incl. COMMENTED) ∧ no verdict comment | strikeThreshold |
 | P3 | success ∧ leg=rework ∧ no head-branch commit ∧ not merged ∧ no cycle-closing comment (rework set — review verdicts ∪ rework close markers) | strikeThreshold |
-| P4a | latest `strikeThreshold` rows of (key, leg) all `source:""` (`estimated`/`reported` are legitimate) | strikeThreshold |
+| P4a | latest `strikeThreshold` rows of (key, leg) all `source:""` (`estimated`/`reported`/`no-op` are legitimate) | strikeThreshold |
 | P4b | latest `strikeThreshold` concluded runs of the key all rowless, older than grace | strikeThreshold |
 | P5 | row.requests ≥ caps[leg], or short run at half-cap, ∧ no landing; storms (≥ caps × `stormMultiplier`) fire on one row; capped legs only | strikeThreshold / 1 |
 | P6 | red (failure/timed_out) ∧ requests ≥ caps[leg] ∧ no landing (reds stay ci-heal's unless spend-stranded; capped legs only) | 1 |
@@ -173,7 +191,7 @@ wholesale; plain objects deep-merge knob by knob.
 | `workflowFile` | `ai-teammate.yml` | Scope filter: only factory legs are monitored (@fa sessions and other workflows never enter the frame). |
 | `maxKeysPerTick` | `25` | Evidence-gathering cap; keys beyond it are evidence-blind — their P1/P2/P3/P5/P6 checks are skipped (P4a/P4b still run) and the verdict names them in `window.keysWithoutEvidence`. |
 | `perPage` | `100` | Run-listing page size. |
-| `rowWindowBeforeMinutes` | `2` | P4b row-join window before run end. |
+| `rowWindowBeforeMinutes` | `10` | Legacy row-join window before run end (rows carrying `runId` bypass it entirely — gh-1615; widen further if consumer post steps grow longer tails). |
 | `dataBranch` | `factory-data` | Branch carrying the token-row asset. |
 | `tokensAsset` | `agents-tokens.json` | Row map asset (never the legacy fa-tokens asset). |
 | `verdictCommentMarkers` | `['Automated PR Review Completed', 'Automated Code Review']` | The REVIEW verdict-comment bodies that count as landing evidence (both verified live machine-verdict comments). Rework legs (P3) count these ∪ the rework closing markers below. |

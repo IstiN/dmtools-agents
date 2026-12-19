@@ -28,6 +28,11 @@ function resolveParams(params, envMap) {
         anchor: pick('anchor', 'ANCHOR', ''),
         repo: pick('repo', 'REPO', ''),
         dataBranch: pick('dataBranch', 'DATA_BRANCH', tokenUsage.DEFAULT_DATA_BRANCH),
+        // gh-1615: the row's runId — the leg's own workflow run id. The
+        // awf env block may wire RUN_ID; GitHub's automatic GITHUB_RUN_ID
+        // is the fallback, so a leg publishes runId with zero workflow
+        // changes. customParams.win when set.
+        runId: pick('runId', 'RUN_ID', '') || pick('runId', 'GITHUB_RUN_ID', ''),
         // owner directive 2026-11-19: the target path is NOT configurable —
         // token_usage.publishTargetOf pins DEFAULT_DATA_PATH for both worlds.
         now: custom.now

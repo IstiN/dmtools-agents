@@ -330,6 +330,34 @@ launch configs (`descriptionPath`, `cliCommands`, JS actions, prompts)
 already resolves INSIDE the zip — the compiler embeds the referenced
 files and the runtime resolver rewrites the paths to the pack root.
 
+### Shared CLI runner in `factory-setup` (gh-1601)
+
+Custom Teammate agents running in a pack-based factory without a `dmtools-agents`
+checkout can invoke the shared CLI runner directly from the unpacked
+`factory-setup` asset (`$RUNNER_TEMP/factory-setup`, or `factory-setup/`):
+
+```json
+{
+  "name": "Teammate",
+  "params": {
+    "cliCommands": [
+      "bash \"$RUNNER_TEMP/factory-setup/scripts/run-agent.sh\""
+    ]
+  }
+}
+```
+
+`factory-setup` ships `scripts/run-agent.sh`, `scripts/providers/*`,
+`scripts/loop_guard.py`, `scripts/git-push-guard.sh`, and `setup/*`.
+
+- **Required**: a supported AI CLI provider (`AI_AGENT_PROVIDER` + its
+  credentials, e.g. `fa`, `copilot`, `claude-code`, `cursor`, `kimi`, `codemie`)
+  and `bash`.
+- **Optional**: `python3` (used by `scripts/loop_guard.py` / usage helpers),
+  `node` (used by `fa` queue derivation and npm-based CLIs), and `setup/*`
+  session helpers (`setup/fa-session.sh`, `setup/copilot-session.sh`, etc.)
+  when session resume is enabled.
+
 ### Pack release integrity (gh-812) and the rollback contract
 
 Two releases with differing pack content must never share a version

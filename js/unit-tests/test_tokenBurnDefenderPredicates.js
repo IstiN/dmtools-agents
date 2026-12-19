@@ -561,6 +561,44 @@ suite('P4b — concluded runs with no token row', function() {
         assert.ok(predicateIds(strikes).P4b,
             '10-minute rowless failure runs burned agent time without landing a row');
     });
+
+    test('does not fire: fast rowless SUCCESS runs (guard no-op legs, gh-1615) are skipped', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'review', 'success', -300, -299),
+            run(2, 'gh-123', 'review', 'success', -60, -59)
+        ], {}, {}, {});
+        assert.equal(predicateIds(strikes).P4b, undefined,
+            '1-minute rowless success runs are the guard latch-off / duplicate-dispatch shape — zero AI work');
+    });
+
+    test('does not fire: a fast success no-op does not count toward the streak (gh-1615)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'review', 'success', -300, -299), // the guard no-op — exempt, walk continues past it
+            run(2, 'gh-123', 'review', 'success', -60, -50)    // the long-tail leg — the only violating run
+        ], {}, {}, {});
+        assert.equal(predicateIds(strikes).P4b, undefined,
+            'the live gh-1615 case: streak 1 < threshold 2 — no strike');
+    });
+
+    test('still fires: slow rowless SUCCESS runs count (the exemption is fast-only)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'review', 'success', -300, -290),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], {}, {}, {});
+        assert.ok(predicateIds(strikes).P4b,
+            'a 10-minute rowless success run burned agent time — the no-op exemption must not cover it');
+    });
+
+    test('does not fire: a zero-token no-op row joins and resets the walk (gh-1615)', function() {
+        var strikes = strikesOf([
+            run(1, 'gh-123', 'review', 'success', -300, -290),
+            run(2, 'gh-123', 'review', 'success', -60, -50)
+        ], { 'issue-123': [row('review', -289, 0, 'no-op'), row('review', -49, 0, 'no-op')] }, {}, {});
+        assert.equal(predicateIds(strikes).P4b, undefined,
+            'published no-op rows join their runs — every walk step resets');
+        assert.equal(predicateIds(strikes).P4a, undefined,
+            'no-op is a legitimate source — never the P4a empty-source population');
+    });
 });
 
 // ── P5 volume-vs-landing ────────────────────────────────────────────────────

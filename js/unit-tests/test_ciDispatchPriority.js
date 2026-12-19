@@ -21,13 +21,17 @@ function pr(n, branch, labels) {
 }
 function harness(o) {
     cp.resetTick();
-    var h = { cancels: [], logs: [], strips: [], lists: 0 };
+    var h = { cancels: [], commands: [], logs: [], strips: [], lists: 0 };
     h.deps = {
         dry: !!o.dry, jobParams: { ciWorkflow: 'ci.yml' },
         log: function (m) { h.logs.push(m); }, warn: function (m) { h.logs.push(m); },
         listOpenPrs: function () { return JSON.stringify(o.prs || []); },
         githubTracker: function () { return { removeLabel: function (n, l) { h.strips.push(n + ':' + l); } }; },
-        exec: function (c) { h.cancels.push(Number(/runs\/(\d+)\/cancel/.exec(c.command)[1])); return ''; },
+        exec: function (c) {
+            h.commands.push(c.command);
+            h.cancels.push(Number(/runs\/(\d+)\/(?:force-)?cancel/.exec(c.command)[1]));
+            return '';
+        },
         listWorkflowRuns: function () {
             h.lists++;
             if (o.listThrows) throw new Error('boom');
@@ -147,6 +151,14 @@ suite('ciDispatchPriority: tick sweep / gateRule', function () {
         h.cancels.length = 0;
         cp.afterMergeOutcome(h.deps, REPO, { branch: 'a' }, 'latched');
         assert.deepEqual(h.cancels, []);
+    });
+    test('cancelRun uses /force-cancel first (preventing always() Watchdog respawn loops) with /cancel fallback', function () {
+        var h = harness({ prs: [], runs: [run(777, 'closed-branch', 'dead1', 'in_progress')] });
+        cp.gateRule(h.deps, ARMED, REPO);
+        assert.deepEqual(h.cancels, [777]);
+        assert.equal(h.commands.length, 1);
+        assert.ok(h.commands[0].indexOf('/actions/runs/777/force-cancel || gh api -X POST repos/o/r/actions/runs/777/cancel || true') !== -1,
+            'force-cancel precedes polite cancel so if: always() jobs never spawn fresh CI runs');
     });
 });
 

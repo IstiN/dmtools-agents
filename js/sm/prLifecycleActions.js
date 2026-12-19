@@ -319,6 +319,12 @@ function runRedVerdictForTicket(ctx, rule, ticket, key, repoInfo, effectiveConfi
     rerunFailed: function (id) {
       ctx.exec({ command: 'gh run rerun ' + id + ' --failed --repo ' + repoInfo.owner + '/' + repoInfo.repo });
     },
+    cancelRun: function (id) {
+      ctx.exec({
+        command: 'gh api -X POST repos/' + repoInfo.owner + '/' + repoInfo.repo + '/actions/runs/' + id + '/force-cancel || ' +
+          'gh api -X POST repos/' + repoInfo.owner + '/' + repoInfo.repo + '/actions/runs/' + id + '/cancel || true'
+      });
+    },
     stampInProgress: function (h) { ctx.stampValidationChecks(repoInfo, h, 'in_progress', null, null); }
   });
 }

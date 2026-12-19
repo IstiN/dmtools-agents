@@ -21,7 +21,8 @@
  *   4. Anchor → key: pr-* passes through; gh-N → issue-N; anything else →
  *      skip (warn).
  *   5. Row (printf field order): {"leg","at","prompt","completion","total",
- *      "cacheRead","requests","source","model"} — at = UTC ISO-8601 seconds.
+ *      "cacheRead","requests","source","model","runId"} — at = UTC
+ *      ISO-8601 seconds; runId = the leg's workflow run id (gh-1615).
  *   6. Bootstrap the factory-data branch from the default-branch head
  *      (422 "already exists" is the normal case), then up to 3 attempts:
  *      GET contents (sha + body), append the row under the key, drop rows
@@ -51,6 +52,8 @@
  *   ANCHOR       work anchor: pr-<n> | gh-<n>
  *   REPO         owner/repo of the factory-data target
  *   DATA_BRANCH  target branch (default "factory-data")
+ *   RUN_ID       the leg's workflow run id (row runId, gh-1615 —
+ *                GITHUB_RUN_ID is the automatic fallback; absent → '')
  *   (path is NOT an option — DEFAULT_DATA_PATH is the one canonical
  *   constant; see the owner directive above)
  *
@@ -255,9 +258,12 @@ function cutoffIso(now, days) {
 /**
  * The printf row: field order is the contract
  * {"leg","at","prompt","completion","total","cacheRead","requests",
- *  "source","model"} — requests defaults to 0 (absent field parity with
- * the ledger counter), source to ''. Numeric coercion and the string
- * defaults ride the per-field helpers below (per-field CRAP ratchet).
+ *  "source","model","runId"} — requests defaults to 0 (absent field parity
+ * with the ledger counter), source to '', runId to '' (gh-1615: the leg's
+ * workflow run id — the defender's deterministic row↔run join key; '' on
+ * legacy wiring, those rows ride the defender's widened timestamp window).
+ * Numeric coercion and the string defaults ride the per-field helpers
+ * below (per-field CRAP ratchet).
  */
 function rowStringOf(v) {
     return String(v || '');
@@ -276,7 +282,8 @@ function buildRow(o) {
         cacheRead: ledgerInt(o.cacheRead) || 0,
         requests: ledgerInt(o.requests) || 0,
         source: rowStringOf(o.source),
-        model: rowStringOf(o.model)
+        model: rowStringOf(o.model),
+        runId: rowStringOf(o.runId)
     };
 }
 
@@ -640,7 +647,8 @@ function publishTokenUsage(opts, io) {
         cacheRead: sums.cacheRead,
         requests: sums.requests,
         source: sums.source,
-        model: sums.model
+        model: sums.model,
+        runId: opts.runId
     });
     log('leg tokens: ' + key + ' ' + leg +
         ' prompt=' + sums.input +
