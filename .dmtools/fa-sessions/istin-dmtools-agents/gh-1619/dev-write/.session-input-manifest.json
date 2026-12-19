@@ -1,0 +1,179 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-18T11:30:54.969Z",
+  "ticketKey": "gh-1619",
+  "headSha": "23894c1fc640d13f4b366991fdc8e9a4dbbd8ff3",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "ci_classification.json": {
+      "hash": "fnv1a64:f2ca8578dfd09ec6",
+      "size": 174
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:f89c3dceaa63c002",
+      "size": 85761
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:0140e28250d335af",
+      "size": 5627141
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:bf8c9208d12c1a4c",
+      "size": 2786
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:0b9be8b5c42e17f5",
+      "size": 12302
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:650c8a365b3641c8",
+      "size": 16944
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:0ed03625d60ed576",
+      "size": 8217
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:cc558c86174a32ae",
+      "size": 2725
+    },
+    "request.md": {
+      "hash": "fnv1a64:c37419918994156a",
+      "size": 3362
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:7b8cdefab61169c6",
+      "size": 1076
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:5fb5589bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:d7cabd2832da6904",
+      "size": 3439
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:c37419918994156a",
+      "size": 3362
+    }
+  },
+  "comments": [
+    {
+      "id": "PRRT_kwDORYAuYs7GFQfH",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/timerAutoCommitAndSave.js:176",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI broken — `crap` ratchet fails on this PR's own new function**\n\nThe `crap` check on head `23894c1f` exits 2 with the ratchet verdict naming a function this PR adds:\n\n```\nCRAP Ratchet\n============\nNEW > 8  js/timerAutoCommitAndSave.js::verifyTargetWorkingDir: 9.3\n0 regression(s), 1 new over threshold, 0 improvement(s), 0 removed\n##[error]Process completed with exit code 2.\n```\n\n(The run's auto-classification files list `crap` as \"foreign\", but that is a log-parse artifact: the parser latched onto garbled unit-test fixture lines (`tracked runtime artifact matches $patterns ... $f`), while the actual ratchet output unambiguously names `js/timerAutoCommitAndSave.js::verifyTargetWorkingDir` — a file and a function this PR introduces. A NEW-over-threshold entry cannot be inherited from another PR; it is computed on this tree.)\n\nThe gate is the reviewer of record for complexity (threshold 8, \"CRAP may only decrease\"): `verifyTargetWorkingDir` (two sequential try/catch probe blocks with string-building branches) scores 9.3. Extract the duplicated probe into one helper, e.g.\n\n```javascript\nfunction probeGitOutput(command, workingDir) {\n    try {\n        return cleanCommandOutput(cli_execute_command({\n            command: command,\n            workingDirectory: workingDir\n        }) || '').trim();\n    } catch (e) {\n        return null; // caller formats the skip reason\n    }\n}\n```\n\nand keep the two checks as straight-line code — that drops the complexity below the ratchet while the 9 new gh-1619 tests keep the behavior pinned."
+    },
+    {
+      "id": "PRRT_kwDORYAuYs7GFQjR",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/timerAutoCommitAndSave.js:161",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: fail-open marker read can reintroduce the gh-1619 wrong-checkout commit**\n\n`readTargetWorkingDirMarker` maps *every* `file_read` error to `null`:\n\n```javascript\ntry {\n    var raw = file_read({ path: TARGET_WORKING_DIR_MARKER });\n    var dir = raw && String(raw).trim();\n    return dir || null;\n} catch (e) {\n    return null;   // ← absent and unreadable are conflated\n}\n```\n\n`resolveTimerWorkingDir` then treats `null` as \"no marker\" and falls back to the job directory (`workingDir: '.'`). So on a dynamic-repo leg, a marker that **exists but cannot be read** (EACCES after a chmod accident, a transient FS error, or the path momentarily being a directory mid-setup) silently triggers a WIP `git add`/`commit`/`push` of the **orchestration checkout** to its origin — the exact bug this PR exists to fix — with no hint that the marker was unreadable rather than absent.\n\nMake the error path fail safe instead of fail open: distinguish \"absent\" from \"unreadable\" (e.g. `file_exists` first and rethrow anything that is not a not-found error), and route an unreadable-but-present marker to the same skip path used for an unverifiable dir (`workingDir: null` + `skipReason`, before any staging) instead of the `'.'` fallback."
+    },
+    {
+      "id": "PRRT_kwDORYAuYs7GFQl5",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/timerAutoCommitAndSave.js:199",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: verification proves repo-root-ness but not path containment**\n\n`verifyTargetWorkingDir` accepts any directory that satisfies two probes: `git rev-parse --show-toplevel` succeeds and `--show-prefix` is empty. That proves \"is a git checkout root\" — not \"is the checkout pre-CLI setup selected\". It therefore also accepts:\n\n- `.` (the orchestration checkout itself — the marker would re-enable the very commit this PR removes),\n- `..`-escaping relative paths,\n- absolute paths to unrelated local checkouts on the runner.\n\nThe marker value flows verbatim into `workingDirectory` of every subsequent `git add`/`commit`/`push`, and it is written unsanitized from operator-controlled config (`config.workingDir` / repositories-file `entry.workingDir` — `js/preCliDevelopmentSetup.js:324`, `js/resolveRepoFromTicket.js:142`). A single misconfigured repositories-file entry (a typo'd absolute path, `workingDir: '.'`) makes the timer stage, commit and **push that checkout with the runner's stored credentials on every tick**, on the silent success path (`warned: false`).\n\nCheap hardening with a concrete misconfig attack path: after the probes, compare the returned `toplevel` against the orchestration checkout's toplevel and require the target to be strictly inside the job root (and not equal to it); otherwise take the existing skip path (`workingDir: null` + `skipReason`). Needs a misconfiguration precondition, so ⚠️ rather than 🚨 — but the blast radius (credential-bearing pushes to an arbitrary repo) justifies fixing it in this PR."
+    },
+    {
+      "id": "PRRT_kwDORYAuYs7GFQnx",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/timerAutoCommitAndSave.js:161",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\nFail-open marker read can reintroduce the gh-1619 wrong-checkout commit. readTargetWorkingDirMarker catches every file_read error and maps it to null (lines 158-162), and resolveTimerWorkingDir treats null as 'no marker' and falls back to the job directory '.' (line 234), which is then checkpointed and pushed. So on a dynamic-repo leg, a marker that EXISTS but cannot be read (EACCES after a chmod accident, transient FS error, or the path temporarily being a directory) silently triggers a WIP commit+push of the ORCHESTRATION checkout to its origin — the exact bug this PR exists to prevent — with no warning that the marker was unreadable rather than absent. An unreadable-but-present marker should behave like the unverifiable-dir path (skipReason + skip the Git checkpoint, as at line 229), not fall back. Precondition is an accident/misconfiguration rather than an attacker, hence IMPORTANT not BLOCKING; the consequence (wrong checkout pushed with runner credentials) justifies fixing it in this PR.\n👥 Raised by security."
+    },
+    {
+      "id": "PRRT_kwDORYAuYs7GFQqu",
+      "kind": "review_thread",
+      "author": "unknown",
+      "createdAt": "",
+      "updatedAt": "",
+      "location": "js/timerAutoCommitAndSave.js:199",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\nverifyTargetWorkingDir checks repo-root-ness but never path containment (CWE-22 family): it requires only that 'git rev-parse --show-toplevel' succeeds and '--show-prefix' is empty, so any directory on the runner that IS a checkout root passes — including '.' (the orchestration checkout itself), '..'-escaping relatives, and absolute paths to unrelated local checkouts. The marker value flows verbatim into workingDirectory of every subsequent git add/commit/push, and it is written from operator-controlled config (config.workingDir / repositories-file entry.workingDir — js/preCliDevelopmentSetup.js:324, js/resolveRepoFromTicket.js:142) with no sanitization on either the write or the read side. A single misconfigured repositories-file entry (workingDir: '.', or an absolute path to a sibling checkout) makes the timer stage, commit and push that checkout with the runner's stored credentials on every tick, with only a warned:false success path — the failure is silent from the timer's perspective. Cheap hardening with a concrete misconfig attack path: after the probes, compare the returned toplevel against the orchestration checkout's toplevel and require the target to be strictly inside the job root (not equal to it); otherwise take the existing skip path. Needs a misconfiguration precondition, so IMPORTANT.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-18:7024e790",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: CI broken — `crap` ratchet fails on this PR's own new function**\n\nThe `crap` check on head `23894c1f` exits 2 with the ratchet verdict naming a function this PR adds:\n\n```\nCRAP Ratchet\n============\nNEW > 8  js/timerAutoCommitAndSave.js::verifyTargetWorkingDir: 9.3\n0 regression(s), 1 new over threshold, 0 improvement(s), 0 removed\n##[error]Process completed with exit code 2.\n```\n\n(The run's auto-classification files list `crap` as \"foreign\", but that is a log-parse artifact: the parser latched onto garbled unit-test fixture lines (`tracked runtime artifact matches $patterns ... $f`), while the actual ratchet output unambiguously names `js/timerAutoCommitAndSave.js::verifyTargetWorkingDir` — a file and a function this PR introduces. A NEW-over-threshold entry cannot be inherited from another PR; it is computed on this tree.)\n\nThe gate is the reviewer of record for complexity (threshold 8, \"CRAP may only decrease\"): `verifyTargetWorkingDir` (two sequential try/catch probe blocks with string-building branches) scores 9.3. Extract the duplicated probe into one helper, e.g.\n\n```javascript\nfunction probeGitOutput(command, workingDir) {\n    try {\n        return cleanCommandOutput(cli_execute_command({\n            command: command,\n            workingDirectory: workingDir\n        }) || '').trim();\n    } catch (e) {\n        return null; // caller formats the skip reason\n    }\n}\n```\n\nand keep the two checks as straight-line code — that drops the complexity below the ratchet while the 9 new gh-1619 tests keep the behavior pinned."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-18:a6b30a12",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: fail-open marker read can reintroduce the gh-1619 wrong-checkout commit**\n\n`readTargetWorkingDirMarker` maps *every* `file_read` error to `null`:\n\n```javascript\ntry {\n    var raw = file_read({ path: TARGET_WORKING_DIR_MARKER });\n    var dir = raw && String(raw).trim();\n    return dir || null;\n} catch (e) {\n    return null;   // ← absent and unreadable are conflated\n}\n```\n\n`resolveTimerWorkingDir` then treats `null` as \"no marker\" and falls back to the job directory (`workingDir: '.'`). So on a dynamic-repo leg, a marker that **exists but cannot be read** (EACCES after a chmod accident, a transient FS error, or the path momentarily being a directory mid-setup) silently triggers a WIP `git add`/`commit`/`push` of the **orchestration checkout** to its origin — the exact bug this PR exists to fix — with no hint that the marker was unreadable rather than absent.\n\nMake the error path fail safe instead of fail open: distinguish \"absent\" from \"unreadable\" (e.g. `file_exists` first and rethrow anything that is not a not-found error), and route an unreadable-but-present marker to the same skip path used for an unverifiable dir (`workingDir: null` + `skipReason`, before any staging) instead of the `'.'` fallback."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-18:9c2e7f4d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: verification proves repo-root-ness but not path containment**\n\n`verifyTargetWorkingDir` accepts any directory that satisfies two probes: `git rev-parse --show-toplevel` succeeds and `--show-prefix` is empty. That proves \"is a git checkout root\" — not \"is the checkout pre-CLI setup selected\". It therefore also accepts:\n\n- `.` (the orchestration checkout itself — the marker would re-enable the very commit this PR removes),\n- `..`-escaping relative paths,\n- absolute paths to unrelated local checkouts on the runner.\n\nThe marker value flows verbatim into `workingDirectory` of every subsequent `git add`/`commit`/`push`, and it is written unsanitized from operator-controlled config (`config.workingDir` / repositories-file `entry.workingDir` — `js/preCliDevelopmentSetup.js:324`, `js/resolveRepoFromTicket.js:142`). A single misconfigured repositories-file entry (a typo'd absolute path, `workingDir: '.'`) makes the timer stage, commit and **push that checkout with the runner's stored credentials on every tick**, on the silent success path (`warned: false`).\n\nCheap hardening with a concrete misconfig attack path: after the probes, compare the returned `toplevel` against the orchestration checkout's toplevel and require the target to be strictly inside the job root (and not equal to it); otherwise take the existing skip path (`workingDir: null` + `skipReason`). Needs a misconfiguration precondition, so ⚠️ rather than 🚨 — but the blast radius (credential-bearing pushes to an arbitrary repo) justifies fixing it in this PR."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-18:668c21f9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\nFail-open marker read can reintroduce the gh-1619 wrong-checkout commit. readTargetWorkingDirMarker catches every file_read error and maps it to null (lines 158-162), and resolveTimerWorkingDir treats null as 'no marker' and falls back to the job directory '.' (line 234), which is then checkpointed and pushed. So on a dynamic-repo leg, a marker that EXISTS but cannot be read (EACCES after a chmod accident, transient FS error, or the path temporarily being a directory) silently triggers a WIP commit+push of the ORCHESTRATION checkout to its origin — the exact bug this PR exists to prevent — with no warning that the marker was unreadable rather than absent. An unreadable-but-present marker should behave like the unverifiable-dir path (skipReason + skip the Git checkpoint, as at line 229), not fall back. Precondition is an accident/misconfiguration rather than an attacker, hence IMPORTANT not BLOCKING; the consequence (wrong checkout pushed with runner credentials) justifies fixing it in this PR.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-18:206f99e3",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\nverifyTargetWorkingDir checks repo-root-ness but never path containment (CWE-22 family): it requires only that 'git rev-parse --show-toplevel' succeeds and '--show-prefix' is empty, so any directory on the runner that IS a checkout root passes — including '.' (the orchestration checkout itself), '..'-escaping relatives, and absolute paths to unrelated local checkouts. The marker value flows verbatim into workingDirectory of every subsequent git add/commit/push, and it is written from operator-controlled config (config.workingDir / repositories-file entry.workingDir — js/preCliDevelopmentSetup.js:324, js/resolveRepoFromTicket.js:142) with no sanitization on either the write or the read side. A single misconfigured repositories-file entry (workingDir: '.', or an absolute path to a sibling checkout) makes the timer stage, commit and push that checkout with the runner's stored credentials on every tick, with only a warned:false success path — the failure is silent from the timer's perspective. Cheap hardening with a concrete misconfig attack path: after the probes, compare the returned toplevel against the orchestration checkout's toplevel and require the target to be strictly inside the job root (not equal to it); otherwise take the existing skip path. Needs a misconfiguration precondition, so IMPORTANT.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-18:18470a9c",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-18",
+      "updatedAt": "2026-12-18",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — REQUEST_CHANGES\n\n**Summary**: The fix itself is sound — the marker-based target resolution matches every Expected-behavior clause of gh-1619 (checkpoint only the pre-CLI-selected checkout, skip loudly before staging when unverifiable, never let git discover the parent `.git`, preserve the non-dynamic `'.'` fallback) and the 9 new tests pin exactly those paths. Merge is blocked only by the `crap` ratchet failing on the new `verifyTargetWorkingDir` (9.3 > 8) — CI breakage on this PR's own code, not infra (the run's \"foreign\" auto-classification is a log-parse artifact; the ratchet output names this PR's function).\n\n**Key Issues**:\n1. 🚨 `js/timerAutoCommitAndSave.js:176` — `crap` gate red: extract the duplicated git-probe try/catch into one helper to drop CRAP ≤ 8 (full log: `ci_failures_full.log`).\n2. ⚠️ `js/timerAutoCommitAndSave.js:161` — an existing-but-unreadable `.dmtools-target-workingdir` silently falls back to the job directory and pushes the orchestration checkout (the gh-1619 bug, resurfaced by an FS accident); make the error path skip like the unverifiable-dir path.\n3. ⚠️ `js/timerAutoCommitAndSave.js:199` — verification checks repo-root-ness but not containment: a repositories-file `workingDir` of `.`, a `..`-escaping path, or an absolute path passes and gets committed+pushed with runner credentials every tick; assert the toplevel is inside the job root and ≠ the orchestration checkout.\n\n**Next Steps**:\n1. Refactor `verifyTargetWorkingDir` below the CRAP threshold (helper extraction; keep the 9 gh-1619 tests green).\n2. Route an unreadable-but-present marker to the skip path instead of the `'.'` fallback.\n3. Add the containment check on the resolved toplevel.\n\n**Foreign / infra reds (do not chase here)**: `docs-freshness` (stale generated docs, owned per `ci_classification.json` — this PR changes no documented agent metadata) and two garbled `$f` artifact lines in the `crap` log are base-branch flake, pre-classified as owned by another PR.\n\n**Digest** (no threads): none — all findings above are posted inline.\n👥 Reviewer pool (first): candidates from security.\n👥 Pool census: 5 candidate(s) after cross-reviewer dedup (sources: base, security)."
+    }
+  ]
+}
