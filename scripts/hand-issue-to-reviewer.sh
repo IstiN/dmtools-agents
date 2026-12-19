@@ -54,6 +54,12 @@ gh issue edit "$NUMBER" --repo "${GITHUB_REPOSITORY}" \
     echo "→ dev leg did not reach In Review / ai_developed (${ISSUE_LABELS//$'\n'/, }) — skipping agent:review (gh-1156)"
     exit 0
   fi
-  gh issue edit "$NUMBER" --repo "${GITHUB_REPOSITORY}" \
-    --add-label "agent:review"
-  echo "→ labeled agent:review (agent:rework stripped) — pr_review run queued"
+  # Owner rule (validation economy: CI first, review only after ai_validated):
+  # DO NOT stamp agent:review on the issue at dev completion. Stamping
+  # agent:review here (live fa #2804 / gh-2803) bypassed validate-fresh via
+  # review-on-issue-label + nakedPrReconcile and sent unvalidated code to
+  # review & pr_approved before CI ever ran once. With ai_developed +
+  # status:In Review already on the issue, validate-fresh / validate-fresh-
+  # masked-green dispatches CI first, validated-green latches ai_validated,
+  # and review-after-dev dispatches the review leg strictly after green CI.
+  echo "→ dev hand-off ready (agent:rework/agent:review stripped) — awaiting green CI (ai_validated) before review-after-dev"

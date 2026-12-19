@@ -506,4 +506,27 @@ suite('rework arm evidence gate (gh-1585)', function () {
         m.sweep([reworkPr()], deps);
         assert.equal(fetches, 1, 'the lap-record read reuses the dedup fetch — no extra API read');
     });
+
+    test('CI-first review gate (live fa #2804): fresh unreviewed PR skips agent:review re-arm until reviewed once', function () {
+        var m = nakedMod();
+        var sink = { labels: [], comments: [], logs: [] };
+        var d = nakedDeps({ 1: ['status:In Review'] }, sink);
+        d.lapAuthorLogins = ['ai-teammate'];
+        assert.equal(m.sweep([nakedPr(10, [], 'ai/gh-1')], d).length, 0,
+            'no prior review verdict marker -> validate-fresh owns the PR first');
+        assert.equal(sink.labels.length, 0);
+        assert.ok(sink.logs.some(function (l) { return l.indexOf('agent:review arm skipped') !== -1; }));
+
+        var sink2 = { labels: [], comments: [], logs: [] };
+        var verdictComment = {
+            author: { login: 'ai-teammate' },
+            body: '<!-- dmtools:review-verdict {"head":"old","verdict":"REQUEST_CHANGES","blocking":1,"important":0,"suggestions":0,"nits":0,"digest":0,"at":"2026-12-19T16:00:00Z","source":"pr_review.json"} -->\n🤖 Automated review record.'
+        };
+        var d2 = nakedDeps({ 1: ['status:In Review'] }, sink2, false, { 10: [verdictComment] });
+        d2.lapAuthorLogins = ['ai-teammate'];
+        assert.equal(m.sweep([nakedPr(10, [], 'ai/gh-1')], d2).length, 1,
+            'post-strip recovery on a previously reviewed PR still re-arms agent:review');
+        assert.deepEqual(sink2.labels, [[10, 'agent:review']]);
+        assert.equal(m.applyPlan({ pr: 10, issue: 1, label: 'custom:label', head: 'h10' }, d2), true);
+    });
 });
