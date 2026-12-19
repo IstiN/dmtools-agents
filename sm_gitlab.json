@@ -845,6 +845,9 @@
               "agent:rework",
               "ai_reviewing"
             ],
+            "prLabels": [
+              "ai_validated"
+            ],
             "notPrLabels": [
               "agent:review",
               "pr_approved",
