@@ -826,7 +826,7 @@
           "workflowRef": "{branch}"
         },
         {
-          "description": "GitHub issue: agent:review label on the ISSUE (review armed on the issue carrier — the mirror of rework's issue anchor rework-on-red-ci) with an OPEN linked PR -> review on demand. The engine resolves the linked PR from the issue ({issueNumber}); workflowRef={branch} runs the leg on the PR head so GitHub links the run to the PR. notPrLabels defers to the PR-carrier rule (review-on-label) and skips concluded reviews; agent:rework is excluded (#683) — a PR sent to rework must not simultaneously arm a re-review. Live dead loop this closes (dart gh-377, 2026-10-15): agent:review sat on the ISSUE, the PR carried no labels, every review arm in the catalog was PR-carried — the tick processed 0 for hours and the whole dart pipeline serialized behind one unreachable review. Review legs parallelize freely (limit 1 per label event; the arm persists until the verdict flow removes it, mirroring rework-on-red-ci's no-consumeLabels design).",
+          "description": "GitHub issue: agent:review label on the ISSUE (review armed on the issue carrier — the mirror of rework's issue anchor rework-on-red-ci) with an OPEN validated linked PR -> review on demand. Requires prLabels [ai_validated] (owner CI-first rule: an unvalidated PR must complete validate-fresh -> validated-green before any issue-carried review leg dispatches; live fa #2804 / gh-2803 bypassed pre-review CI when agent:review sat on the issue before CI ran). The engine resolves the linked PR from the issue ({issueNumber}); workflowRef={branch} runs the leg on the PR head so GitHub links the run to the PR. notPrLabels defers to the PR-carrier rule (review-on-label) and skips concluded reviews; agent:rework is excluded (#683) — a PR sent to rework must not simultaneously arm a re-review.",
           "source": "github",
           "query": {
             "type": "issue",
@@ -836,6 +836,9 @@
             "notLabels": [
               "agent:rework",
               "ai_reviewing"
+            ],
+            "prLabels": [
+              "ai_validated"
             ],
             "notPrLabels": [
               "agent:review",
