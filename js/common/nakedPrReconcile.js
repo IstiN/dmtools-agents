@@ -49,6 +49,7 @@ var MARKER_PREFIX = '<!-- dmtools:naked-pr-rearm ';
 // machinery (parseLapMarkers + isNopLap). No marker literals are declared
 // here; the prefix/payload grammar stays owned by reworkLoopGuard.js.
 var reworkLoopGuard = require('./reworkLoopGuard.js');
+var reviewVerdicts = require('./reviewVerdicts.js');
 
 // gh-1387 comment-reduction (L2): when the label strip that left the PR
 // naked is itself explained by a gh-840 consumption audit marker on the
@@ -311,15 +312,34 @@ function reworkArmSkipReason(plan, deps) {
     return censusSkipReason(plan, deps);
 }
 
+// True when a prior machine review verdict marker already exists on the PR:
+// post-strip recovery (BEHIND / escalation reset) keeps working, while a
+// brand-new unreviewed PR still awaiting its first validate-fresh CI run is
+// NOT pre-armed into review-on-label before CI runs (live fa #2804 / gh-2803).
+function hasPriorReviewVerdict(comments, authorLogins) {
+    if (!authorLogins || !authorLogins.length) return true;
+    return reviewVerdicts.parseVerdictRecords(comments || [], { authorLogins: authorLogins }).length > 0;
+}
+
+function reviewArmSkipReason(plan, deps) {
+    var comments = fetchedPlanComments(plan, deps);
+    if (hasPriorReviewVerdict(comments, deps.lapAuthorLogins)) return null;
+    return 'fresh unreviewed PR has no prior review verdict — validate-fresh runs CI before review-after-dev';
+}
+
+function planSkipReason(plan, deps) {
+    if (plan.label === 'agent:rework') return reworkArmSkipReason(plan, deps);
+    if (plan.label === 'agent:review') return reviewArmSkipReason(plan, deps);
+    return null;
+}
+
 function applyPlan(plan, deps) {
-    // gh-1585: the evidence gate runs AFTER the existing filters and BEFORE
-    // any write — the incident rearms all had planFor green-light them.
-    if (plan.label === 'agent:rework') {
-        var skipReason = reworkArmSkipReason(plan, deps);
-        if (skipReason) {
-            deps.log('  🩹 naked-PR sweep: pr#' + plan.pr + ' rework arm skipped — ' + skipReason);
-            return false;
-        }
+    // gh-1585 + CI-first review gate: evidence gates run AFTER planFor and
+    // BEFORE any label/comment write.
+    var skipReason = planSkipReason(plan, deps);
+    if (skipReason) {
+        deps.log('  🩹 naked-PR sweep: pr#' + plan.pr + ' ' + plan.label + ' arm skipped — ' + skipReason);
+        return false;
     }
     deps.log('  🩹 naked-PR sweep: pr#' + plan.pr + ' (issue #' + plan.issue + ') → ' + plan.label +
         (deps.dry ? ' [DRY]' : ''));
@@ -348,7 +368,7 @@ function sweep(prs, deps) {
         else skipped++;
     });
     if (skipped) {
-        deps.log('  🩹 naked-PR sweep: ' + skipped + ' naked PR(s) skipped — rework arm withheld (no work signals)');
+        deps.log('  🩹 naked-PR sweep: ' + skipped + ' naked PR(s) skipped — arm withheld by evidence/CI-first gate');
     }
     return applied;
 }
@@ -360,7 +380,7 @@ if (typeof module !== 'undefined' && module.exports) {
         linkedIssueOf: linkedIssueOf, markerHead: markerHead, alreadyRearmed: alreadyRearmed,
         consumeMarkerHead: consumeMarkerHead, isConsumeExplained: isConsumeExplained,
         hasRedGates: hasRedGates, isNopLapRecorded: isNopLapRecorded,
-        reworkArmSkipReason: reworkArmSkipReason,
+        reworkArmSkipReason: reworkArmSkipReason, reviewArmSkipReason: reviewArmSkipReason,
         planFor: planFor, applyPlan: applyPlan, sweep: sweep
     };
 }
