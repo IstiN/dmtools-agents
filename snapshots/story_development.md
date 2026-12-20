@@ -466,12 +466,14 @@ flowchart TD
 
 ### [19] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
 
+<!-- MISSING FILE: ./.dmtools/development-mode-plan-appendix.md (tried ./.dmtools/development-mode-plan-appendix.md) -->
 
 
 ---
 
 ### [20] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
 
+<!-- MISSING FILE: ./.dmtools/development-mode-adaptive-appendix.md (tried ./.dmtools/development-mode-adaptive-appendix.md) -->
 
 
 ---
