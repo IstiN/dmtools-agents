@@ -1,0 +1,73 @@
+# Machine SM — thin stub over the FROZEN machine loop
+# (IstiN/dmtools-agentic-workflows, reusable).
+#
+# Same freeze contract as dmtools-dart's machine-sm.yml: the workflow is
+# pinned to an immutable SHA; agent code and the dmtools CLI resolve from
+# RELEASES at run time via this repo's variables:
+#   vars.AGENTS_VERSION  — dmtools-agents release tag ('latest' default)
+#   vars.DMTOOLS_VERSION — dmtools-dart CLI release tag ('latest' default)
+# Bump a version = repo-settings edit, never a workflow edit.
+# NO caller-side concurrency: the factory owns the `machine-sm` group.
+
+name: 'Machine SM'
+
+run-name: >-
+  🧹 SM ${{
+    github.event_name == 'workflow_dispatch' && 'manual tick' ||
+    format('tick {0}', github.event.schedule || '') }}${{
+  github.event.inputs.dryRun == 'true' && ' (dry)' || '' }}
+
+on:
+  schedule:
+    - cron: '*/10 * * * *'   # short ticks — the engine idles when busy
+  workflow_dispatch:
+    inputs:
+      dryRun:
+        description: 'Log the plan, perform no action'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write         # checkout + silent update-branch pushes
+  issues: write           # labels + close-issue safety net
+  pull-requests: write    # update-branch + merge
+  checks: write           # bridge-free validation stamps
+  actions: write          # workflow_dispatch on the teammate workflow
+
+jobs:
+  sm:
+    # Pinned to the immutable SHA of IstiN/dmtools-agentic-workflows main
+    # (the frozen machine-loop home; bump the SHA only together with the
+    # matching loop change).
+    uses: IstiN/dmtools-agentic-workflows/.github/workflows/factory-sm.yml@main
+    with:
+      # No .dmtools/config.js in this repo — the machine logins ride the
+      # deployment-level input (#687, gh-728), exactly like the factory's
+      # contract. Comma-separated LIST: the agent harness bot AND the CI
+      # bot — github-actions[bot] authors its own PRs (live fa PR #1249)
+      # and must ride the machine path (owner directive 2026-10-05).
+      machine-author: 'ai-teammate,github-actions[bot],dmtools-factory-bot'
+      # This repo dispatches no CI on PR heads (docs checks only) — the SM
+      # leaves validation to the event-driven merge bot and labels.
+      ci-workflow: ''
+      # Manual ticks default to dry; cron ticks run live.
+      dryRun: ${{ github.event.inputs.dryRun || 'false' }}
+      # Factory-state snapshot → factory-data branch (board: site/factory,
+      # third tab; fa machine-sm.yml parity — transport lives in
+      # js/factoryState.js, publishing is opt-in per factory).
+      # gh-1108: tokensAsset pins the agents factory's OWN tokens stream —
+      # fetchTokensFromBranch defaults to the fixed fa-side asset, so
+      # without this knob the agents tick would fetch (and silently
+      # publish) the WRONG factory's rows on any shared branch.
+      state-publish: '{"channel":"release","tag":"factory-data","asset":"agents-state.json","tokensAsset":"agents-tokens.json"}'
+      # Silent branch updates: input channel (github.token via secrets/in
+      # blocks arrives empty through a reusable call — live-verified).
+      silent-token: ${{ github.token }}
+    secrets:
+      SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+      # App auth (awf#52): minted installation token wins over the PAT
+      # inside the factory when both secrets are present.
+      APP_ID: ${{ secrets.APP_ID }}
+      APP_PRIVATE_KEY: ${{ secrets.APP_PRIVATE_KEY }}
+      SILENT_GH_TOKEN: ${{ secrets.SILENT_GH_TOKEN }}

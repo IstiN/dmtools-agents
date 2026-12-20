@@ -1,0 +1,1012 @@
+# Factory · AI Teammate leg — REUSABLE workflow (dmtools-agents factory pack, top-level: GitHub requires reusable workflows at the .github/workflows root — no subdirectories).
+#
+# The dev→review→rework machine loop for GitHub-issues trackers, hosted in
+# dmtools-agents so target repositories carry only a thin stub (event
+# triggers + this call) plus .dmtools/config.js, secrets and vars. Runs in
+# the CALLER's context: github.repository = the target repo; vars.* and
+# secrets.* resolve from the caller (each target pins its own versions).
+#
+# Legs (guard derives the slot when `leg` is empty):
+#   bug | story | review | rework — the runner configs live in the TARGET repo
+#   (.dmtools/runners/*), wired via .dmtools/config.js sm.runners.
+#
+# Loop mechanics (identical to the dmtools-dart template this was ported
+# from — see that file's history for the full rationale):
+#   issue assigned/labeled → guard → ticket input → dmtools run <runner>
+#   → agent develops → PR ("Closes #NN") → review verdict step:
+#       APPROVE + green PR checks → pr_approved → merge (merge-trigger/stub)
+#       CHANGES_REQUESTED        → agent:rework (bounded: MAX_AUTO_REWORK_ROUNDS,
+#                                  then needs-human escalation)
+#   Review/rework queue labels are stripped at cycle end (no self-loops).
+#   fa sessions ride the fa-sess/gh-<n> branch (cache saves are denied on
+#   issues-event runs); fa project memory is committed back to the repo.
+#
+# Secrets (via `secrets: inherit`): SOURCE_GITHUB_TOKEN (PAT — labels added
+#   with GITHUB_TOKEN never fire `labeled` events; pushes must not author
+#   as github-actions[bot]), ZAI_CODE_KEY, KIMI_REVIEW_KEY.
+# Vars: FA_VERSION_MACHINE || FA_VERSION || latest, DMTOOLS_VERSION,
+#   MAX_AUTO_REWORK_ROUNDS (default 2).
+#
+# Caller stub:
+#   on:
+#     issues: {types: [assigned, labeled]}
+#     workflow_dispatch: {inputs: {issue: {type: number}, leg: {type: string}}}
+#   concurrency:
+#     group: ai-teammate-issue-${{ github.event.issue.number || inputs.issue }}
+#     cancel-in-progress: false
+#   jobs:
+#     factory:
+#       uses: IstiN/dmtools-agents/.github/workflows/factory-teammate.yml@<ref>
+#       with:
+#         issue: ${{ github.event.issue.number || inputs.issue }}
+#         leg: ${{ inputs.leg || '' }}
+#         reason: ${{ inputs.reason || 'stub' }}
+#       secrets: inherit
+
+name: 'Factory · AI Teammate'
+
+on:
+  workflow_call:
+    inputs:
+      # The ref THIS awf repo was invoked at — a reusable workflow runs in
+      # the CALLER's context, so github.workflow_ref carries the caller's ref
+      # (dart's branch), which is meaningless against the awf remote. The
+      # stub passes its own pin here (main in production) — same pattern as
+      factory_home_ref:
+        description: Awf ref the caller pinned factory-teammate.yml to
+        type: string
+        required: false
+        default: main
+      runner:
+        description: 'Runner label (self-hosted pools must be visible to the CALLING org)'
+        type: string
+        default: 'ubuntu-slim'
+      issue:
+        description: 'Issue number (string: number-typed reusable inputs cannot take expressions). Empty when pr is given (PR-anchored run, #687).'
+        required: false
+        type: string
+      pr:
+        description: 'PR number for PR-anchored runs (review leg on PRs born without an issue, #687). Exactly one of issue|pr must be set.'
+        required: false
+        type: string
+      checkout_ref:
+        description: 'IstiN/dmtools-agents#1096 (gh-1075 fork-PR dispatch): refs/pull/<N>/head to check out instead of the dispatch ref, so a fork leg works the PR head tree. Empty = default checkout (byte-identical).'
+        required: false
+        type: string
+        default: ''
+      machine-author:
+        description: "Deployment's machine (bot) login (#687): gates rework re-arm in PR-anchored reviews (auto-approve via pr_approved is author-agnostic per the owner rule). Injected as jobParams.machineAuthor — branch-independent (the checked-out PR branch carries no machineAuthor config)."
+        required: false
+        type: string
+        default: ''
+      leg:
+        description: "Which leg to run: dev | review | rework (empty = derive from labels/assignees)"
+        required: false
+        type: string
+      reason:
+        description: 'Why this dispatch (audit trail, shown in logs)'
+        required: false
+        type: string
+      # Optional agent-work toolchains (salvaged from #35): "" (default)
+      # installs NOTHING — explicit opt-in per caller. The dmtools engine
+      # and its dart runtime are installed by install-dmtools-cli.sh and
+      # are NEVER gated on these inputs.
+      java-version:
+        description: 'JDK for agent work (Temurin, Gradle/Maven cache). "" (default) installs NOTHING. e.g. "21".'
+        required: false
+        default: ''
+        type: string
+      node-version:
+        description: 'Node.js for agent work (npm cache). "" (default) installs NOTHING. e.g. "20".'
+        required: false
+        default: ''
+        type: string
+      python-version:
+        description: 'Python for agent work. "" (default) installs NOTHING. e.g. "3.12".'
+        required: false
+        default: ''
+        type: string
+      flutter-version:
+        description: 'Flutter SDK for agent work (cached). "" (default) installs NOTHING — most consumers are not Flutter projects and bring their own toolchain via the setup/install scripts. A value installs Flutter+matching Dart via flutter-action with SDK caching (e.g. "stable", "3.38.0"); Flutter targets (fa) pass it explicitly.'
+        required: false
+        default: ''
+        type: string
+      dart-version:
+        description: 'Dart SDK for agent work via dart-lang/setup-dart@v1 (~7s, vs ~90s for Flutter SDK). "" (default) installs NOTHING. e.g. "stable", "3.9.0". Pure-Dart targets (dmtools-dart) pass this instead of flutter-version.'
+        required: false
+        default: ''
+        type: string
+
+      CUSTOM_PROVIDER_KEY1_NAME:
+        description: 'Env var name for slot 1 (plain input, not secret).'
+        required: false
+        type: string
+      CUSTOM_PROVIDER_KEY2_NAME:
+        description: 'Env var name for slot 2 (plain input, not secret).'
+        required: false
+        type: string
+      CUSTOM_PROVIDER_KEY3_NAME:
+        description: 'Env var name for slot 3 (plain input, not secret).'
+        required: false
+        type: string
+
+    secrets:
+      SOURCE_GITHUB_TOKEN:
+        description: 'PAT with repo scope — machine labels, pushes, PR/issue API (secrets: inherit does not cross repository boundaries).'
+        required: true
+      ZAI_CODE_KEY:
+        description: 'z.ai API key (dev/rework provider + review queue fallback)'
+        required: false
+      KIMI_REVIEW_KEY:
+        description: 'kimi API key (review provider, first in the queue)'
+        required: false
+      ZAI_CODE_KEY_1:
+        description: 'z.ai fallback key slot 1 (separate account) - lands in the job env as ZAI_CODE_KEY_1 for the fa provider resolver (gh-1381)'
+        required: false
+      ZAI_CODE_KEY_2:
+        description: 'z.ai fallback key slot 2 - see ZAI_CODE_KEY_1.'
+        required: false
+      ZAI_CODE_KEY_3:
+        description: 'z.ai fallback key slot 3 - see ZAI_CODE_KEY_1.'
+        required: false
+      ZAI_CODE_KEY_4:
+        description: 'z.ai fallback key slot 4 - see ZAI_CODE_KEY_1.'
+        required: false
+      ZAI_CODE_KEY_5:
+        description: 'z.ai fallback key slot 5 - see ZAI_CODE_KEY_1.'
+        required: false
+      CUSTOM_PROVIDER_KEY1:
+        description: 'Generic provider-key slot 1 — value lands in the agent job env under CUSTOM_PROVIDER_KEY1_NAME. The factory never knows key names; the caller stub documents which repo secret maps here.'
+        required: false
+      CUSTOM_PROVIDER_KEY2:
+        description: 'Generic provider-key slot 2 — see CUSTOM_PROVIDER_KEY1.'
+        required: false
+      CUSTOM_PROVIDER_KEY3:
+        description: 'Generic provider-key slot 3 — see CUSTOM_PROVIDER_KEY1.'
+        required: false
+      APP_ID:
+        description: 'Optional GitHub App id (awf#52). With APP_PRIVATE_KEY set, every GitHub API call and git push in the leg rides a per-job App installation token (10x the PAT rate budget — the ai-teammate PAT exhausted its 5000 req/h and killed SM ticks, dmtools-agents run 39034080472) instead of SOURCE_GITHUB_TOKEN. Absent => PAT, byte-identical to the pre-App behavior.'
+        required: false
+      APP_PRIVATE_KEY:
+        description: 'Private key (PEM) of the APP_ID GitHub App.'
+        required: false
+      ENV_VAR_DEV_QUEUE:
+        description: 'FA_PROVIDERS_QUEUE JSON for dev/rework runners (fa-bug-dev, fa-story-dev, fa-rework); may also be passed via vars.ENV_VAR_DEV_QUEUE.'
+        required: false
+      ENV_VAR_REVIEW_QUEUE:
+        description: 'FA_PROVIDERS_QUEUE JSON for review runner (fa-review); may also be passed via vars.ENV_VAR_REVIEW_QUEUE.'
+        required: false
+
+# NOTE: no `concurrency` here — the caller stub owns the per-issue group.
+# A reusable workflow with the SAME group as its caller deadlocks: the caller
+# holds the group while the called workflow waits for it forever (pending, 0 jobs).
+
+permissions:
+  contents: write
+  pull-requests: write
+  issues: write
+  # actions/cache@v6 save phase needs actions:write on github.token.
+  actions: write
+
+jobs:
+  guard:
+    runs-on: ${{ inputs.runner || 'ubuntu-slim' }}
+    outputs:
+      run: ${{ steps.check.outputs.run }}
+      runner: ${{ steps.check.outputs.runner }}
+      config: ${{ steps.check.outputs.config }}
+      kind: ${{ steps.check.outputs.kind }}
+      anchor: ${{ steps.check.outputs.anchor }}
+    steps:
+      - name: Checkout target repository (config, runners)
+        uses: actions/checkout@v7
+        with:
+          # caller-repo checkout: the factory reads .dmtools/config.js from
+          # the TARGET repository, never from the factory pack
+          ref: ${{ github.ref }}
+          # gate job only: config.js at the head + API guards — no git
+          # history walks. fetch-depth 0 cloned the FULL history here
+          # (~1 min on fa, every leg) for nothing.
+          fetch-depth: 1
+
+      # GitHub App auth (awf#52): with APP_ID + APP_PRIVATE_KEY secrets,
+      # every GitHub API call / git push in this job rides a per-job App
+      # installation token instead of the PAT. Minted HERE, in each
+      # consuming job, because GitHub strips secret-bearing job outputs
+      # (tokens cannot cross jobs). Absent APP_* secrets =>
+      # SOURCE_GITHUB_TOKEN / github.token exactly as before.
+      - name: Resolve GitHub auth (App -> PAT)
+        id: app
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+        run: |
+          if [ -n "$APP_ID" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "auth: app"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "auth: pat"
+          fi
+
+      - name: Mint GitHub App installation token
+        id: app-token
+        if: steps.app.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: Fetch factory scripts (this repo @ invocation ref)
+        # Stage-2 de-bloat delivery: the guard's domain step (scripts/
+        # teammate-dispatch-gate.sh) rides the same immutable factory-kit
+        # fetch as the teammate job — scripts/ is checked out at EXACTLY the
+        # ref the caller invoked (github.workflow_ref), so the gate logic can
+        # never skew from the workflow version that calls it. Strict, unlike
+        # the teammate fetch: the guard has no FACTORY_ROOT fallback, so a
+        # failed delivery must red the run, not silently skip the gate.
+        env:
+          AWF_REF: ${{ inputs.factory_home_ref }}
+        run: |
+          ref="$AWF_REF"
+          dir="${RUNNER_TEMP}/factory-kit"
+          git init -q "$dir"
+          git -C "$dir" remote add origin https://github.com/IstiN/dmtools-agentic-workflows.git
+          git -C "$dir" fetch -q --depth 1 origin "$ref" \
+            || { echo "::error::factory scripts fetch failed at $ref — the dispatch gate cannot run"; exit 1; }
+          git -C "$dir" checkout -q FETCH_HEAD -- scripts/
+          [ -f "$dir/scripts/teammate-dispatch-gate.sh" ] \
+            || { echo "::error::scripts/teammate-dispatch-gate.sh missing at $ref"; exit 1; }
+      - name: Decide whether this event is for the agent
+        id: check
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NUMBER: ${{ inputs.issue }}
+          PR_NUMBER: ${{ inputs.pr }}
+          # Event context rides through from the caller (issues events) —
+          # empty for pure dispatches. The guard ALWAYS refreshes from the
+          # API (queued runs see a stale payload); this is only a fallback.
+          ASSIGNEES: ${{ join(github.event.issue.assignees.*.login, ' ') }}
+          LABELS: ${{ join(github.event.issue.labels.*.name, ' ') }}
+          ACTOR: ${{ github.event.action || github.event_name }}
+          # #544: the `labeled` event sender — the owner-override gate checks
+          # its repo permission before honoring a manual agent:rework.
+          # Empty for schedule-scan dispatches (SM ticks): the label is
+          # trusted as-is there (see rework_override_ok below).
+          SENDER: ${{ github.event.sender.login || '' }}
+          # Comment-resume: issue_comment events re-arm a dev leg when
+          # the first HUMAN reply lands on an ai_questions_asked ticket.
+          EVENT_NAME: ${{ github.event_name }}
+          COMMENT_AUTHOR: ${{ github.event.comment.user.login || '' }}
+          COMMENT_ID: ${{ github.event.comment.id || '' }}
+          INPUT_LEG: ${{ inputs.leg }}
+          INPUT_REASON: ${{ inputs.reason }}
+          # The assignee gate below compares against the machine login.
+          # AGENT_HANDLE lives on the TEAMMATE job's env — without it here
+          # the guard's $AGENT_HANDLE is empty, `grep -w` never matches, and
+          # assignment-triggered dev legs never start (live: dmtools-dart
+          # run 35519287617 — issue #173 assigned to ai-teammate → skipped).
+          AGENT_HANDLE: ai-teammate
+        # Body: scripts/teammate-dispatch-gate.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/teammate-dispatch-gate.sh"
+
+  teammate:
+    needs: guard
+    if: needs.guard.outputs.run == 'true'
+    runs-on: ${{ inputs.runner || 'ubuntu-slim' }}
+    # A real fix is a 40-80 minute agent session (gh-623 burned a full RCA +
+    # TDD cycle at exactly 61 minutes and the job was killed mid-work); dev
+    # legs over Flutter sources run the analyzer + full flutter test suite
+    # and live 2-3 hours (fa gh-1077 leg was killed mid-work at exactly 110
+    # on 2026-09-30). The autocommit timer (300s) bounds the blast radius of
+    # a kill; this timeout bounds the bill.
+    timeout-minutes: 260
+    # Workflow-level env is NOT supported in reusable (workflow_call)
+    # workflows — the factory failed validation at startup until this
+    # moved down to the job.
+    env:
+      AGENT_HANDLE: ai-teammate
+      FA_VERSION: ${{ vars.FA_VERSION_MACHINE || vars.FA_VERSION || 'latest' }}
+      DMTOOLS_VERSION: ${{ vars.DMTOOLS_VERSION || 'latest' }}
+      MAX_AUTO_REWORK_ROUNDS: ${{ vars.MAX_AUTO_REWORK_ROUNDS || 2 }}
+    steps:
+      - name: Checkout target repository
+        uses: actions/checkout@v7
+        with:
+          # dmtools-agents#1096: fork-PR legs check out refs/pull/<N>/head;
+          # empty resolves the default ref exactly as before.
+          ref: ${{ inputs.checkout_ref || '' }}
+          # NO submodules and NO agents fetch here: the factory works with
+          # RELEASES (factory kit + per-agent packs), it never materializes
+          # the dmtools-agents tree in leg worktrees — that tree is the
+          # integration-TEST target's own business (epam/dmtools-dart#412
+          # fetches dmtools-agents@main in its own quality.yml).
+          # Materializing agents/ here produced embedded-repo gitlinks
+          # (dart ai/gh-379, fa ai/gh-1646/1643, 2026-10-16).
+          persist-credentials: false
+
+
+      # GitHub App auth (awf#52): with APP_ID + APP_PRIVATE_KEY secrets,
+      # every GitHub API call / git push in this job rides a per-job App
+      # installation token instead of the PAT. Minted HERE, in each
+      # consuming job, because GitHub strips secret-bearing job outputs
+      # (tokens cannot cross jobs). Absent APP_* secrets =>
+      # SOURCE_GITHUB_TOKEN / github.token exactly as before.
+      - name: Resolve GitHub auth (App -> PAT)
+        id: app
+        env:
+          APP_ID: ${{ secrets.APP_ID }}
+        run: |
+          if [ -n "$APP_ID" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+            echo "auth: app"
+          else
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "auth: pat"
+          fi
+
+      - name: Mint GitHub App installation token
+        id: app-token
+        if: steps.app.outputs.enabled == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ secrets.APP_ID }}
+          private-key: ${{ secrets.APP_PRIVATE_KEY }}
+
+      - name: "Fetch factory kit (this repo @ invocation ref — immutable)"
+        # Trust-boundary scripts (git push guard, source PAT credentials)
+        # ride the SAME immutable ref the caller invoked this workflow at
+        # (github.workflow_ref = owner/repo/.github/workflows/<name>.yml@<ref>)
+        # — a PR head can no longer supply them (self-host security,
+        # 2026-10-01) and the script version can never skew from the workflow
+        # version that calls it. Plain git (no action): GitLab-portable.
+        #
+        # RUNNER_TEMP, never $GITHUB_WORKSPACE: a nested git repo inside the
+        # workspace poisons every downstream `git add` (the gitlink "does
+        # not have a commit checked out", exit 128 — live fa gh-1000
+        # 2026-10-03: PR staging, origin-sync clean-tree gate, and the
+        # session timer auto-commit all tripped on it).
+        env:
+          AWF_REF: ${{ inputs.factory_home_ref }}
+        run: |
+          ref="$AWF_REF"
+          dir="${RUNNER_TEMP}/factory-kit"
+          git init -q "$dir"
+          git -C "$dir" remote add origin https://github.com/IstiN/dmtools-agentic-workflows.git
+          git -C "$dir" fetch -q --depth 1 origin "$ref" \
+            || { echo "::warning::kit fetch failed — falling back to FACTORY_ROOT copies"; exit 0; }
+          git -C "$dir" checkout -q FETCH_HEAD -- kit/
+          git -C "$dir" checkout -q FETCH_HEAD -- scripts/ 2>/dev/null || true  # stage-1 de-bloat: step bodies live in scripts/ (same immutable ref)
+          [ -f "$dir/kit/git-push-guard.sh" ] || { echo "::warning::kit incomplete at $ref — falling back"; rm -rf "$dir"; exit 0; }
+          # Kit liveness probe (awf#7): a guard whose shebang is not line 1
+          # silently executes under /bin/sh and dies with "Syntax error" on
+          # every git call — the whole dev session loses git (branch setup,
+          # timer auto-commit, PR post-action) with quiet skips downstream.
+          head -1 "$dir/kit/git-push-guard.sh" | grep -q '^#!.*bash' \
+            || { echo "::error::kit git-push-guard.sh lost its shebang (line 1) at $ref — refusing to arm a broken guard"; exit 1; }
+          cp "$dir/kit/git-push-guard.sh" "$RUNNER_TEMP/git-probe" && chmod +x "$RUNNER_TEMP/git-probe"
+          "$RUNNER_TEMP/git-probe" version >/dev/null 2>&1 \
+            || { echo "::error::kit git-push-guard.sh does not execute (probe failed) at $ref"; exit 1; }
+
+      - name: "Fetch factory-setup (dmtools-agents releases — no tree checkout)"
+        # Owner mandate 2026-10-03: the factory NEVER clones the
+        # dmtools-agents tree. The workflow glue the run needs —
+        # setup/ toolbelt (install.sh, cache.sh, review-verdict.sh,
+        # fa-session.sh, ...), scripts/git-push-guard.sh fallback and the
+        # four legacy leg configs — ships as the factory-setup-*.zip
+        # release asset (built by ci/release_packs.mjs, rides every
+        # agents-rel-* tag).
+        # Compat: a pre-mounted factory-agents/ tree still WINS over the
+        # zip — hosts that intentionally mount the tree (dmtools-agents'
+        # own factory-probe, forks pinning local trees) keep their copies.
+        # FACTORY_ROOT carries the winner for every later step.
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          PACK_TAG: ${{ vars.DMTOOLS_PACK_REGISTRY }}
+          # awf#25: AGENTS_VERSION is the documented pin knob (same
+          # semantics as factory-sm.yml) — when pinned to a concrete
+          # agents-rel-* tag it takes PRECEDENCE over the registry
+          # variable for the setup pack AND the runtime pack registry.
+          AGENTS_KNOB: ${{ vars.AGENTS_VERSION || 'latest' }}
+        # Body: scripts/fetch-factory-setup.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/fetch-factory-setup.sh"
+
+      - name: "Resolve parent config (pack launch.json wins, tree fallback)"
+        # Wave 2 (owner 2026-10-01): teammate packs are self-sufficient —
+        # the unpacked pack's launch.json IS the launch contract and WINS
+        # over the legacy tree copy. Pack cache root (dmtools
+        # AgentPackResolver): ~/.dmtools/packs/<agent>-<version>/ —
+        # populated by `dmtools run` resolving a <agent>@latest parent, so
+        # it is visible here on persistent-HOME/self-hosted runners and to
+        # every step AFTER the agent run; fresh hosted runners fall back to
+        # the legacy tree config until the run unpacks the pack. Neither
+        # source present ⇒ loud fail (old pin without tree configs and
+        # without a Wave-2 pack). fa-session.sh/run-agent.sh derive the
+        # agent identity from the pack DIR, so naming stays stable either
+        # way. Plain bash: GitLab-portable.
+        env:
+          LEGACY_CONFIG: ${{ needs.guard.outputs.config }}
+        # Body: scripts/resolve-parent-config.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/resolve-parent-config.sh"
+
+      - name: Export fa session identity + cache keys
+        # AI_TEAMMATE_CONFIG_FILE comes from the resolve step above
+        # (pack launch.json wins) via GITHUB_ENV.
+        env:
+          AI_TEAMMATE_DISPLAY_KEY: GH-${{ needs.guard.outputs.anchor }}
+          AI_TEAMMATE_CONCURRENCY_KEY: ${{ needs.guard.outputs.anchor }}
+        run: bash "${FACTORY_ROOT}/setup/cache.sh" keys fa-session
+
+      - name: Restore fa session (resume the ticket conversation)
+        # actions/cache saves are denied on issues-event runs (job token is
+        # cache-read-only there), so the session tree rides a dedicated git
+        # branch per issue; the per-issue concurrency group serializes writers.
+        env:
+          FA_SESS_BRANCH: fa-sess/${{ needs.guard.outputs.anchor }}
+        # Engine-side since dmtools-agents#943: the fa-session restore from the
+        # fa-sess/<anchor> git branch is session-lifecycle logic and ships in
+        # the factory-setup zip (pack agents-rel-20261016-215704+). The awf
+        # copy is gone — this is the only source now (ordered flip: pack
+        # landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/restore-fa-session.sh"
+
+      - name: Cache fa CLI (by version)
+        if: env.FA_VERSION != 'latest'
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.local/bin/fa
+            ~/lib
+          key: fa-${{ env.FA_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: Resolve dmtools CLI version (latest -> current tag)
+        # 'latest' (or empty) resolves to the current release tag so the
+        # version-locked install.sh URL keeps working; owner mandate
+        # 2026-10-01: machine legs always track the latest CLI/agents.
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        # Body: scripts/resolve-dmtools-version.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/resolve-dmtools-version.sh"
+
+      - name: Cache dmtools CLI (by version)
+        uses: actions/cache@v6
+        with:
+          path: ~/.dmtools/bin
+          key: dmtools-${{ env.DMTOOLS_VERSION }}-${{ runner.os }}-${{ runner.arch }}
+
+      - name: "Install prerequisites (fa; no-op on cache hit)"
+        # Authenticated gh api download first — anonymous release-asset
+        # downloads hit GitHub edge caches that served stale 404s for hours
+        # after a re-cut release (observed 2026-09-12).
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        # Body: scripts/install-fa-cli.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/install-fa-cli.sh"
+
+      - name: Install dmtools CLI (pinned release bundle)
+        # The installer ships as a release asset, version-locked to the
+        # bundle it installs — no copy of install.sh in the target repo.
+        # Body: scripts/install-dmtools-cli.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          DMTOOLS_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/install-dmtools-cli.sh"
+
+      # flutter-action treats a literal version string strictly — the words
+      # stable/beta/main/master are CHANNELS and crash the action ("Unable
+      # to determine Flutter version for channel: stable", live: gh-623 run
+      # 35370007049). Two steps with plain if-comparisons — the GH parser
+      # rejects map-indexing expressions inside with:.
+      - name: Set up Java for agent work
+        if: inputs.java-version != ''
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: ${{ inputs.java-version }}
+          # Cache what the target repository builds with; empty = no cache.
+          cache: ${{ hashFiles('**/pom.xml') != '' && 'maven' || hashFiles('**/*.gradle*', '**/gradle-wrapper.properties') != '' && 'gradle' || '' }}
+          # Keep the runner's own Maven settings (mirrors, credentials) on self-hosted runners.
+          overwrite-settings: false
+
+      - name: Set up Node.js for agent work
+        if: inputs.node-version != ''
+        uses: actions/setup-node@v5
+        with:
+          node-version: ${{ inputs.node-version }}
+
+      - name: Set up Python for agent work
+        if: inputs.python-version != ''
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Set up Flutter for agent work (channel)
+        if: inputs.flutter-version == 'stable' || inputs.flutter-version == 'beta' || inputs.flutter-version == 'main' || inputs.flutter-version == 'master'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: ${{ inputs.flutter-version }}
+          cache: true
+
+      - name: Set up Flutter for agent work (pinned version)
+        if: inputs.flutter-version != '' && !(inputs.flutter-version == 'stable' || inputs.flutter-version == 'beta' || inputs.flutter-version == 'main' || inputs.flutter-version == 'master')
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ inputs.flutter-version }}
+          cache: true
+
+      - name: Set up Dart for agent work
+        if: inputs.dart-version != '' && inputs.flutter-version == ''
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: ${{ inputs.dart-version }}
+
+      - name: Verify prerequisites
+        env:
+          FLUTTER_VERSION: ${{ inputs.flutter-version }}
+          DART_VERSION: ${{ inputs.dart-version }}
+        # Body: scripts/verify-prerequisites.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/verify-prerequisites.sh"
+
+      - name: Configure Git Author + push credentials
+        # Purge the checkout's App token and make SOURCE_GITHUB_TOKEN the
+        # credential that wins for github.com pushes (all logic in the
+        # shared installer — one copy serves every push path in the job).
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+        run: bash "${RUNNER_TEMP}/factory-kit/kit/install-source-git-credentials.sh" 2>/dev/null \
+            || bash "${FACTORY_ROOT}/setup/install-source-git-credentials.sh"
+
+      - name: Trace git credential stack (push-time evidence)
+        # gh-63 Task 1 — same run that pushes, right before the agent.
+        # What each section proves:
+        #   --show-origin        WHERE each credential source lives; the
+        #                        extraheader section must come back empty —
+        #                        asserted below, so any resurrection of the
+        #                        App-token header (checkout layout change,
+        #                        mid-run config write) fails the run here
+        #                        instead of silently re-arming bot pushes
+        #   submodule foreach    same proof for each submodule local config
+        #                        (checkout arms those with submodules: true)
+        #   git credential fill  dry-runs the exact push-path resolution and
+        #                        shows the winning username; the password is
+        #                        masked, and the helper's stderr line confirms
+        #                        SOURCE_GITHUB_TOKEN served the credential
+        env:
+          SOURCE_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+        # Body: scripts/trace-git-credentials.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/trace-git-credentials.sh"
+
+      - name: Seed local git excludes (factory workspace artifacts)
+        # Everything the factory/agent scribbles into the workspace that must
+        # NEVER reach a commit (agents run `git add -A`). .git/info/exclude is
+        # local-only by construction — no .gitignore pollution in agent PRs.
+        # Body: scripts/seed-git-excludes.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/seed-git-excludes.sh"
+
+      - name: Write the issue into the agent input folder
+        if: inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NUMBER: ${{ inputs.issue }}
+        # Body: scripts/write-input-issue.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/write-input-issue.sh"
+
+      - name: Write the PR into the agent input folder (PR-anchored runs)
+        # #687: the PR is the anchor — the pr-N contextId is what the agent
+        # scripts key on; ticket.json carries the same tracker-contract
+        # shape so hydration paths stay uniform.
+        if: inputs.pr != ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          PR_NUMBER: ${{ inputs.pr }}
+        # Body: scripts/write-input-pr.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/write-input-pr.sh"
+
+      - name: Mark machine job started (issue task list)
+        # Deterministic start marker in the issue body — survives agent
+        # crashes/timeouts because the DONE twin below runs on always().
+        # Contract: a "## Machine jobs" section with one task-list line per
+        # factory run; the line's run URL is the unique id used to flip it.
+        # PR-anchored runs skip it: no issue body to carry the task list.
+        if: inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN || github.token }}
+          NUMBER: ${{ inputs.issue }}
+          JOB_LEG: ${{ needs.guard.outputs.kind }}
+          RUNNER: ${{ needs.guard.outputs.runner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        # Body: scripts/mark-job-started.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/mark-job-started.sh"
+
+      - name: Export custom provider key slots (1-3) → job env
+        # Generic numbered slots (owner decision 2026-10-13): the factory
+        # never hardcodes provider key names — the caller stub maps each
+        # slot from a plain repo secret and names the env var it lands as
+        # (the stub comment documents the slot→key mapping). Values ride
+        # the secrets context → runner-masked natively in every log; empty
+        # slots are skipped, half-configured slots warn.
+        env:
+          CUSTOM_PROVIDER_KEY1: ${{ secrets.CUSTOM_PROVIDER_KEY1 }}
+          CUSTOM_PROVIDER_KEY1_NAME: ${{ inputs.CUSTOM_PROVIDER_KEY1_NAME }}
+          CUSTOM_PROVIDER_KEY2: ${{ secrets.CUSTOM_PROVIDER_KEY2 }}
+          CUSTOM_PROVIDER_KEY2_NAME: ${{ inputs.CUSTOM_PROVIDER_KEY2_NAME }}
+          CUSTOM_PROVIDER_KEY3: ${{ secrets.CUSTOM_PROVIDER_KEY3 }}
+          CUSTOM_PROVIDER_KEY3_NAME: ${{ inputs.CUSTOM_PROVIDER_KEY3_NAME }}
+        # Body: scripts/export-provider-key-slots.sh (stage-1 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/export-provider-key-slots.sh"
+
+      - name: Run agent (fa provider via runner env overrides)
+        id: run_agent
+        # Hard cap under the job's 260 min: a hung agent session must FAIL
+        # the leg (the always() post-actions then run inside the remaining
+        # budget and the red path re-queues) instead of the job-level
+        # timeout killing everything mid-post-action. NOT 45: a real fix is
+        # a 40-80 minute session (gh-623 was killed mid-work at exactly 61).
+        # NOT 110: dev legs over Flutter sources run the analyzer + the
+        # full flutter test suite — fa gh-1077 was killed mid-work at
+        # exactly 110 (live flutter_tester orphans at teardown, PR step
+        # never reached) — 2026-09-30.
+        timeout-minutes: 240
+        env:
+          CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          RUNNER: ${{ needs.guard.outputs.runner }}
+          AI_AGENT_PROVIDER: fa
+          # dmtools-agents#1096: the rework leg reads the fork pull ref
+          # (js/common/forkCheckout.js envCheckoutRef) — empty for same-repo.
+          CHECKOUT_REF: ${{ inputs.checkout_ref }}
+          # AI_TEAMMATE_CONFIG_FILE rides GITHUB_ENV from the resolve step
+          # (pack launch.json wins, legacy tree fallback).
+          AI_TEAMMATE_DISPLAY_KEY: GH-${{ needs.guard.outputs.anchor }}
+          AI_TEAMMATE_CONCURRENCY_KEY: ${{ needs.guard.outputs.anchor }}
+          ZAI_CODE_KEY: ${{ secrets.ZAI_CODE_KEY }}
+          # gh-1381 fallback keys: literal pass-through — absent secrets resolve to
+          # empty strings, which the fa provider resolver treats as "no fallback"
+          # (it probes ZAI_CODE_KEY_1.._5 for same-provider failover entries).
+          ZAI_CODE_KEY_1: ${{ secrets.ZAI_CODE_KEY_1 }}
+          ZAI_CODE_KEY_2: ${{ secrets.ZAI_CODE_KEY_2 }}
+          ZAI_CODE_KEY_3: ${{ secrets.ZAI_CODE_KEY_3 }}
+          ZAI_CODE_KEY_4: ${{ secrets.ZAI_CODE_KEY_4 }}
+          ZAI_CODE_KEY_5: ${{ secrets.ZAI_CODE_KEY_5 }}
+          KIMI_REVIEW_KEY: ${{ secrets.KIMI_REVIEW_KEY }}
+          ENV_VAR_DEV_QUEUE: ${{ secrets.ENV_VAR_DEV_QUEUE || vars.ENV_VAR_DEV_QUEUE }}
+          ENV_VAR_REVIEW_QUEUE: ${{ secrets.ENV_VAR_REVIEW_QUEUE || vars.ENV_VAR_REVIEW_QUEUE }}
+          SOURCE_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+          # Agent-pack registry base (dm.ai #579): runners may parent packs
+          # by REGISTRY ref (`pr_review@latest`) — the resolver reads the
+          # releases base (incl. catalog.json) from this env. Callers set
+          # the repo VARIABLE to their pinned dmtools-agents release tag;
+          # unset (or empty) keeps the previous file-only behavior and the
+          # resolver fails with an explicit "no pack registry" error.
+          DMTOOLS_PACK_REGISTRY: ${{ vars.DMTOOLS_PACK_REGISTRY }}
+          # gh operations inside the session must act AS the SOURCE account:
+          # events created with GITHUB_TOKEN do not trigger workflows.
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN || github.token }}
+        run: |
+          # awf#25 pin parity: when the setup resolved a concrete
+          # agents-rel-* tag, the runtime registry base must point at
+          # THAT release (catalog + zips + .sha256 sidecars), not the
+          # floating repo variable — otherwise `<agent>@latest` refs
+          # bypass the pin and a broken newest release takes down pinned
+          # fleets (live: fa pr-1350 review leg 2026-10-06). Mirrors
+          # factory-sm.yml's tick export and merge-trigger's derive.
+          if [ -n "${RESOLVED_AGENTS_TAG:-}" ]; then
+            export DMTOOLS_PACK_REGISTRY="https://github.com/IstiN/dmtools-agents/releases/download/${RESOLVED_AGENTS_TAG}"
+            echo "→ pack registry pinned to ${RESOLVED_AGENTS_TAG} (AGENTS_VERSION parity, awf#25)"
+          fi
+          # #542 mechanical guard: interpose the git push/commit guard shim at
+          # the FRONT of PATH before `dmtools run` so EVERY push path in the
+          # session is covered — both the fa agent's own shell tool (inherits
+          # the dmtools process env) and the JS pre/post-actions'
+          # cli_execute_command (PATH-resolved `git`). Refuses pushes to
+          # main/master/default branch and closing keywords in commit
+          # messages. Deliberately NOT written to $GITHUB_PATH: later workflow
+          # steps (session-branch persistence) push legitimately.
+          GIT_GUARD_BIN="${RUNNER_TEMP:-/tmp}/git-push-guard-bin"
+          mkdir -p "${GIT_GUARD_BIN}"
+          GUARD="${RUNNER_TEMP}/factory-kit/kit/git-push-guard.sh"
+          [ -f "$GUARD" ] || GUARD="${FACTORY_ROOT}/scripts/git-push-guard.sh"
+          ln -sf "$GUARD" "${GIT_GUARD_BIN}/git"
+          export PATH="${GIT_GUARD_BIN}:${PATH}"
+          git --version  # resolves through the shim — proves the wiring
+          # FULL session trace: FA_LOG_FILE tees every line fa prints to the
+          # file, uploaded as an artifact below; dmtools mirrors child output
+          # live to its own stderr, so the agent's work streams into the log.
+          FA_LOG_FILE="${GITHUB_WORKSPACE}/.dmtools/fa-trace.log"
+          export FA_LOG_FILE
+          mkdir -p "$(dirname "${FA_LOG_FILE}")"
+          touch "${FA_LOG_FILE}"
+          echo "fa full trace: ${FA_LOG_FILE}"
+          # Body: scripts/dmtools-selfheal.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+          # SOURCED so the healed PATH propagates to the rest of the step).
+          . "${RUNNER_TEMP}/factory-kit/scripts/dmtools-selfheal.sh"
+          RUN_OUTPUT="${GITHUB_WORKSPACE}/.dmtools/run-output.txt"
+          # #687: machine login rides jobParams so PR-anchored verdicts arm
+          # the merge pipeline regardless of what the checked-out branch's
+          # .dmtools/config.js carries (postPRReviewComments reads
+          # jobParams.machineAuthor first).
+          DMTOOLS_ARGS=()
+          MA='${{ inputs.machine-author }}'
+          if [ -n "$MA" ]; then
+            DMTOOLS_ARGS+=('{"params":{"jobParams":{"machineAuthor":"'"$MA"'"}}}')
+          fi
+          # Engine-side since dmtools-agents#943: the fa-trace watchdog ships
+          # in the factory-setup zip (pack agents-rel-20261016-215704+); the
+          # awf copy is gone — this is the only source now (ordered flip:
+          # pack landed first). Backgrounded like the inline `( ... ) &`
+          # subshell it replaced at extraction.
+          RUN_OUTPUT="${RUN_OUTPUT}" bash -e "${RUNNER_TEMP}/factory-setup/scripts/fa-trace-watchdog.sh" &
+          WATCHDOG_PID=$!
+          # Body: scripts/stall-capture.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+          # backgrounded like the inline `( ... ) &` subshell it replaces).
+          bash -e "${RUNNER_TEMP}/factory-kit/scripts/stall-capture.sh" &
+          STALL_MON_PID=$!
+          trap 'kill "${WATCHDOG_PID}" "${STALL_MON_PID}" 2>/dev/null || true' EXIT
+          dmtools run "${RUNNER}" ${DMTOOLS_ARGS[@]+"${DMTOOLS_ARGS[@]}"} \
+            --metadata '{"contextId":"${{ needs.guard.outputs.anchor }}"}' \
+            --ciRunUrl "${CI_RUN_URL}" --debug 2>&1 | tee "${RUN_OUTPUT}"
+          RC=${PIPESTATUS[0]}
+          exit "${RC}"
+
+      - name: Publish leg token usage (fa-tokens ledger -> factory-data)
+        # Factory-board token spend (dmtools-agents#781 producer side): the
+        # fa CLI prints a `fa-tokens:` ledger line per session segment into
+        # the run output; sum them and append one row per leg under
+        # data/fa-tokens.json on the factory-data branch — the shape the SM
+        # tick's fetchTokensFromBranch consumes (card.tokens rows
+        # {leg, at, prompt, completion, total}, key 'pr-N'/'issue-N').
+        # Tokens are decorative: ANY miss (no ledger line, 404 first
+        # publish, conflict after retries) warns and moves on — this step
+        # must never redden a green leg nor gate a failed one. always():
+        # the cost happened even when the agent run above failed/timed out.
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN || github.token }}
+          REPO: ${{ github.repository }}
+          ANCHOR: ${{ needs.guard.outputs.anchor }}
+          KIND: ${{ needs.guard.outputs.kind }}
+          CONFIG: ${{ needs.guard.outputs.config }}
+          RUN_OUTPUT: ${{ github.workspace }}/.dmtools/run-output.txt
+          DATA_BRANCH: factory-data
+          DATA_PATH: data/fa-tokens.json
+        # Engine-side since dmtools-agents#940: the token-usage ledger publish
+        # is SM cycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-212752+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/publish-token-usage.sh"
+
+      - name: Mark machine job done (issue task list)
+        # always(): the checkbox flips even when the agent run above timed
+        # out, was cancelled, or failed — the marker can never dangle.
+        # PR-anchored runs skip it (no issue task list).
+        if: always() && inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN || github.token }}
+          NUMBER: ${{ inputs.issue }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          JOB_RESULT: ${{ job.status }}
+        # Body: scripts/mark-job-done.sh (stage-2 de-bloat — byte-extracted, behavior-identical;
+        # delivered via the factory-kit fetch at the invocation ref).
+        run: bash -e "${RUNNER_TEMP}/factory-kit/scripts/mark-job-done.sh"
+
+      - name: Park the lane on a provider-chain death (review runs only)
+        id: provider_park
+        # gh-1381 follow-up (flutter_agent_harness #2059 loop): when the review
+        # agent's session died of a provider-chain exhaustion, the verdict file
+        # is empty and the old flow cleared the trigger for an identical retry
+        # — 14+ identical legs overnight. Instead: classify the fa trace tail,
+        # PARK the lane (provider_quota label; shouldSkipForQuotaPark skips
+        # every dispatch lane; the probe cadence or a human lifts), leave the
+        # needs-human diagnosis to the apply step's gh-305 path on non-provider
+        # misses, and fail RED so the run never reads green.
+        if: ${{ always() && inputs.leg == 'review' }}
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN || github.token }}
+          NUMBER_PR: ${{ inputs.pr }}
+          NUMBER_ISSUE: ${{ inputs.issue }}
+        run: |
+          set -euo pipefail
+          TRACE="${GITHUB_WORKSPACE}/.dmtools/fa-trace.log"
+          if [ -f "${RUNNER_TEMP}/factory-setup/outputs/pr_review.json" ] || [ -f "outputs/pr_review.json" ]; then
+            echo "verdict file present — provider-park classification skipped"
+            exit 0
+          fi
+          TAIL="$(tail -c 800 "$TRACE" 2>/dev/null || true)"
+          # Classification = the gh-1087 vocabulary FAMILIES (provider-death
+          # family: exhausted chain / quota & billing / 429-led outage), NOT a
+          # single cause - per the loop-ideas review: one hardcoded signature
+          # was rejected. Unknown tails fall through to the gh-305 path.
+          if ! printf '%s' "$TAIL" | grep -qiE 'provider chain exhausted|usage[ _-]?limit|quota|billing|insufficient (credit|quota|balance)|429: rate limit|weekly .{0,12}usage limit'; then
+            echo "no provider-death-family signature in the trace tail — verdict-apply path proceeds"
+            exit 0
+          fi
+          NUM="${NUMBER_PR:-$NUMBER_ISSUE}"
+          if [ -z "$NUM" ]; then
+            echo "::error::provider-chain death but no ticket number — cannot park"
+            exit 1
+          fi
+          gh issue edit "$NUM" --add-label provider_quota --repo "$GITHUB_REPOSITORY"
+          gh issue comment "$NUM" --repo "$GITHUB_REPOSITORY" --body "🅿️ **Provider-chain exhausted — lane parked (\`provider_quota\`).** The review agent's session died of provider rate limits mid-review; re-deriving now would fail identically. The lane stays parked until the probe cadence or a human lifts the label."
+          echo "::error::Provider chain exhausted — lane parked (provider_quota); verdict apply skipped (gh-1381 follow-up)"
+          exit 1
+
+      - name: Apply the review verdict (review runs only)
+        # Zero-maintainer keystone: convert the review agent's verdict into
+        # the label that drives the next machine step.
+        #   APPROVE (+ green CI on the PR head) → pr_approved → merge
+        #   CHANGES_REQUESTED / BLOCK           → agent:rework (bounded)
+        # Verdict extraction walks a fallback chain (gh-305: the old silent
+        # skip stranded the cycle post-review — no REQUEST_CHANGES → rework,
+        # no approval → merge):
+        #   pr_review.json → run output → machine-written PR comments →
+        #   machine-written issue comments → LOUD failure
+        # No verdict anywhere ⇒ ::error:: + needs-human + per-source
+        # diagnosis comment + exit 1 (the cycle is stranded; a human must
+        # label it). gh calls stay in this step; the parser stays pure —
+        # pack loop/verdict.sh first (Wave 2), legacy tree
+        # factory-agents/setup/review-verdict.sh fallback.
+        # The CI-green gate applies to the APPROVE path only: gating rework
+        # on green CI would deadlock exactly when CI is red because the code
+        # needs rework. A PAT is REQUIRED for labeling (mute GITHUB_TOKEN).
+        if: needs.guard.outputs.kind == 'review' && inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+          NUMBER: ${{ inputs.issue }}
+          RUN_OUTPUT: .dmtools/run-output.txt
+          MACHINE_AUTHOR: ${{ inputs.machine-author }}
+          MAX_ROUNDS: ${{ env.MAX_AUTO_REWORK_ROUNDS }}
+        # Engine-side since dmtools-agents#935: the verdict application is SM
+        # cycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-185247+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/apply-review-verdict.sh"
+
+      - name: Close the review cycle (review runs only)
+        # A review run must never re-queue itself: strip the queue label at
+        # completion (removing a label fires no `labeled` event).
+        if: always() && needs.guard.outputs.kind == 'review' && inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NUMBER: ${{ inputs.issue }}
+        # Engine-side since dmtools-agents#938: the review-cycle close is SM
+        # cycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-210033+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/close-review-cycle.sh"
+
+      - name: Close the rework cycle (rework runs only)
+        # Symmetric strip: a stale agent:rework would silently swallow every
+        # later CI-failure re-arm (and any human re-label). #544: on
+        # PR-anchored rework the label lives on the PR, not on an issue.
+        if: always() && contains(needs.guard.outputs.runner, 'rework')
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NUMBER: ${{ inputs.issue }}
+          PR_NUMBER: ${{ inputs.pr }}
+        # Engine-side since dmtools-agents#938: the rework-cycle close is SM
+        # cycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-210033+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/close-rework-cycle.sh"
+
+      - name: Persist fa project memory into the repository
+        # fa project memory (.fah/memory) committed back = agent knowledge
+        # accumulates in the repository. Best-effort on protected branches.
+        if: always()
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          SOURCE_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+        # Engine-side since dmtools-agents#943: the fa memory persist is
+        # session-lifecycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-215704+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/persist-fa-memory.sh"
+
+      - name: Quarantine poisoned fa session
+        # Owner RCA (dmd PR-266, 2026-09-27): the session store's dark side.
+        # A leg whose fa session hangs mid-run gets cancelled; the persist
+        # step below (always()) then SAVES the frozen session, and the
+        # restore step at the top of the NEXT leg re-loads it — three
+        # consecutive zombie legs resumed the same poisoned state (fa
+        # trace silent from the first minute of each) until the
+        # fa-sess/<anchor> branch was deleted by hand. The persist step is
+        # right that a failed run's session is valuable context — unless
+        # the session itself is the suspect. Fa streams every turn into
+        # FA_LOG_FILE, so a trace silent for the last N minutes of a
+        # failed/cancelled leg means the session stopped making progress;
+        # then: move the store aside (the persist step finds nothing and
+        # early-exits) AND delete fa-sess/<anchor> — otherwise the next
+        # leg restores the poison anyway. A leg that failed with an ACTIVE
+        # trace (a real error mid-work) keeps its session for the retry.
+        # Runs before the trace-artifact upload so the quarantined store
+        # ships with the diagnostics.
+        if: always() && (steps.run_agent.outcome == 'failure' || steps.run_agent.outcome == 'cancelled')
+        env:
+          FA_SESS_BRANCH: fa-sess/${{ needs.guard.outputs.anchor }}
+          SOURCE_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+          AGENT_OUTCOME: ${{ steps.run_agent.outcome }}
+        # Engine-side since dmtools-agents#943: the poisoned-session quarantine
+        # is session-lifecycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-215704+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/quarantine-fa-session.sh"
+
+      - name: Collect fa crash log (uncaught errors live outside the workspace)
+        # fa's last-resort handler appends uncaught errors (e.g. the
+        # "StreamSink is bound to a stream" abort-path crash on the hung
+        # dmd PR-266 legs) to $HOME/.fah/crash.log — outside the workspace,
+        # invisible to the artifact below. Copy it in, best-effort.
+        if: always()
+        # Engine-side since dmtools-agents#943: the crash-log collection is
+        # session-lifecycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-215704+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/collect-fa-crash-log.sh"
+
+      - name: Upload the full fa session trace
+        # AFTER the memory-persist push: the artifact must include the final
+        # helper invocation of the run.
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: fa-trace-${{ needs.guard.outputs.anchor }}-${{ github.run_id }}
+          path: |
+            .dmtools/fa-trace.log
+            .dmtools/run-output.txt
+            .dmtools/credential-helper.log
+            .dmtools/stall-capture.log
+            .dmtools/fa-crash.log
+            .dmtools/fa-sessions-quarantine/**
+          if-no-files-found: ignore
+
+      - name: Persist fa session to its git branch
+        # The save side of the git-based session store; runs even on failure
+        # (a failed run's session is exactly the context the next rework
+        # round needs). Best-effort.
+        if: always()
+        env:
+          FA_SESS_BRANCH: fa-sess/${{ needs.guard.outputs.anchor }}
+          SOURCE_GITHUB_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+          ANCHOR: ${{ needs.guard.outputs.anchor }}
+          CONFIG: ${{ needs.guard.outputs.config }}
+        # Engine-side since dmtools-agents#943: the fa-session persist to its
+        # git branch is session-lifecycle logic and ships in the factory-setup
+        # zip (pack agents-rel-20261016-215704+). The awf copy is gone — this
+        # is the only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/persist-fa-session.sh"
+
+      - name: Hand the issue to the reviewer (dev runs only)
+        # Remove-then-add agent:review so the `labeled` event always fires
+        # (re-adding an existing label is event-wise a no-op); agent:rework
+        # goes too — the guard routes on it with priority over review.
+        if: needs.guard.outputs.kind == 'dev' && inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || secrets.SOURCE_GITHUB_TOKEN }}
+          NUMBER: ${{ inputs.issue }}
+        # Engine-side since dmtools-agents#940: the issue-to-reviewer hand-off
+        # is SM cycle logic and ships in the factory-setup zip (pack
+        # agents-rel-20261016-212752+). The awf copy is gone — this is the
+        # only source now (ordered flip: pack landed first).
+        run: bash -e "${RUNNER_TEMP}/factory-setup/scripts/hand-issue-to-reviewer.sh"
+
+      - name: Link the run back to the issue
+        if: always() && inputs.pr == ''
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token || github.token }}
+          NUMBER: ${{ inputs.issue }}
+          OUTCOME: ${{ job.status }}
+          CI_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh issue comment "$NUMBER" --body \
+            "🤖 AI Teammate run ${OUTCOME}: ${CI_RUN_URL:-$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID}"

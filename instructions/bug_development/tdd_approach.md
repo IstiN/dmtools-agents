@@ -23,18 +23,6 @@ flowchart TD
     TDD --> RULES
 ```
 
-## RED quality
-
-- Before running, record the predicted failure in the RCA: the site and the reason.
-- RED means the test fails exactly as predicted.
-- Everything else is not RED: a green test, a build error, zero tests run, an infrastructure failure, or a failure at a different site than predicted.
-- Bootstrap for compiled languages: a compile or reference error naming the missing production symbol is the predicted first failure on a new site. Once the site exists, any build error (including one caused by your own test) is not RED.
-- If the test fails any other way, rework the test or re-check the RCA and run again before any production code.
-- Re-check only against the reported behavior as written. Never rewrite the prediction to match what your test happened to do.
-
-## Full suite
-
-- While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
-- Run the full test suite (the repo's configured full test run) once, before finishing. It is not part of the iteration loop.
-- A run counts only on the final revision: any change after it requires a re-run.
-- The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.
+RED-quality criteria and full-suite discipline are shared across legs: see
+`agents/instructions/common/tdd_shared_rules.md` — included next in this
+leg's prompt list and binding here.

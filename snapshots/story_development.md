@@ -171,14 +171,30 @@ flowchart TD
     TDD --> RULES
 ```
 
+RED-quality criteria and full-suite discipline are shared across legs: see
+`agents/instructions/common/tdd_shared_rules.md` — included next in this
+leg's prompt list and binding here.
+
+
+---
+
+### [8] `./agents/instructions/common/tdd_shared_rules.md`
+
+# TDD shared rules — RED quality and full-suite discipline
+
+These rules apply to every leg that follows the TDD loop (bug fixes, story
+development, PR rework). Each leg's `tdd_approach.md` carries that leg's flow
+diagram and leg-specific rules; this file carries the shared discipline, and
+it is included in the leg's prompt list right after `tdd_approach.md`.
+
 ## RED quality
 
-- Before running, record the predicted failure as a comment in the test: the behavior is absent, so the test fails at a site in the production code you are about to write (site + reason).
+- Before running, record the predicted failure — in the RCA, or as a comment in the test: the site and the reason.
 - RED means the test fails exactly as predicted.
 - Everything else is not RED: a green test, a build error, zero tests run, an infrastructure failure, or a failure at a different site than predicted.
 - Bootstrap for compiled languages: a compile or reference error naming the missing production symbol is the predicted first failure on a new site. Once the site exists, any build error (including one caused by your own test) is not RED.
-- If the test fails any other way, rework the test or re-check your prediction and run again before any production code.
-- Re-check only against the requirement as written. Never rewrite the prediction to match what your test happened to do.
+- If the test fails any other way, rework the test or re-check the RCA and run again before any production code.
+- Re-check only against the reported behavior (or requirement) as written. Never rewrite the prediction to match what your test happened to do.
 
 ## Full suite
 
@@ -190,7 +206,7 @@ flowchart TD
 
 ---
 
-### [8] `./agents/instructions/common/tdd_test_directory.md`
+### [9] `./agents/instructions/common/tdd_test_directory.md`
 
 # TDD Test Directory Rules
 
@@ -206,7 +222,7 @@ Write your failing test in the repository's existing test tree that matches the 
 
 ---
 
-### [9] `./agents/instructions/common/git_completion_guard.md`
+### [10] `./agents/instructions/common/git_completion_guard.md`
 
 # Git Completion & Closing-Keyword Guard
 
@@ -216,7 +232,7 @@ Write your failing test in the repository's existing test tree that matches the 
 
 ---
 
-### [10] `./agents/instructions/common/blocked_output_contract.md`
+### [11] `./agents/instructions/common/blocked_output_contract.md`
 
 # Blocked Output Contract (`outputs/blocked.json`)
 
@@ -236,7 +252,7 @@ When work cannot proceed because required credentials, secrets, permissions, tes
 
 ---
 
-### [11] `./agents/instructions/story_development/output_rules.md`
+### [12] `./agents/instructions/story_development/output_rules.md`
 
 Precondition (including any `"no changes needed"` conclusion): run `git fetch origin && git log "origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD" --oneline` per the **Git Completion Guard & Closing-Keyword Rules** section.
 
@@ -255,7 +271,7 @@ flowchart TD
 
 ---
 
-### [12] `./agents/instructions/common/completion_post_check.md`
+### [13] `./agents/instructions/common/completion_post_check.md`
 
 # ⚠️ COMPLETION POST-CHECK — integration readiness (before finishing)
 
@@ -275,7 +291,7 @@ If there are NO concerns: write nothing — no file, no label.
 
 ---
 
-### [13] `./agents/instructions/story_development/formatting_rules.md`
+### [14] `./agents/instructions/story_development/formatting_rules.md`
 
 ```mermaid
 flowchart TD
@@ -288,7 +304,7 @@ flowchart TD
 
 ---
 
-### [14] `./agents/instructions/story_development/few_shots.md`
+### [15] `./agents/instructions/story_development/few_shots.md`
 
 Example PR descriptions — follow this structure and brevity:
 
@@ -303,7 +319,7 @@ flowchart TD
 
 ---
 
-### [15] `./agents/instructions/common/dmtools_cli.md`
+### [16] `./agents/instructions/common/dmtools_cli.md`
 
 ## DMTools CLI — External Data Access
 
@@ -341,7 +357,7 @@ flowchart TD
 
 ---
 
-### [16] `./agents/instructions/common/session_ephemerality.md`
+### [17] `./agents/instructions/common/session_ephemerality.md`
 
 ```mermaid
 flowchart LR
@@ -360,7 +376,7 @@ implementation.
 
 ---
 
-### [17] `./agents/prompts/bash_tools.md`
+### [18] `./agents/prompts/bash_tools.md`
 
 ```mermaid
 flowchart TD
@@ -405,7 +421,7 @@ flowchart TD
 
 ---
 
-### [18] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
+### [19] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
 
 **HARD GATE — read before any tool call:**
 
@@ -464,14 +480,14 @@ flowchart TD
 
 ---
 
-### [19] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
+### [20] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
 
 <!-- MISSING FILE: ./.dmtools/development-mode-plan-appendix.md (tried ./.dmtools/development-mode-plan-appendix.md) -->
 
 
 ---
 
-### [20] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
+### [21] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
 
 <!-- MISSING FILE: ./.dmtools/development-mode-adaptive-appendix.md (tried ./.dmtools/development-mode-adaptive-appendix.md) -->
 

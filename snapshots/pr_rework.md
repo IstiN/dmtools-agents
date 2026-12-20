@@ -196,6 +196,31 @@ flowchart TD
     TDD --> RULES
 ```
 
+RED-quality criteria and full-suite discipline are shared across legs: see
+`agents/instructions/common/tdd_shared_rules.md` — included next in this
+leg's prompt list and binding here.
+
+
+---
+
+### [7] `./agents/instructions/common/tdd_shared_rules.md`
+
+# TDD shared rules — RED quality and full-suite discipline
+
+These rules apply to every leg that follows the TDD loop (bug fixes, story
+development, PR rework). Each leg's `tdd_approach.md` carries that leg's flow
+diagram and leg-specific rules; this file carries the shared discipline, and
+it is included in the leg's prompt list right after `tdd_approach.md`.
+
+## RED quality
+
+- Before running, record the predicted failure — in the RCA, or as a comment in the test: the site and the reason.
+- RED means the test fails exactly as predicted.
+- Everything else is not RED: a green test, a build error, zero tests run, an infrastructure failure, or a failure at a different site than predicted.
+- Bootstrap for compiled languages: a compile or reference error naming the missing production symbol is the predicted first failure on a new site. Once the site exists, any build error (including one caused by your own test) is not RED.
+- If the test fails any other way, rework the test or re-check the RCA and run again before any production code.
+- Re-check only against the reported behavior (or requirement) as written. Never rewrite the prediction to match what your test happened to do.
+
 ## Full suite
 
 - While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
@@ -206,7 +231,7 @@ flowchart TD
 
 ---
 
-### [7] `./agents/instructions/common/tdd_test_directory.md`
+### [8] `./agents/instructions/common/tdd_test_directory.md`
 
 # TDD Test Directory Rules
 
@@ -222,7 +247,7 @@ Write your failing test in the repository's existing test tree that matches the 
 
 ---
 
-### [8] `./agents/instructions/common/no_closing_keywords.md`
+### [9] `./agents/instructions/common/no_closing_keywords.md`
 
 # No Closing Keywords in Commits or PR Bodies
 
@@ -231,7 +256,7 @@ Write your failing test in the repository's existing test tree that matches the 
 
 ---
 
-### [9] `./agents/instructions/pr_rework/formatting_rules.md`
+### [10] `./agents/instructions/pr_rework/formatting_rules.md`
 
 ```mermaid
 flowchart TD
@@ -250,7 +275,7 @@ flowchart TD
 
 ---
 
-### [10] `./agents/instructions/pr_rework/output_rules.md`
+### [11] `./agents/instructions/pr_rework/output_rules.md`
 
 ## PR Rework — Output Rules
 
@@ -309,7 +334,7 @@ otherwise.
 
 ---
 
-### [11] `./agents/instructions/common/dmtools_cli.md`
+### [12] `./agents/instructions/common/dmtools_cli.md`
 
 ## DMTools CLI — External Data Access
 
@@ -347,7 +372,7 @@ flowchart TD
 
 ---
 
-### [12] `./agents/prompts/bash_tools.md`
+### [13] `./agents/prompts/bash_tools.md`
 
 ```mermaid
 flowchart TD
@@ -392,7 +417,7 @@ flowchart TD
 
 ---
 
-### [13] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
+### [14] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
 
 **HARD GATE — read before any tool call:**
 

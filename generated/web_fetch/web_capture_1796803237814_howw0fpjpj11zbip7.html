@@ -1,0 +1,400 @@
+# Universal Agent Workflow (`fa` + `dmtools-dart` + DAP + Single-Queue Session)
+#
+# Supports BOTH:
+#   1. Centralized GitHub App / `network.fa1.dev` webhook dispatch (`workflow_dispatch`
+#      or `repository_dispatch`) — zero workflow files required in target repos!
+#   2. In-repo reusable workflow call (`workflow_call`) with standard secrets/keys
+#      (`secrets: inherit`).
+#
+# Key properties:
+#   - Minimal dependencies: installs `fa` and `dmtools-dart` native binaries in
+#     parallel (~2s startup; no Java/Node/Flutter SDK setup).
+#   - Single-queue concurrency per (target_repo, session_key) with `cancel-in-progress: false`.
+#   - Catch-up inbox + double-check before exit + git-branch session persistence (`fa-sess/<session_key>`).
+#   - Connects to DAP Hub (`DAP_HUB_URL` / `FA_DAP_INVITE`) so live sessions receive
+#     real-time messages while running.
+
+name: FA Universal Agent
+
+on:
+  workflow_dispatch:
+    inputs:
+      target_repo:
+        description: "Target repository (owner/repo); defaults to current repo"
+        required: false
+        type: string
+        default: ""
+      session_key:
+        description: "Deterministic session & queue key (e.g. gh-owner-repo-42)"
+        required: false
+        type: string
+        default: ""
+      issue_number:
+        description: "Issue / PR / MR number"
+        required: false
+        type: string
+        default: ""
+      comment_id:
+        description: "Triggering comment ID (for catch-up deduplication)"
+        required: false
+        type: string
+        default: ""
+      in_reply_to_id:
+        description: "Parent review comment ID (if triggered from a PR review thread)"
+        required: false
+        type: string
+        default: ""
+      prompt:
+        description: "Incoming message or prompt for fa"
+        required: false
+        type: string
+        default: ""
+      provider:
+        description: "Source SCM/tracker provider (github, gitlab, bitbucket, generic)"
+        required: false
+        type: string
+        default: "github"
+      runner:
+        description: "GitHub Actions runner label"
+        required: false
+        type: string
+        default: "ubuntu-slim"
+
+  repository_dispatch:
+    types: [fa-trigger, fa-webhook]
+
+  workflow_call:
+    inputs:
+      target_repo:
+        required: false
+        type: string
+        default: ""
+      session_key:
+        required: false
+        type: string
+        default: ""
+      issue_number:
+        required: false
+        type: string
+        default: ""
+      comment_id:
+        required: false
+        type: string
+        default: ""
+      in_reply_to_id:
+        required: false
+        type: string
+        default: ""
+      prompt:
+        required: false
+        type: string
+        default: ""
+      provider:
+        required: false
+        type: string
+        default: "github"
+      provider_name:
+        required: false
+        type: string
+        default: ""
+      model:
+        required: false
+        type: string
+        default: ""
+      post_reply_to_issue:
+        required: false
+        type: boolean
+        default: true
+      persist_memory:
+        required: false
+        type: boolean
+        default: true
+      fa_provider_type:
+        required: false
+        type: string
+        default: ""
+      fa_provider_config:
+        required: false
+        type: string
+        default: ""
+      fa_providers_queue:
+        required: false
+        type: string
+        default: ""
+      runner:
+        required: false
+        type: string
+        default: "ubuntu-slim"
+      CUSTOM_PROVIDER_KEY1_NAME:
+        required: false
+        type: string
+        default: ""
+      CUSTOM_PROVIDER_KEY2_NAME:
+        required: false
+        type: string
+        default: ""
+      CUSTOM_PROVIDER_KEY3_NAME:
+        required: false
+        type: string
+        default: ""
+    secrets:
+      SOURCE_GITHUB_TOKEN:
+        description: "PAT with repo scope for git push and GitHub API"
+        required: false
+      PAT_TOKEN:
+        description: "Alternative PAT token"
+        required: false
+      GITLAB_TOKEN:
+        description: "GitLab token"
+        required: false
+      BITBUCKET_TOKEN:
+        description: "Bitbucket token"
+        required: false
+      CUSTOM_PROVIDER_KEY1:
+        description: "Generic provider-key slot 1"
+        required: false
+      CUSTOM_PROVIDER_KEY2:
+        description: "Generic provider-key slot 2"
+        required: false
+      CUSTOM_PROVIDER_KEY3:
+        description: "Generic provider-key slot 3"
+        required: false
+      FA_PROVIDER_TYPE:
+        description: "Optional secret override for fa_provider_type"
+        required: false
+      FA_PROVIDER_CONFIG:
+        description: "Optional secret override for fa_provider_config"
+        required: false
+      FA_PROVIDERS_QUEUE:
+        description: "Optional secret override for fa_providers_queue"
+        required: false
+      ENV_VAR_DEV_QUEUE:
+        description: "Provider failover queue JSON (dmtools-dart convention)"
+        required: false
+      ENV_VAR_REVIEW_QUEUE:
+        description: "Review provider failover queue JSON (dmtools-dart convention)"
+        required: false
+      FA_PROVIDER_API_KEY:
+        description: "Direct FA provider API key"
+        required: false
+      FA_DAP_INVITE:
+        description: "DAP Hub invite token"
+        required: false
+      DAP_HUB_URL:
+        description: "DAP Hub URL"
+        required: false
+      DAP_CLIENT_SECRET:
+        description: "DAP client secret"
+        required: false
+      DAP_CHANNELS_JSON:
+        description: "DAP channels JSON"
+        required: false
+      DAP_KEY_PASSPHRASE:
+        description: "DAP key passphrase"
+        required: false
+      FA_NETWORK_ENROLL_URL:
+        description: "FA network enroll URL"
+        required: false
+      FA_NETWORK_TOKEN:
+        description: "FA network token"
+        required: false
+      FA_GITHUB_APP_ID:
+        description: "GitHub App ID for fa"
+        required: false
+      FA_GITHUB_APP_PRIVATE_KEY:
+        description: "GitHub App private key PEM for fa"
+        required: false
+      FA_GITHUB_APP_INSTALLATION_ID:
+        description: "GitHub App installation ID"
+        required: false
+      APP_ID:
+        description: "Fallback GitHub App ID"
+        required: false
+      APP_PRIVATE_KEY:
+        description: "Fallback GitHub App private key PEM"
+        required: false
+      DMTOOLS_ENV:
+        description: "Multiline dmtools.env content"
+        required: false
+      KIMI_API_KEY:
+        description: "Kimi API key"
+        required: false
+      KIMI_REVIEW_KEY:
+        description: "Fallback Kimi API key"
+        required: false
+      GEMINI_API_KEY:
+        description: "Gemini API key"
+        required: false
+      OPENAI_API_KEY:
+        description: "OpenAI API key"
+        required: false
+      ANTHROPIC_API_KEY:
+        description: "Anthropic API key"
+        required: false
+      OPENROUTER_API_KEY:
+        description: "OpenRouter API key"
+        required: false
+      ZAI_API_KEY:
+        description: "z.ai API key"
+        required: false
+      ZAI_CODE_KEY:
+        description: "Fallback z.ai API key"
+        required: false
+      DIAL_API_KEY:
+        description: "DIAL API key"
+        required: false
+      JIRA_BASE_PATH:
+        description: "Jira base URL"
+        required: false
+      JIRA_LOGIN_PASS_TOKEN:
+        description: "Jira auth token"
+        required: false
+      JIRA_AUTH_TYPE:
+        description: "Jira auth type"
+        required: false
+      ADO_ORGANIZATION:
+        description: "Azure DevOps organization"
+        required: false
+      ADO_PROJECT:
+        description: "Azure DevOps project"
+        required: false
+      ADO_PAT_TOKEN:
+        description: "Azure DevOps PAT"
+        required: false
+
+concurrency:
+  group: >-
+    fa-universal-${{
+      inputs.target_repo
+      || github.event.client_payload.target_repo
+      || github.repository
+    }}-${{
+      inputs.issue_number
+      || github.event.client_payload.issue_number
+      || github.event.issue.number
+      || github.event.pull_request.number
+      || inputs.session_key
+      || github.event.client_payload.session_key
+      || 'default'
+    }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+  issues: write
+  pull-requests: write
+  actions: write
+
+jobs:
+  agent:
+    name: "fa (${{ inputs.session_key || inputs.issue_number || github.event.issue.number || 'universal' }})"
+    runs-on: ${{ inputs.runner || 'ubuntu-slim' }}
+    timeout-minutes: 60
+    steps:
+      - name: Restore cached project dependencies
+        id: deps-cache
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/fa-deps-cache
+          key: fa-deps-v1-${{ inputs.target_repo || github.event.client_payload.target_repo || github.repository }}-latest
+          restore-keys: |
+            fa-deps-v1-${{ inputs.target_repo || github.event.client_payload.target_repo || github.repository }}-
+
+      - name: Run Universal FA Agent
+        env:
+          FA_DEPS_CACHE_DIR: ${{ runner.temp }}/fa-deps-cache
+          FA_DEPS_CACHE_HIT: ${{ steps.deps-cache.outputs.cache-matched-key }}
+          # Workflow kit reference (supports immutable SHA/branch from github.workflow_ref)
+          AWF_WORKFLOW_REF: ${{ github.workflow_ref }}
+          # Inputs (supports workflow_dispatch, workflow_call, repository_dispatch, and direct issue_comment events)
+          INPUT_PROVIDER: ${{ inputs.provider || github.event.client_payload.provider || 'github' }}
+          INPUT_TARGET_REPO: ${{ inputs.target_repo || github.event.client_payload.target_repo || github.repository }}
+          INPUT_SESSION_KEY: ${{ inputs.session_key || github.event.client_payload.session_key || '' }}
+          INPUT_ISSUE_NUMBER: ${{ inputs.issue_number || github.event.client_payload.issue_number || github.event.issue.number || github.event.pull_request.number || '' }}
+          INPUT_COMMENT_ID: ${{ inputs.comment_id || github.event.client_payload.comment_id || github.event.comment.id || '' }}
+          INPUT_IN_REPLY_TO_ID: ${{ inputs.in_reply_to_id || github.event.client_payload.in_reply_to_id || github.event.comment.in_reply_to_id || '' }}
+          INPUT_PROMPT: ${{ inputs.prompt || github.event.client_payload.prompt || github.event.comment.body || github.event.issue.body || '' }}
+          INPUT_PROVIDER_NAME: ${{ inputs.provider_name || vars.FA_PROVIDER_NAME || '' }}
+          INPUT_MODEL: ${{ inputs.model || vars.FA_MODEL || '' }}
+          POST_REPLY_TO_ISSUE: ${{ inputs.post_reply_to_issue }}
+          FA_PERSIST_MEMORY: ${{ inputs.persist_memory }}
+
+          # Versions
+          FA_VERSION: ${{ vars.FA_VERSION_MACHINE || vars.FA_VERSION || 'latest' }}
+          DMTOOLS_VERSION: ${{ vars.DMTOOLS_VERSION || 'latest' }}
+
+          # Auth Mode 1: GitHub App (optional — works across any repo where the App is installed)
+          FA_GITHUB_APP_ID: ${{ secrets.FA_GITHUB_APP_ID || secrets.APP_ID }}
+          FA_GITHUB_APP_PRIVATE_KEY: ${{ secrets.FA_GITHUB_APP_PRIVATE_KEY || secrets.APP_PRIVATE_KEY }}
+          FA_GITHUB_APP_INSTALLATION_ID: ${{ secrets.FA_GITHUB_APP_INSTALLATION_ID || '' }}
+
+          # Auth Mode 2: Standard Keys / PAT / Tokens
+          SOURCE_GITHUB_TOKEN: ${{ secrets.SOURCE_GITHUB_TOKEN }}
+          PAT_TOKEN: ${{ secrets.PAT_TOKEN }}
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLAB_TOKEN: ${{ secrets.GITLAB_TOKEN }}
+          BITBUCKET_TOKEN: ${{ secrets.BITBUCKET_TOKEN }}
+
+          # AI Provider Configuration for fa
+          FA_PROVIDER_TYPE: ${{ inputs.fa_provider_type || secrets.FA_PROVIDER_TYPE || vars.FA_PROVIDER_TYPE }}
+          FA_PROVIDER_CONFIG: ${{ inputs.fa_provider_config || secrets.FA_PROVIDER_CONFIG || vars.FA_PROVIDER_CONFIG }}
+          FA_PROVIDERS_QUEUE: ${{ inputs.fa_providers_queue || secrets.FA_PROVIDERS_QUEUE || vars.FA_PROVIDERS_QUEUE || secrets.ENV_VAR_DEV_QUEUE || vars.ENV_VAR_DEV_QUEUE || secrets.ENV_VAR_REVIEW_QUEUE || vars.ENV_VAR_REVIEW_QUEUE }}
+          ENV_VAR_DEV_QUEUE: ${{ secrets.ENV_VAR_DEV_QUEUE || vars.ENV_VAR_DEV_QUEUE }}
+          ENV_VAR_REVIEW_QUEUE: ${{ secrets.ENV_VAR_REVIEW_QUEUE || vars.ENV_VAR_REVIEW_QUEUE }}
+          FA_PROVIDER_API_KEY: ${{ secrets.FA_PROVIDER_API_KEY }}
+          CUSTOM_PROVIDER_KEY1: ${{ secrets.CUSTOM_PROVIDER_KEY1 }}
+          CUSTOM_PROVIDER_KEY1_NAME: ${{ inputs.CUSTOM_PROVIDER_KEY1_NAME || vars.CUSTOM_PROVIDER_KEY1_NAME }}
+          CUSTOM_PROVIDER_KEY2: ${{ secrets.CUSTOM_PROVIDER_KEY2 }}
+          CUSTOM_PROVIDER_KEY2_NAME: ${{ inputs.CUSTOM_PROVIDER_KEY2_NAME || vars.CUSTOM_PROVIDER_KEY2_NAME }}
+          CUSTOM_PROVIDER_KEY3: ${{ secrets.CUSTOM_PROVIDER_KEY3 }}
+          CUSTOM_PROVIDER_KEY3_NAME: ${{ inputs.CUSTOM_PROVIDER_KEY3_NAME || vars.CUSTOM_PROVIDER_KEY3_NAME }}
+
+          # Standard LLM & DMTools keys
+          DMTOOLS_ENV: ${{ secrets.DMTOOLS_ENV }}
+          KIMI_API_KEY: ${{ secrets.KIMI_API_KEY || secrets.KIMI_REVIEW_KEY }}
+          KIMI_REVIEW_KEY: ${{ secrets.KIMI_REVIEW_KEY || secrets.KIMI_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          OPENAI_API_KEY: ${{ secrets.OPENAI_API_KEY }}
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+          ZAI_API_KEY: ${{ secrets.ZAI_API_KEY || secrets.ZAI_CODE_KEY }}
+          ZAI_CODE_KEY: ${{ secrets.ZAI_CODE_KEY || secrets.ZAI_API_KEY }}
+          DIAL_API_KEY: ${{ secrets.DIAL_API_KEY }}
+          JIRA_BASE_PATH: ${{ secrets.JIRA_BASE_PATH || vars.JIRA_BASE_PATH }}
+          JIRA_LOGIN_PASS_TOKEN: ${{ secrets.JIRA_LOGIN_PASS_TOKEN }}
+          JIRA_AUTH_TYPE: ${{ secrets.JIRA_AUTH_TYPE || vars.JIRA_AUTH_TYPE }}
+          ADO_ORGANIZATION: ${{ secrets.ADO_ORGANIZATION || vars.ADO_ORGANIZATION }}
+          ADO_PROJECT: ${{ secrets.ADO_PROJECT || vars.ADO_PROJECT }}
+          ADO_PAT_TOKEN: ${{ secrets.ADO_PAT_TOKEN }}
+
+          # DAP Live Channel Attachment
+          DAP_HUB_URL: ${{ secrets.DAP_HUB_URL || vars.DAP_HUB_URL }}
+          DAP_CLIENT_SECRET: ${{ secrets.DAP_CLIENT_SECRET }}
+          DAP_CHANNELS_JSON: ${{ secrets.DAP_CHANNELS_JSON }}
+          DAP_KEY_PASSPHRASE: ${{ secrets.DAP_KEY_PASSPHRASE }}
+          FA_DAP_INVITE: ${{ secrets.FA_DAP_INVITE }}
+          FA_NETWORK_ENROLL_URL: ${{ secrets.FA_NETWORK_ENROLL_URL || vars.FA_NETWORK_ENROLL_URL }}
+          FA_NETWORK_TOKEN: ${{ secrets.FA_NETWORK_TOKEN }}
+        run: |
+          KIT_DIR="${RUNNER_TEMP}/awf-kit"
+          mkdir -p "${KIT_DIR}/scripts"
+          REF="main"
+          case "${AWF_WORKFLOW_REF:-}" in
+            *dmtools-agentic-workflows*@*) REF="${AWF_WORKFLOW_REF##*@}" ; REF="${REF#refs/heads/}" ;;
+          esac
+          RAW_BASE="https://raw.githubusercontent.com/IstiN/dmtools-agentic-workflows/${REF}"
+          curl -fsSL "${RAW_BASE}/scripts/fa-universal-runner.sh" -o "${KIT_DIR}/scripts/fa-universal-runner.sh" &
+          P1=$!
+          curl -fsSL "${RAW_BASE}/scripts/export-provider-key-slots.sh" -o "${KIT_DIR}/scripts/export-provider-key-slots.sh" 2>/dev/null &
+          P2=$!
+          wait "${P1}"
+          wait "${P2}" || true
+          chmod +x "${KIT_DIR}/scripts/fa-universal-runner.sh"
+          bash -e "${KIT_DIR}/scripts/fa-universal-runner.sh"
+
+      - name: Save project dependencies cache
+        if: always() && env.FA_HAS_DEPS_CACHE == 'true' && steps.deps-cache.outputs.cache-matched-key == ''
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/fa-deps-cache
+          key: fa-deps-v1-${{ inputs.target_repo || github.event.client_payload.target_repo || github.repository }}-${{ env.FA_DEPS_CONFIG_HASH }}

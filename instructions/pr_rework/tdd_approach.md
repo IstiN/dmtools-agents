@@ -25,9 +25,6 @@ flowchart TD
     TDD --> RULES
 ```
 
-## Full suite
-
-- While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
-- Run the full test suite (the repo's configured full test run) once, before finishing. It is not part of the iteration loop.
-- A run counts only on the final revision: any change after it requires a re-run.
-- The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.
+RED-quality criteria and full-suite discipline are shared across legs: see
+`agents/instructions/common/tdd_shared_rules.md` — included next in this
+leg's prompt list and binding here.
