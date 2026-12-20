@@ -314,9 +314,42 @@ function summaryLine(ctx, s, link) {
         : ' \u2014 no linked issue, armed PR-anchored');
 }
 
+/** True when r is a still-running/queued workflow_dispatch run on headSha. */
+function isInFlightHeadRun(r, headSha) {
+    return !!r && r.event === 'workflow_dispatch' && r.head_sha === headSha &&
+        !!r.status && r.status !== 'completed';
+}
+
+/** Active (still-running/queued) workflow_dispatch runs on a condemned red head. */
+function inFlightHeadRuns(runs, headSha) {
+    if (!headSha || !Array.isArray(runs)) return [];
+    return runs.filter(function (r) { return isInFlightHeadRun(r, headSha); });
+}
+
+function cancelSingleHeadRun(ctx, deps, r) {
+    if (deps.dry) {
+        deps.log('  [dry] \uD83D\uDED1 ' + ctx.key + ' would force-cancel condemned red-head CI run ' + r.id);
+        return;
+    }
+    try {
+        deps.cancelRun(r.id);
+        deps.log('  \uD83D\uDED1 ' + ctx.key + ' force-cancelled in-flight tail of condemned red-head CI run ' +
+            r.id + ' (' + String(ctx.head).slice(0, 7) + ')');
+    } catch (e) {
+        deps.warn('  \u26a0\ufe0f  ' + ctx.key + ' cancel of red-head CI run ' + r.id + ' failed: ' + (e.message || e));
+    }
+}
+
+/** Stop still-running tail jobs (e.g. macOS goldens/binaries) once a head is red. */
+function cancelCondemnedHeadRuns(ctx, deps, runs) {
+    if (!deps.cancelRun || !ctx.head) return;
+    inFlightHeadRuns(runs, ctx.head).forEach(function (r) { cancelSingleHeadRun(ctx, deps, r); });
+}
+
 /** The normal (non-flake) red verdict: unarm, report, arm/park. */
 function failVerdict(ctx, deps, runs, isMachine) {
     try { deps.removeLabel(ctx.prNumber, 'ai_validating'); } catch (e) { /* absent label is fine */ }
+    cancelCondemnedHeadRuns(ctx, deps, runs);
     var latched = isMachine ? deps.reworkLatched() : false;
     var link = isMachine ? machineLinkage(ctx, deps) : { linked: null, terminal: false };
     var s = verdictState(ctx, deps, runs, isMachine);
@@ -353,6 +386,7 @@ if (typeof module !== 'undefined' && module.exports) {
         flakeMarkerLine: flakeMarkerLine,
         buildReport: buildReport,
         emptyLapMaxOf: emptyLapMaxOf,
-        failedRunLinksFromList: failedRunLinksFromList
+        failedRunLinksFromList: failedRunLinksFromList,
+        inFlightHeadRuns: inFlightHeadRuns
     };
 }

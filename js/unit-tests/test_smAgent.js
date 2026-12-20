@@ -17647,13 +17647,17 @@ suite('smAgent: naked-PR reconciliation sweep (gh-1097 IT-1)', function () {
         return { number: n, labels: labels.map(function (l) { return { name: l }; }),
             head: { ref: ref, sha: 'sha' + n }, user: { login: login }, body: '', title: 't' + n };
     }
+    var PRIOR_VERDICT_COMMENT = {
+        user: { login: 'ai-teammate' },
+        body: '<!-- dmtools:review-verdict {"head":"oldsha","verdict":"REQUEST_CHANGES","blocking":1,"important":0,"suggestions":0,"nits":0,"digest":0,"at":"2026-10-01T00:00:00.000Z","source":"pr_review.json"} -->\n🤖 Automated review record.'
+    };
     function nakedTick(jobExtra, prComments) {
         var sm = makeSmAgent({
             fileMap: { '../.dmtools/config.js':
                 'module.exports = { repository: { owner: "o", repo: "r" } };' },
             github: {
                 items: [],
-                prComments: prComments || [],
+                prComments: prComments !== undefined ? prComments : [PRIOR_VERDICT_COMMENT],
                 prList: JSON.stringify([
                     nakedFixturePr(10, [], 'ai/gh-1', 'ai-teammate'),
                     nakedFixturePr(11, [], 'ai/gh-2', 'ai-teammate'),
@@ -17673,7 +17677,7 @@ suite('smAgent: naked-PR reconciliation sweep (gh-1097 IT-1)', function () {
         return sm;
     }
 
-    test('only the naked in-flow PR is re-armed with exactly one audit comment; no dispatch', function () {
+    test('only the naked in-flow PR (with prior review verdict) is re-armed with one audit comment; fresh unreviewed PR waits for CI', function () {
         var sm = nakedTick();
         assert.equal(sm.capturedPrLabelAdds.length, 1);
         assert.equal(String(sm.capturedPrLabelAdds[0].number), '10');
@@ -17681,6 +17685,11 @@ suite('smAgent: naked-PR reconciliation sweep (gh-1097 IT-1)', function () {
         assert.equal(sm.capturedPrComments.length, 1);
         assert.ok(sm.capturedPrComments[0].body.indexOf('<!-- dmtools:naked-pr-rearm ') === 0);
         assert.equal(sm.capturedTriggers.length, 0);
+
+        var freshUnreviewed = nakedTick({}, []);
+        assert.equal(freshUnreviewed.capturedPrLabelAdds.length, 0,
+            'live fa #2804 regression guard: a fresh unreviewed PR without a prior verdict must NOT be pre-armed into agent:review before validate-fresh runs CI');
+        assert.equal(freshUnreviewed.capturedPrComments.length, 0);
     });
 
     test('opt-out flag and dry run perform no writes', function () {
@@ -21262,6 +21271,57 @@ suite('smAgent: cancelled workflow run aggregator checks and rework-loop-escalat
         });
         assert.ok(sm.capturedPrLabelRemoves.some(function (r) { return r.label === 'ai_validating'; }),
             'real job failure in partially cancelled run must unarm ai_validating');
+    });
+
+    test('fail_validation force-cancels still-running workflow_dispatch CI tail on the condemned red head', function () {
+        var RED_SHA = 'c28679d370737e14e98010ab5e55bde6eb1ce557';
+        var sm = makeSmAgent({
+            fileMap: { '../.dmtools/config.js': 'module.exports = { repository: { owner: "IstiN", repo: "flutter_agent_harness" } };' },
+            github: {
+                items: [{
+                    key: 'pr-2788',
+                    labels: ['pr_approved', 'ai_validating'],
+                    issueNumber: null,
+                    prNumber: 2788,
+                    draft: false,
+                    branch: 'ai/gh-2786',
+                    author: 'ai-teammate',
+                    headSha: RED_SHA
+                }],
+                pr: { number: 2788, labels: ['pr_approved', 'ai_validating'], body: 'Closes #2786', head: { sha: RED_SHA } },
+                commitCheckRuns: {
+                    check_runs: [
+                        { id: 10, name: 'Hostile shard 3/4', status: 'completed', conclusion: 'failure',
+                          details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/49902425419/job/10' },
+                        { id: 11, name: 'Golden suite (macOS baselines)', status: 'in_progress', conclusion: null,
+                          details_url: 'https://github.com/IstiN/flutter_agent_harness/actions/runs/49902425419/job/11' }
+                    ]
+                },
+                workflowApiRuns: [
+                    { id: 49902425419, event: 'workflow_dispatch', head_branch: 'ai/gh-2786', head_sha: RED_SHA, status: 'in_progress', conclusion: null }
+                ],
+                prComments: []
+            }
+        });
+        sm.action({
+            jobParams: {
+                owner: 'IstiN',
+                repo: 'flutter_agent_harness',
+                ciWorkflow: 'ci.yml',
+                machineAuthor: 'ai-teammate',
+                rules: [{
+                    source: 'github',
+                    query: { type: 'pr', labels: ['pr_approved', 'ai_validating'], checks: 'red' },
+                    localAction: 'fail_validation',
+                    limit: 1,
+                    id: 'fail-validation'
+                }]
+            }
+        });
+        var cancelCmds = sm.capturedCliCommands.filter(function (c) {
+            return c.command.indexOf('/actions/runs/49902425419/force-cancel') !== -1;
+        });
+        assert.equal(cancelCmds.length, 1, 'the condemned in-flight CI run is force-cancelled immediately');
     });
 
     test('update_branch skips runGuardedSilentRefresh when rework-loop-escalated remains on the PR', function () {

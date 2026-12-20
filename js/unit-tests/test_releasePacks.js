@@ -486,4 +486,19 @@ suite('gh-1276 / gh-1277 config-script bundling and gate wiring', function () {
         assert.ok(file_read({ path: 'scripts/run-sm-local.sh' }).length > 0,
             'scripts/run-sm-local.sh must exist in repo');
     });
+
+    test('gh-1601: factory-setup asset packages run-agent.sh, providers/, and loop_guard.py for custom Teammate agents', function () {
+        assert.ok(builder.indexOf("'run-agent.sh'") !== -1,
+            'ci/release_packs.mjs must include scripts/run-agent.sh in FACTORY_SETUP_SCRIPTS (#1601)');
+        assert.ok(builder.indexOf("'loop_guard.py'") !== -1,
+            'ci/release_packs.mjs must include scripts/loop_guard.py in FACTORY_SETUP_SCRIPTS (#1601)');
+        assert.ok(builder.indexOf("f.startsWith('scripts/providers/')") !== -1,
+            'ci/release_packs.mjs setupTouched() must track scripts/providers/ changes (#1601)');
+        assert.ok(builder.indexOf("join(staging, 'scripts', 'providers')") !== -1,
+            'ci/release_packs.mjs buildFactorySetup() must copy scripts/providers/ (#1601)');
+        assert.ok(file_read({ path: 'scripts/run-agent.sh' }).length > 0,
+            'scripts/run-agent.sh must exist in repo');
+        assert.ok(file_read({ path: 'scripts/providers/_common.sh' }).length > 0,
+            'scripts/providers/_common.sh must exist in repo');
+    });
 });

@@ -92,11 +92,12 @@ const SHARED_PREFIXES = ['js/', 'instructions/', 'prompts/', 'scripts/'];
  * checkout in the factory") — the workflow glue the factory needs at run
  * time, shipped as a release zip so awf's factory-teammate.yml never clones
  * the dmtools-agents tree:
- *   setup/    — the whole toolbelt (install.sh, cache.sh, review-verdict.sh,
- *               fa-session.sh, per-tool installers, _common.sh)
- *   scripts/git-push-guard.sh — the guard fallback (kit stays primary)
- *   configs/  — the four leg entry configs the guard job names as its
- *               parent-config fallback (pack launch.json stays primary)
+ *   setup/            — the whole toolbelt (install.sh, cache.sh, review-verdict.sh,
+ *                       fa-session.sh, per-tool installers, _common.sh)
+ *   scripts/          — shared CLI runner (run-agent.sh, providers/*, loop_guard.py)
+ *                       and factory engine glue (git-push-guard.sh, etc.)
+ *   configs/          — the four leg entry configs the guard job names as its
+ *                       parent-config fallback (pack launch.json stays primary)
  */
 const FACTORY_SETUP_LEGS = ['bug_development', 'story_development', 'pr_review', 'pr_rework'];
 const FACTORY_SETUP_SCRIPTS = [
@@ -118,6 +119,10 @@ const FACTORY_SETUP_SCRIPTS = [
   'gh-auth-refresh.sh',
   'run-teammate-local.sh',
   'run-sm-local.sh',
+  // gh-1601: shared CLI runner + loop guard so custom Teammate agents can invoke
+  // run-agent.sh from factory-setup without checking out dmtools-agents.
+  'run-agent.sh',
+  'loop_guard.py',
 ];
 // gh-1363: the enriched leg-failure notice renders through the shipped pure
 // builder instead of a second bash normalizer — these files stage beside the
@@ -162,7 +167,8 @@ function setupTouched() {
       // Engine-side and local-runner factory scripts ship in the factory-setup
       // asset too — a change to any of them must re-cut the asset.
       FACTORY_SETUP_SCRIPTS.some((s) => f === `scripts/${s}`) ||
-      FACTORY_SETUP_JS.some((f2) => f === f2),
+      FACTORY_SETUP_JS.some((f2) => f === f2) ||
+      f.startsWith('scripts/providers/'),
   );
 }
 
@@ -183,6 +189,16 @@ function buildFactorySetup() {
       const dest = join(staging, 'scripts', engineScript);
       copyFileSync(join(ROOT, 'scripts', engineScript), dest);
       chmodSync(dest, 0o755);
+    }
+    // gh-1601: copy scripts/providers/ (excluding tests/) alongside run-agent.sh.
+    const providersDest = join(staging, 'scripts', 'providers');
+    mkdirSync(providersDest, { recursive: true });
+    for (const entry of readdirSync(join(ROOT, 'scripts', 'providers'), { withFileTypes: true })) {
+      if (entry.isFile()) {
+        const dest = join(providersDest, entry.name);
+        copyFileSync(join(ROOT, 'scripts', 'providers', entry.name), dest);
+        if (entry.name.endsWith('.sh')) chmodSync(dest, 0o755);
+      }
     }
     // gh-1363: the leg-failure builder closure the notice script requires.
     mkdirSync(join(staging, 'js', 'common'), { recursive: true });

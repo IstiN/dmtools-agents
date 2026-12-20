@@ -129,10 +129,11 @@ function cancelSingleStaleRun(deps, repoInfo, branch, matTimeoutMs, matPollMs, r
     return;
   }
   deps.exec({
-    command: 'gh api -X POST repos/' + repoInfo.owner + '/' + repoInfo.repo + '/actions/runs/' + r.id + '/cancel || true'
+    command: 'gh api -X POST repos/' + repoInfo.owner + '/' + repoInfo.repo + '/actions/runs/' + r.id + '/force-cancel || ' +
+      'gh api -X POST repos/' + repoInfo.owner + '/' + repoInfo.repo + '/actions/runs/' + r.id + '/cancel || true'
   });
   result.cancelled.push(r);
-  deps.log('  🛑 cancelled stale validation run ' + r.id + ' on superseded head ' + String(r.head_sha).slice(0, 7) + ' (' + branch + ')');
+  deps.log('  🛑 force-cancelled stale validation run ' + r.id + ' on superseded head ' + String(r.head_sha).slice(0, 7) + ' (' + branch + ')');
   var concluded = concludeOrphanedCheckRuns(deps, repoInfo, r);
   if (concluded > 0 && r.head_sha) {
     result.cleaned.push({

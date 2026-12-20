@@ -127,6 +127,17 @@ suite('tokenBurnReaction — title, labels, body', function() {
         assert.contains(body, 'conclusion `success`');
     });
 
+    test('body renders a zero-token no-op row verbatim (gh-1615 evidence)', function() {
+        var s = strike('gh-123', 'P4b', null, {
+            rows: [{ leg: 'review', at: '2026-12-01T11:11:00Z', requests: 0,
+                source: 'no-op', total: 0, prompt: 0, completion: 0,
+                cacheRead: 0, model: '', runId: '9001' }]
+        });
+        var body = reaction.buildBody([s], cfgOf({}));
+        assert.contains(body, '"source":"no-op"', 'the no-op row is honest strike evidence');
+        assert.contains(body, '"runId":"9001"', 'the deterministic join key rides the evidence');
+    });
+
     test('body is deliberately unassigned and never emits Closes', function() {
         var body = reaction.buildBody([strike('gh-123', 'P1', 'dev')], cfgOf({}));
         assert.contains(body, 'unassigned');

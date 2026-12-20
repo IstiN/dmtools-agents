@@ -25,3 +25,5 @@
 
 Write `outputs/pr_review.json` with `recommendation`, `summary`, `generalComment`, `inlineComments`.
 
+Inline-comment contract (machine-enforced): every `inlineComments` entry references its text via the `comment` field — the file PATH of an `outputs/pr_review_comments/<name>.md` file you wrote. Never put comment text inline in a `body` field (machine contract: `instructions/pr_review/base/output_rules.md`).
+
