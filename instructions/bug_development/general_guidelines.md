@@ -9,19 +9,22 @@ flowchart TD
     PREV --> RCA_RET["Write/Update RCA explaining why previous fix failed — see output_rules.md for rca.md format"]
     RETURNED -->|No| RCA_FRESH["Write fresh RCA from ticket description and linked_tests.md"]
     RCA_RET --> REPRO
-    RCA_FRESH --> REPRO["Write a unit test that reproduces the bug. Run it — it MUST FAIL"]
-    REPRO --> EXISTS{Test fails?}
-    EXISTS -->|No| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
+    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug<br/>— RED = it fails exactly as the pre-recorded prediction"]
+    REPRO --> EXISTS{"Test fails exactly as predicted?"}
+    EXISTS -->|Green — no failure| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
     ALREADY --> END_FIXED([End — bug already fixed])
-    EXISTS -->|Yes| BLOCKED{Fix requires external decision, secrets, or infra changes?}
+    EXISTS -->|Fails, not as predicted| REPRO
+    EXISTS -->|RED — fails as predicted| BLOCKED{Fix requires external decision, secrets, or infra changes?}
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
-    FIX --> VERIFY["Run reproduction test (must PASS) and full test suite (no regressions)"]
+    FIX --> VERIFY["Run the reproducing test, plus tests you already know cover the change"]
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY
-    PASS -->|Yes| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    PASS -->|Yes| BROAD["Run the FULL test suite before finishing<br/>a run counts only on the final revision"]
+    BROAD -->|Passes, or only failures you did not cause (report them)| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    BROAD -->|Failures your change may have caused| FIX
     POSTCHECK -->|Gaps found| CONCERNS["Write outputs/concerns.md:<br/>what is missing + what is needed to make it work"]
     CONCERNS --> GITSTATUS["Run git status and review every new/modified file"]
     POSTCHECK -->|Self-sufficient| GITSTATUS["Run git status and review every new/modified file"]
@@ -31,6 +34,10 @@ flowchart TD
     IGNORE --> SUMMARY
     SUMMARY --> END([End — post-processing handles git/PR])
 ```
+
+## RED quality and full-suite rules
+
+Owned by `instructions/bug_development/tdd_approach.md` ("## RED quality" / "## Full suite", same prompt chain) — the diagram above routes the flow.
 
 ## Returning from test-automation failure
 

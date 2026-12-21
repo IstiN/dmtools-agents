@@ -42,6 +42,7 @@
       "./agents/instructions/common/input_completeness_preflight.md",
       "./agents/instructions/bug_development/general_guidelines.md",
       "./agents/instructions/bug_development/tdd_approach.md",
+      "./agents/instructions/common/tdd_shared_rules.md",
       "./agents/instructions/common/tdd_test_directory.md",
       "./agents/instructions/common/git_completion_guard.md",
       "./agents/instructions/common/blocked_output_contract.md",

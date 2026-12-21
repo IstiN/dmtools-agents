@@ -113,19 +113,22 @@ flowchart TD
     PREV --> RCA_RET["Write/Update RCA explaining why previous fix failed — see output_rules.md for rca.md format"]
     RETURNED -->|No| RCA_FRESH["Write fresh RCA from ticket description and linked_tests.md"]
     RCA_RET --> REPRO
-    RCA_FRESH --> REPRO["Write a unit test that reproduces the bug. Run it — it MUST FAIL"]
-    REPRO --> EXISTS{Test fails?}
-    EXISTS -->|No| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
+    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug<br/>— RED = it fails exactly as the pre-recorded prediction"]
+    REPRO --> EXISTS{"Test fails exactly as predicted?"}
+    EXISTS -->|Green — no failure| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
     ALREADY --> END_FIXED([End — bug already fixed])
-    EXISTS -->|Yes| BLOCKED{Fix requires external decision, secrets, or infra changes?}
+    EXISTS -->|Fails, not as predicted| REPRO
+    EXISTS -->|RED — fails as predicted| BLOCKED{Fix requires external decision, secrets, or infra changes?}
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
-    FIX --> VERIFY["Run reproduction test (must PASS) and full test suite (no regressions)"]
+    FIX --> VERIFY["Run the reproducing test, plus tests you already know cover the change"]
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY
-    PASS -->|Yes| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    PASS -->|Yes| BROAD["Run the FULL test suite before finishing<br/>a run counts only on the final revision"]
+    BROAD -->|Passes, or only failures you did not cause (report them)| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    BROAD -->|Failures your change may have caused| FIX
     POSTCHECK -->|Gaps found| CONCERNS["Write outputs/concerns.md:<br/>what is missing + what is needed to make it work"]
     CONCERNS --> GITSTATUS["Run git status and review every new/modified file"]
     POSTCHECK -->|Self-sufficient| GITSTATUS["Run git status and review every new/modified file"]
@@ -135,6 +138,10 @@ flowchart TD
     IGNORE --> SUMMARY
     SUMMARY --> END([End — post-processing handles git/PR])
 ```
+
+## RED quality and full-suite rules
+
+Owned by `instructions/bug_development/tdd_approach.md` ("## RED quality" / "## Full suite", same prompt chain) — the diagram above routes the flow.
 
 ## Returning from test-automation failure
 
@@ -159,9 +166,9 @@ Before finishing, run the COMPLETION POST-CHECK — see `instructions/common/com
 flowchart TD
     subgraph TDD["TDD for Bug Fixes — RED-GREEN-REFACTOR"]
         T0["Start with a clear understanding of the bug from RCA"]
-        T1["RED: Write a unit test that REPRODUCES the bug<br/>— must describe the exact failure scenario<br/>— run it to confirm it FAILS"]
+        T1["RED: Write the smallest test that REPRODUCES the bug<br/>— RED = it fails exactly as the pre-recorded prediction"]
         T2["GREEN: Write minimum fix to make the reproduction test PASS<br/>— simplest possible change<br/>— do not refactor unrelated code"]
-        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— improve naming, remove duplication<br/>— run full suite after every change"]
+        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— re-run the reproducing test (plus tests you already know cover the change)"]
         T4{"More edge cases to cover?"}
         T5["Repeat RED-GREEN-REFACTOR for next edge case"]
         T0 --> T1 --> T2 --> T3 --> T4
@@ -174,23 +181,56 @@ flowchart TD
         R2["❌ NEVER write more code than needed to fix the bug"]
         R3["✅ Returned bugs: your fix must differ from the previous attempt"]
         R4["✅ If the bug involves a loop/collection, add a reproduction case with 2+ items, not only a single-item scenario — a single-item test can pass while multi-item logic is still broken"]
-        R5["✅ Run the FULL test suite before finishing — no regressions allowed"]
+        R5["✅ Run the FULL test suite before finishing — no regressions allowed<br/>a run counts only on the final revision"]
     end
 
     TDD --> RULES
 ```
 
+RED-quality criteria and full-suite discipline are shared across legs: see
+`agents/instructions/common/tdd_shared_rules.md` — included next in this
+leg's prompt list and binding here.
+
 
 ---
 
-### [8] `./agents/instructions/common/tdd_test_directory.md`
+### [8] `./agents/instructions/common/tdd_shared_rules.md`
+
+# TDD shared rules — RED quality and full-suite discipline
+
+These rules apply to every leg that follows the TDD loop (bug fixes, story
+development, PR rework). Each leg's `tdd_approach.md` carries that leg's flow
+diagram and leg-specific rules; this file carries the shared discipline, and
+it is included in the leg's prompt list right after `tdd_approach.md`.
+
+## RED quality
+
+- Before running, record the predicted failure — in the RCA, or as a comment in the test: the site and the reason.
+- RED means the test fails exactly as predicted.
+- Everything else is not RED: a green test, a build error, zero tests run, an infrastructure failure, or a failure at a different site than predicted.
+- Bootstrap for compiled languages: a compile or reference error naming the missing production symbol is the predicted first failure on a new site. Once the site exists, any build error (including one caused by your own test) is not RED.
+- If the test fails any other way, rework the test or re-check the RCA and run again before any production code.
+- Re-check only against the reported behavior (or requirement) as written. Never rewrite the prediction to match what your test happened to do.
+
+## Full suite
+
+- While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
+- Run the full test suite (the repo's configured full test run) once, before finishing. It is not part of the iteration loop.
+- A run counts only on the final revision: any change after it requires a re-run.
+- The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.
+
+
+---
+
+### [9] `./agents/instructions/common/tdd_test_directory.md`
 
 # TDD Test Directory Rules
 
-Write failing unit tests in the repository's existing unit-test tree **only**:
+Write your failing test in the repository's existing test tree that matches the defect boundary:
 
-- Discover the unit-test directory from the existing build and test configuration and from nearby tests for the code being changed.
+- Discover the test directory from the existing build and test configuration and from nearby tests for the code being changed.
 - Follow the naming, layout, and test-runner conventions already established in that directory.
+- The unit-test tree is the default; use a higher-level existing tree (e.g. integration tests) only when unit mocks cannot reproduce the defect.
 
 ❌ **Never** place development TDD tests under `testing/`.
 `testing/` is owned by test-automation agents (regression probes, workflow observation tests, accessibility gates, etc.). If your production changes break existing tests there, leave them untouched and mention the breakage in `outputs/response.md` so the test-automation agent can update them.
@@ -198,7 +238,7 @@ Write failing unit tests in the repository's existing unit-test tree **only**:
 
 ---
 
-### [9] `./agents/instructions/common/git_completion_guard.md`
+### [10] `./agents/instructions/common/git_completion_guard.md`
 
 # Git Completion & Closing-Keyword Guard
 
@@ -208,7 +248,7 @@ Write failing unit tests in the repository's existing unit-test tree **only**:
 
 ---
 
-### [10] `./agents/instructions/common/blocked_output_contract.md`
+### [11] `./agents/instructions/common/blocked_output_contract.md`
 
 # Blocked Output Contract (`outputs/blocked.json`)
 
@@ -228,7 +268,7 @@ When work cannot proceed because required credentials, secrets, permissions, tes
 
 ---
 
-### [11] `./agents/instructions/bug_development/output_rules.md`
+### [12] `./agents/instructions/bug_development/output_rules.md`
 
 ```mermaid
 flowchart TD
@@ -259,7 +299,7 @@ flowchart TD
 
 ---
 
-### [12] `./agents/instructions/common/completion_post_check.md`
+### [13] `./agents/instructions/common/completion_post_check.md`
 
 # ⚠️ COMPLETION POST-CHECK — integration readiness (before finishing)
 
@@ -279,7 +319,7 @@ If there are NO concerns: write nothing — no file, no label.
 
 ---
 
-### [13] `./agents/instructions/bug_development/formatting_rules.md`
+### [14] `./agents/instructions/bug_development/formatting_rules.md`
 
 ```mermaid
 flowchart TD
@@ -296,7 +336,7 @@ flowchart TD
 
 ---
 
-### [14] `./agents/instructions/bug_development/few_shots.md`
+### [15] `./agents/instructions/bug_development/few_shots.md`
 
 Example bug fix PR descriptions — follow this structure and brevity:
 
@@ -312,7 +352,7 @@ flowchart TD
 
 ---
 
-### [15] `./agents/instructions/common/dmtools_cli.md`
+### [16] `./agents/instructions/common/dmtools_cli.md`
 
 ## DMTools CLI — External Data Access
 
@@ -350,7 +390,7 @@ flowchart TD
 
 ---
 
-### [16] `./agents/instructions/common/session_ephemerality.md`
+### [17] `./agents/instructions/common/session_ephemerality.md`
 
 ```mermaid
 flowchart LR
@@ -369,7 +409,7 @@ implementation.
 
 ---
 
-### [17] `./agents/prompts/bash_tools.md`
+### [18] `./agents/prompts/bash_tools.md`
 
 ```mermaid
 flowchart TD
@@ -414,7 +454,7 @@ flowchart TD
 
 ---
 
-### [18] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
+### [19] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
 
 **HARD GATE — read before any tool call:**
 
@@ -473,14 +513,14 @@ flowchart TD
 
 ---
 
-### [19] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
+### [20] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
 
 <!-- MISSING FILE: ./.dmtools/development-mode-plan-appendix.md (tried ./.dmtools/development-mode-plan-appendix.md) -->
 
 
 ---
 
-### [20] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
+### [21] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
 
 <!-- MISSING FILE: ./.dmtools/development-mode-adaptive-appendix.md (tried ./.dmtools/development-mode-adaptive-appendix.md) -->
 

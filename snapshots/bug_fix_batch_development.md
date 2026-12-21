@@ -181,19 +181,22 @@ flowchart TD
     PREV --> RCA_RET["Write/Update RCA explaining why previous fix failed — see output_rules.md for rca.md format"]
     RETURNED -->|No| RCA_FRESH["Write fresh RCA from ticket description and linked_tests.md"]
     RCA_RET --> REPRO
-    RCA_FRESH --> REPRO["Write a unit test that reproduces the bug. Run it — it MUST FAIL"]
-    REPRO --> EXISTS{Test fails?}
-    EXISTS -->|No| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
+    RCA_FRESH --> REPRO["Write the smallest test that reproduces the bug<br/>— RED = it fails exactly as the pre-recorded prediction"]
+    REPRO --> EXISTS{"Test fails exactly as predicted?"}
+    EXISTS -->|Green — no failure| ALREADY["Check git history, current code, and linked tests.<br/>⚠️ If linked test exists: verify it passes AND the test was created/updated BEFORE the fix commit — not after.<br/>If bug is genuinely fixed — write outputs/already_fixed.json and stop"]
     ALREADY --> END_FIXED([End — bug already fixed])
-    EXISTS -->|Yes| BLOCKED{Fix requires external decision, secrets, or infra changes?}
+    EXISTS -->|Fails, not as predicted| REPRO
+    EXISTS -->|RED — fails as predicted| BLOCKED{Fix requires external decision, secrets, or infra changes?}
     BLOCKED -->|Yes| BLOCK["Write outputs/blocked.json and stop — see output_rules.md"]
     BLOCK --> END_BLOCKED([End — blocked awaiting human input])
     BLOCKED -->|No| FIX["Make minimum targeted fix for the root cause ONLY"]
-    FIX --> VERIFY["Run reproduction test (must PASS) and full test suite (no regressions)"]
+    FIX --> VERIFY["Run the reproducing test, plus tests you already know cover the change"]
     VERIFY --> PASS{All tests pass?}
     PASS -->|No| ADJUST["Adjust fix and re-run tests"]
     ADJUST --> VERIFY
-    PASS -->|Yes| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    PASS -->|Yes| BROAD["Run the FULL test suite before finishing<br/>a run counts only on the final revision"]
+    BROAD -->|Passes, or only failures you did not cause (report them)| POSTCHECK{"Integration readiness check:<br/>does the feature depend on external setup<br/>the repo does not contain?"}
+    BROAD -->|Failures your change may have caused| FIX
     POSTCHECK -->|Gaps found| CONCERNS["Write outputs/concerns.md:<br/>what is missing + what is needed to make it work"]
     CONCERNS --> GITSTATUS["Run git status and review every new/modified file"]
     POSTCHECK -->|Self-sufficient| GITSTATUS["Run git status and review every new/modified file"]
@@ -203,6 +206,10 @@ flowchart TD
     IGNORE --> SUMMARY
     SUMMARY --> END([End — post-processing handles git/PR])
 ```
+
+## RED quality and full-suite rules
+
+Owned by `instructions/bug_development/tdd_approach.md` ("## RED quality" / "## Full suite", same prompt chain) — the diagram above routes the flow.
 
 ## Returning from test-automation failure
 
@@ -227,9 +234,9 @@ Before finishing, run the COMPLETION POST-CHECK — see `instructions/common/com
 flowchart TD
     subgraph TDD["TDD for Bug Fixes — RED-GREEN-REFACTOR"]
         T0["Start with a clear understanding of the bug from RCA"]
-        T1["RED: Write a unit test that REPRODUCES the bug<br/>— must describe the exact failure scenario<br/>— run it to confirm it FAILS"]
+        T1["RED: Write the smallest test that REPRODUCES the bug<br/>— RED = it fails exactly as the pre-recorded prediction"]
         T2["GREEN: Write minimum fix to make the reproduction test PASS<br/>— simplest possible change<br/>— do not refactor unrelated code"]
-        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— improve naming, remove duplication<br/>— run full suite after every change"]
+        T3["REFACTOR: Clean up while keeping tests GREEN<br/>— re-run the reproducing test (plus tests you already know cover the change)"]
         T4{"More edge cases to cover?"}
         T5["Repeat RED-GREEN-REFACTOR for next edge case"]
         T0 --> T1 --> T2 --> T3 --> T4
@@ -242,11 +249,15 @@ flowchart TD
         R2["❌ NEVER write more code than needed to fix the bug"]
         R3["✅ Returned bugs: your fix must differ from the previous attempt"]
         R4["✅ If the bug involves a loop/collection, add a reproduction case with 2+ items, not only a single-item scenario — a single-item test can pass while multi-item logic is still broken"]
-        R5["✅ Run the FULL test suite before finishing — no regressions allowed"]
+        R5["✅ Run the FULL test suite before finishing — no regressions allowed<br/>a run counts only on the final revision"]
     end
 
     TDD --> RULES
 ```
+
+RED-quality criteria and full-suite discipline are shared across legs: see
+`agents/instructions/common/tdd_shared_rules.md` — included next in this
+leg's prompt list and binding here.
 
 
 ---
