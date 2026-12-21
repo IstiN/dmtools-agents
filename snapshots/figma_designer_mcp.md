@@ -21,39 +21,13 @@ You are an agent triggered to perform a specific task. All required context — 
 
 # Figma designer (MCP) — workflow
 
-```mermaid
-flowchart TD
-    S1["1. Read input/<KEY>/: request.md, comments.md, existing_questions.json,<br/>figma_designer_params.json, attachments & images (view them)"]
-    S2["2. Resolve design context<br/>Figma links in ticket, else designFileKey / teamProjectUrl<br/>from figma_designer_params.json<br/>→ get_metadata / get_design_context / get_variable_defs /<br/>search_design_system / get_screenshot"]
-    S3["3. Scope screens & states<br/>entry, main flow, success, error, empty;<br/>platform from ticket, else defaultPlatform"]
-    S4{"4. Figma MCP available<br/>and target file editable?"}
-    S5["5a. Build with use_figma: page/section per ticket,<br/>one screen per call, ids persisted,<br/>verify each screen via get_screenshot"]
-    S6["5b. Read-only: structured wireframes<br/>(ASCII + layout spec) in response.md,<br/>mode: read-only in manifest"]
-    S7["6. Quality pass: instructions/figma_designer/design_quality_rules.md checklist"]
-    S8["7. Write outputs/figma_design.json + outputs/response.md<br/>per instructions/figma_designer_mcp/output_rules.md"]
-    S1 --> S2 --> S3 --> S4
-    S4 -->|yes| S5 --> S7
-    S4 -->|no| S6 --> S7
-    S7 --> S8
-```
-
-## Step details
-
-**1 — Context.** Same reading discipline as every content agent: read every file in the input folder, view images, honour confirmed answers in `existing_questions.json` (exact values, never defaults). Never fabricate UI copy that the ticket or its linked design already specifies. `figma_designer_params.json` carries the project's design target (`designFileKey`, `teamProjectUrl`, `defaultPlatform`) — empty values are normal and mean "fall back".
-
-**2 — Design context.** Entry point priority: Figma link on the ticket → `designFileKey` → `teamProjectUrl`. Read through the Figma MCP tools (`get_metadata` → `get_design_context` / `get_variable_defs` / `search_design_system` → `get_screenshot`); the `dmtools figma_*` read commands (`figma_get_file_structure`, `figma_list_team_projects` → `figma_list_project_files`, see `instructions/common/media_handling.md`) are the fallback, and the only way to resolve a team-level URL top-down. If a team/project Figma URL is configured but no file matches the feature, say so explicitly in `response.md` instead of skipping silently.
-
-**3 — Scope.** Derive the screen list from the ticket's acceptance criteria and user flow. Decide platform (web desktop / mobile / tablet) from the ticket; when unclear, use `defaultPlatform` from `figma_designer_params.json` and note the assumption. Target file: the one linked on the ticket, else `designFileKey`. If neither exists there is no "currently open file" with MCP — call `create_new_file` (name `<TICKET-KEY> — <short title>`) only when exactly one team/plan is available; if the tool asks which team/organization to use, or fails, write `outputs/blocked.json` (`needs`: a target file link or `designFileKey`). Record the resulting file URL in the manifest.
-
-**4 — MCP preflight.** Follow "Preflight" in `instructions/figma_designer_mcp/figma_mcp_tools.md`. Proceed with canvas editing only when a Figma MCP tool is available and the target is editable. If the ticket requires a real design and neither path is possible, write `outputs/blocked.json`.
-
-**5a — Build.** Follow the `use_figma` rules strictly: dedicated page/section, one screen per call, returned ids persisted, `get_screenshot` per frame. Fix failures by updating (not duplicating) nodes.
-
-**5b — Read-only fallback.** Produce per-screen wireframes: an ASCII layout block plus a layout spec table (element, type, size, spacing, copy, state) that a designer can rebuild in Figma. Mark clearly that no canvas was edited.
-
-**6 — Quality.** Walk the checklist in `instructions/figma_designer/design_quality_rules.md` §6 before writing outputs.
-
-**7 — Outputs.** Per `instructions/figma_designer_mcp/output_rules.md`. Never leave `figma_design.json` unvalidated.
+1. **Read the ticket context** in `input/<KEY>/` and `input/figma_designer_params.json` (images included). Confirmed answers in `existing_questions.json` are binding. `designFileKey` / `teamProjectUrl` / `defaultPlatform` may be empty — that means "fall back".
+2. **Find the design target**: Figma link in the ticket → `designFileKey` → `teamProjectUrl` (resolve top-down with the dmtools `figma_list_team_projects` → `figma_list_project_files` read commands). Say explicitly in `response.md` when a team URL matches no file for this feature. With MCP there is no "currently open file": if no target exists, `create_new_file` named `<TICKET-KEY> — <short title>` is allowed only when exactly one team/plan is available; otherwise write `outputs/blocked.json` asking for a file link or `designFileKey`.
+3. **Read the existing design system** with the MCP read tools (`get_metadata`, `get_design_context`, `get_variable_defs`, `search_design_system`, `get_screenshot`); the dmtools `figma_*` commands are the read-only fallback.
+4. **Scope the screens** from the acceptance criteria (entry, main flow, success, error, empty, loading). Platform: ticket → `defaultPlatform`; note the assumption.
+5. **Preflight and build** exactly as described in `instructions/figma_designer_mcp/figma_mcp_tools.md`: one `use_figma` call per screen, ids persisted, `get_screenshot` after each screen. If MCP is unavailable or the file is not editable, switch to read-only wireframes (ASCII + layout-spec table, `mode: read-only`) or `blocked.json`.
+6. **Quality pass**: the checklist in `instructions/figma_designer/design_quality_rules.md` §6.
+7. **Write the outputs** per `instructions/figma_designer/output_rules.md` and validate `figma_design.json`.
 
 
 ---
@@ -112,9 +86,9 @@ Distilled from open-source Figma Plugin-API conventions (MIT, southleft/figma-co
 
 ---
 
-### [5] `./agents/instructions/figma_designer_mcp/output_rules.md`
+### [5] `./agents/instructions/figma_designer/output_rules.md`
 
-# Output rules — Figma designer (MCP)
+# Output rules — Figma designer
 
 ## Files to write
 
@@ -123,7 +97,7 @@ flowchart TD
     O1["outputs/figma_design.json — compact manifest (see schema)"]
     O2["outputs/response.md — human summary posted as a tracker comment"]
     O3["Validate: dmtools file_validate_json $(cat outputs/figma_design.json)<br/>false → fix & rewrite"]
-    O4["If blocked (Figma MCP unavailable, no editable target file, no ticket UI scope):<br/>outputs/blocked.json + response.md per common/blocked_output_contract.md"]
+    O4["If blocked (no bridge / Figma MCP server, no target file, no ticket UI scope):<br/>outputs/blocked.json + response.md per common/blocked_output_contract.md"]
 ```
 
 ### `outputs/figma_design.json`
@@ -133,9 +107,9 @@ flowchart TD
   "ticket": "PROJ-123",
   "figmaFile": "https://www.figma.com/design/<file-key>/<file-name>",
   "fileKey": "<file-key>",
-  "fileName": "<file name>",
+  "fileName": "<exact open file name used as expectedFileName; the file name when mode is mcp>",
   "page": { "id": "0:1", "name": "PROJ-123 — Feature" },
-  "mode": "mcp",
+  "mode": "bridge",
   "screens": [
     { "name": "Login / Default", "frameId": "12:34", "width": 1440, "height": 900, "state": "default" }
   ],
@@ -144,7 +118,7 @@ flowchart TD
 }
 ```
 
-- `mode` is `mcp` when screens were created with the Figma MCP `use_figma` tool, `read-only` when only analysis/ASCII-wireframes could be produced (MCP unavailable or file not editable).
+- `mode` is `bridge` when screens were created with `figma_execute_actions`, `mcp` when they were created with the Figma MCP `use_figma` tool, `read-only` when only analysis/ASCII-wireframes could be produced (bridge / MCP unavailable).
 - Keep the manifest compact — long explanations go to `response.md`, never into JSON.
 - Deep links: `https://www.figma.com/design/<file-key>/<file-name>?node-id=<frameId with : replaced by ->`.
 
@@ -290,26 +264,19 @@ flowchart TD
 
 ### [11] `./agents/prompts/figma_designer_mcp_prompt.md`
 
-Your task is to design the UI screens and interface elements described in the ticket **using the Figma MCP server** and write the result summary to `outputs/response.md` and the manifest to `outputs/figma_design.json`. Read all files in the 'input' folder first.
+Design the UI screens described in the ticket **in Figma, through the Figma MCP server**. Write the summary to `outputs/response.md` and the manifest to `outputs/figma_design.json`.
 
-Role: Senior Product Designer who works with the ticket author's intent, the existing design system, and the development constraints.
+Role: Senior Product Designer — respect the ticket author's intent, the existing design system and development constraints.
 
-Always read these files first if present:
-- `request.md` — ticket summary, description, acceptance criteria, links (including Figma links)
-- `comments.md` — discussion and prior decisions
-- `existing_questions.json` — clarification Q&A. A confirmed `answer` (or an explicit final **Decision:** in `description`) is binding: use the exact values it specifies for any screen element it concerns, and add `(see [TICKET-KEY])` next to the related design decision in `response.md`. Never invent an answer for an open question — list it under "Assumptions & open questions".
-- `figma_designer_params.json` — the project's design target: `designFileKey` (use when the ticket has no Figma link), `teamProjectUrl` (team-level URL for top-down resolution), `defaultPlatform` (`desktop` | `mobile` | `tablet`, applies when the ticket does not state a platform). Empty values are valid — fall back as documented in the workflow.
-- any other files in the input folder — attachments, screenshots, exported designs, references
+Start by listing `input/*/` and reading **every** file there; view all images (they may be mockups that define the layout). Key files:
+- `request.md`, `comments.md` — scope, acceptance criteria, links (Figma links are primary sources).
+- `existing_questions.json` — a confirmed `answer` or final **Decision:** is binding for the screen elements it concerns; reference it as `(see [TICKET-KEY])` in the design decisions. Never invent an answer — list open questions under "Assumptions & open questions".
+- `figma_designer_params.json` — `designFileKey`, `teamProjectUrl`, `defaultPlatform` (empty values are valid).
 
-**CRITICAL: Read ALL files in the input folder, including images.**
-List the input folder with `ls -la input/*/` and read every file found:
-- Text/markdown: `cat`
-- Images (`.png`, `.jpg`, `.jpeg`, `.gif`, `.webp`): **view them** — they may be mockups or screenshots that define the layout you must follow.
-
-**Investigate before drawing.**
-1. Every Figma link in `request.md` or comments is a primary source: open it with the Figma MCP read tools (`get_metadata`, `get_design_context`, `get_variable_defs`, `get_screenshot`) and reuse its components, tokens and spacing. Do not design in a vacuum when a design system is reachable. When the ticket has no link, use `designFileKey` / `teamProjectUrl` from `figma_designer_params.json` as the entry point.
-2. Verify the Figma MCP server is available (see "Figma canvas editing — Figma MCP server"). If it is, you are expected to **create the screens in Figma** with `use_figma`. If it is not available or the file is not editable, produce detailed wireframes in `response.md` and set `"mode": "read-only"` in the manifest (or write `outputs/blocked.json` when the ticket cannot be served without a real design). Never claim a frame was created unless `use_figma` returned its id.
-3. Derive the screen list (entry, main flow, success, error, empty, loading) from the acceptance criteria. Each screen gets its own frame named `<Screen> / <state>`.
+Before drawing:
+1. Open every linked Figma design with the MCP read tools and reuse its components, tokens and spacing — never design in a vacuum.
+2. Check that the Figma MCP server is available and the target file is editable (see "Figma canvas editing — Figma MCP server"). If not, fall back to wireframes with `"mode": "read-only"`, or `outputs/blocked.json` when a real design is required. Never claim a frame exists unless `use_figma` returned its id.
+3. Name each frame `<Screen> / <state>`.
 
 
 ---
@@ -411,7 +378,7 @@ Reference: <https://developers.figma.com/docs/figma-mcp-server/tools-and-prompts
 1. **Locate the target**: create a dedicated page named `<TICKET-KEY> — <short title>` (or reuse the existing section when the ticket already links a file). Never edit unrelated frames or pages.
 2. **Build screens one call at a time** (entry, main flow, success, error, empty, loading), naming frames `<Screen> / <state>`.
 3. **Verify every screen**: `get_screenshot` on the frame id → check overflow, clipped text, alignment, contrast; fix with a follow-up `use_figma` call that **updates** the node.
-4. **Record** every created page/frame/component id in `outputs/figma_design.json` (see `instructions/figma_designer_mcp/output_rules.md`). Deep link: `https://www.figma.com/design/<file-key>/<file-name>?node-id=<id with : replaced by ->`.
+4. **Record** every created page/frame/component id in `outputs/figma_design.json` (see `instructions/figma_designer/output_rules.md`). Deep link: `https://www.figma.com/design/<file-key>/<file-name>?node-id=<id with : replaced by ->`.
 5. Optionally call `save_file_version` after the last screen (remote server) with the ticket key as title, when the tool is available.
 
 ## Mapping from the shared design-quality rules

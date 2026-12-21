@@ -28,7 +28,7 @@
       "./agents/instructions/common/agent_task_preamble.md",
       "./agents/instructions/figma_designer_mcp/workflow.md",
       "./agents/instructions/figma_designer/design_quality_rules.md",
-      "./agents/instructions/figma_designer_mcp/output_rules.md",
+      "./agents/instructions/figma_designer/output_rules.md",
       "./agents/instructions/common/input_context_reading.md",
       "./agents/instructions/common/media_handling.md",
       "./agents/instructions/common/error_handling.md",

@@ -48,7 +48,7 @@ Reference: <https://developers.figma.com/docs/figma-mcp-server/tools-and-prompts
 1. **Locate the target**: create a dedicated page named `<TICKET-KEY> — <short title>` (or reuse the existing section when the ticket already links a file). Never edit unrelated frames or pages.
 2. **Build screens one call at a time** (entry, main flow, success, error, empty, loading), naming frames `<Screen> / <state>`.
 3. **Verify every screen**: `get_screenshot` on the frame id → check overflow, clipped text, alignment, contrast; fix with a follow-up `use_figma` call that **updates** the node.
-4. **Record** every created page/frame/component id in `outputs/figma_design.json` (see `instructions/figma_designer_mcp/output_rules.md`). Deep link: `https://www.figma.com/design/<file-key>/<file-name>?node-id=<id with : replaced by ->`.
+4. **Record** every created page/frame/component id in `outputs/figma_design.json` (see `instructions/figma_designer/output_rules.md`). Deep link: `https://www.figma.com/design/<file-key>/<file-name>?node-id=<id with : replaced by ->`.
 5. Optionally call `save_file_version` after the last screen (remote server) with the ticket key as title, when the tool is available.
 
 ## Mapping from the shared design-quality rules

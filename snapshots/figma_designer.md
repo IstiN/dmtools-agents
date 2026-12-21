@@ -123,7 +123,7 @@ flowchart TD
     O1["outputs/figma_design.json — compact manifest (see schema)"]
     O2["outputs/response.md — human summary posted as a tracker comment"]
     O3["Validate: dmtools file_validate_json $(cat outputs/figma_design.json)<br/>false → fix & rewrite"]
-    O4["If blocked (no bridge, no target file, no ticket UI scope):<br/>outputs/blocked.json + response.md per common/blocked_output_contract.md"]
+    O4["If blocked (no bridge / Figma MCP server, no target file, no ticket UI scope):<br/>outputs/blocked.json + response.md per common/blocked_output_contract.md"]
 ```
 
 ### `outputs/figma_design.json`
@@ -132,7 +132,8 @@ flowchart TD
 {
   "ticket": "PROJ-123",
   "figmaFile": "https://www.figma.com/design/<file-key>/<file-name>",
-  "fileName": "<exact open file name used as expectedFileName>",
+  "fileKey": "<file-key>",
+  "fileName": "<exact open file name used as expectedFileName; the file name when mode is mcp>",
   "page": { "id": "0:1", "name": "PROJ-123 — Feature" },
   "mode": "bridge",
   "screens": [
@@ -143,7 +144,7 @@ flowchart TD
 }
 ```
 
-- `mode` is `bridge` when screens were created with `figma_execute_actions`, `read-only` when only analysis/ASCII-wireframes could be produced (bridge unavailable).
+- `mode` is `bridge` when screens were created with `figma_execute_actions`, `mcp` when they were created with the Figma MCP `use_figma` tool, `read-only` when only analysis/ASCII-wireframes could be produced (bridge / MCP unavailable).
 - Keep the manifest compact — long explanations go to `response.md`, never into JSON.
 - Deep links: `https://www.figma.com/design/<file-key>/<file-name>?node-id=<frameId with : replaced by ->`.
 
