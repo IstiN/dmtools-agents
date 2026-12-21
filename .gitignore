@@ -60,8 +60,3 @@ __pycache__/
 
 # local dev artifacts
 .idea/
-
-# fa web_fetch session captures — machine-local, never commit (root-anchored:
-docs/agents/generated/ is intentionally tracked)
-/generated/
-*.pid
