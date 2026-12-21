@@ -218,8 +218,10 @@ run_copilot() {
   # session. Copilot CLI binds MCP OAuth tokens (e.g. `/mcp auth figma` for
   # figma_designer_mcp) to the session that authenticated, so a fresh session
   # per run would always report "sign-in required". It wins over the derived
-  # COPILOT_SESSION_ID/NAME handling below.
-  if [ "${copilot_has_resume_arg}" = "false" ] && [ -n "${COPILOT_RESUME_SESSION:-}" ]; then
+  # COPILOT_SESSION_ID/NAME handling below, is opt-out via
+  # COPILOT_SESSION_ENABLED=false, and shares ONE conversation history across
+  # runs — set it only for the invocation that needs it, never globally.
+  if [ "${COPILOT_SESSION_ENABLED:-true}" != "false" ] && [ "${copilot_has_resume_arg}" = "false" ] && [ -n "${COPILOT_RESUME_SESSION:-}" ]; then
     copilot_session_args=(--resume "${COPILOT_RESUME_SESSION}")
     copilot_session_mode="resume-id"
     echo "Copilot session pinned via COPILOT_RESUME_SESSION; using --resume ${COPILOT_RESUME_SESSION}"

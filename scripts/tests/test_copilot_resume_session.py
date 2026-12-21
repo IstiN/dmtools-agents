@@ -72,6 +72,12 @@ class CopilotResumeSessionTests(unittest.TestCase):
         _, out = self.run_agent({"COPILOT_RESUME_SESSION": "session-abc"})
         self.assertIn("STUB_HOME: <unset>", out)
 
+    def test_session_disabled_ignores_pin(self):
+        args, out = self.run_agent({"COPILOT_RESUME_SESSION": "session-abc",
+                                    "COPILOT_SESSION_ENABLED": "false"})
+        self.assertNotIn("session-abc", args)
+        self.assertNotIn("pinned via COPILOT_RESUME_SESSION", out)
+
     def test_explicit_resume_argument_wins_over_pin(self):
         args, out = self.run_agent({"COPILOT_RESUME_SESSION": "session-abc"},
                                    pass_args=("--resume=explicit",))
