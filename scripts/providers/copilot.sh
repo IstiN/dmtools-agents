@@ -177,7 +177,10 @@ run_copilot() {
   copilot_default_model="${COPILOT_DEFAULT_MODEL:-gpt-5.3-codex}"
   copilot_model_value="${COPILOT_MODEL:-$copilot_default_model}"
   script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-  if [ "${COPILOT_SESSION_ENABLED:-true}" != "false" ] && [ -f "${script_dir}/../../setup/copilot-session.sh" ]; then
+  # A pinned session lives in the user's default COPILOT_HOME; the derived
+  # session setup would redirect COPILOT_HOME to an isolated cache dir where
+  # the pinned session (and its MCP OAuth tokens) does not exist.
+  if [ -z "${COPILOT_RESUME_SESSION:-}" ] && [ "${COPILOT_SESSION_ENABLED:-true}" != "false" ] && [ -f "${script_dir}/../../setup/copilot-session.sh" ]; then
     # shellcheck source=/dev/null
     source "${script_dir}/../../setup/copilot-session.sh" env
   fi
@@ -211,7 +214,18 @@ run_copilot() {
         ;;
     esac
   done
-  if [ "${COPILOT_SESSION_ENABLED:-true}" != "false" ] && [ "${copilot_has_resume_arg}" = "false" ] && [ -n "${COPILOT_SESSION_ID:-}" ]; then
+  # COPILOT_RESUME_SESSION (session id or name) pins every run to one existing
+  # session. Copilot CLI binds MCP OAuth tokens (e.g. `/mcp auth figma` for
+  # figma_designer_mcp) to the session that authenticated, so a fresh session
+  # per run would always report "sign-in required". It wins over the derived
+  # COPILOT_SESSION_ID/NAME handling below, is opt-out via
+  # COPILOT_SESSION_ENABLED=false, and shares ONE conversation history across
+  # runs — set it only for the invocation that needs it, never globally.
+  if [ "${COPILOT_SESSION_ENABLED:-true}" != "false" ] && [ "${copilot_has_resume_arg}" = "false" ] && [ -n "${COPILOT_RESUME_SESSION:-}" ]; then
+    copilot_session_args=(--resume "${COPILOT_RESUME_SESSION}")
+    copilot_session_mode="resume-id"
+    echo "Copilot session pinned via COPILOT_RESUME_SESSION; using --resume ${COPILOT_RESUME_SESSION}"
+  elif [ "${COPILOT_SESSION_ENABLED:-true}" != "false" ] && [ "${copilot_has_resume_arg}" = "false" ] && [ -n "${COPILOT_SESSION_ID:-}" ]; then
     if [ -n "${COPILOT_SESSION_NAME:-}" ]; then
       copilot_session_args=(--resume "${COPILOT_SESSION_NAME}")
       copilot_session_mode="resume-name"
