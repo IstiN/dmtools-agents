@@ -23,7 +23,7 @@ flowchart TD
         A3["Bullets, NO checkboxes [ ]"]
         A4["Present tense: 'The system does...'"]
         A5["Each AC independently testable"]
-        A6["Link to child tickets: (see DMC-123)"]
+        A6["Link to child tickets: (see PROJ-123)"]
         A7["Treat existing_questions.json answers as binding"]
     end
 

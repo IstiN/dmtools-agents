@@ -637,7 +637,7 @@ If the test fails, `outputs/bug_description.md` **must** contain enough detail f
 
 3. **Actual vs Expected** — be specific:
    - ❌ Bad: "the page did not load"
-   - ✅ Good: "navigating to `/v/0097a85a-a616-4708-9dbd-8c2d81d47c38/` returned HTTP 404 and rendered the home page layout instead of the video watch page"
+   - ✅ Good: "navigating to `/items/00000000-0000-0000-0000-000000000001/` returned HTTP 404 and rendered the home page layout instead of the item detail page"
 
 4. **Environment details** — URL, browser, OS, any relevant config values used during the run.
 
@@ -717,6 +717,7 @@ flowchart TD
             CG3["codegraph callees 'Class.method' → what it calls"]
             CG4["codegraph callers 'Class.method' → who calls it"]
             CG5["codegraph node 'ClassName' → read symbol source"]
+            CG7["codegraph impact 'SymbolName' → downstream blast radius before editing"]
             CG6["codegraph sync → rebuild index after editing files"]
         end
         subgraph SR["Search — pattern finding"]
@@ -770,7 +771,7 @@ flowchart TD
 
     SOURCE -->|Jira| J["dmtools jira_get_ticket KEY<br/>dmtools jira_search_by_jql JQL"]
     SOURCE -->|Confluence| C["dmtools confluence_get_page_by_url URL<br/>dmtools confluence_search QUERY"]
-    SOURCE -->|ADO| A["dmtools ado_get_work_item ID<br/>dmtools ado_search_work_items QUERY"]
+    SOURCE -->|ADO| A["dmtools ado_get_work_item ID<br/>dmtools ado_search_by_wiql WIQL"]
     SOURCE -->|GitHub| G["dmtools github_get_issue REPO NUM<br/>dmtools github_search_code QUERY"]
 
     J --> PARSE["Parse JSON → use in response"]

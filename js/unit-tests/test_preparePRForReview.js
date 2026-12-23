@@ -1451,8 +1451,8 @@ suite('preparePRForReview — gh-1471 reviewer-pool in-job round', function() {
         // posting reviewer never dispatches itself as a specialist.
         assert.equal(run.record.cliCalls.length, 1, 'one specialist session ran');
         var command = run.record.cliCalls[0];
-        assert.ok(command.indexOf('timeout -k 60 900') !== -1, 'the invocation is wall-clock bounded');
-        assert.ok(command.indexOf('bash agents/scripts/run-agent.sh') !== -1, 'the session runs through the wrapper (the agents/-mounted pack path)');
+        assert.ok(command.indexOf('bash agents/scripts/run-specialist-pool.sh 1800 900') !== -1, 'the invocation is wall-clock bounded via the gate-safe pool launcher');
+        assert.ok(command.indexOf('agents/scripts/run-agent.sh') !== -1, 'the session runs through the wrapper (the agents/-mounted pack path)');
         assert.ok(command.indexOf('input/PROJ-1/pool_specialist-security.md') !== -1,
             'the prompt rides a prompt file in the input folder');
 
@@ -1469,8 +1469,8 @@ suite('preparePRForReview — gh-1471 reviewer-pool in-job round', function() {
         var outcome = run.loaded.module.reviewerPoolRoundSetup(ctx, dispatcherPrDetails(), []);
         assert.ok(outcome);
         assert.equal(outcome.roundCtx.runAgentScript, '/cache/packs/pr_review/scripts/run-agent.sh');
-        assert.ok(run.record.cliCalls[0].indexOf('bash /cache/packs/pr_review/scripts/run-agent.sh input/PROJ-1/pool_specialist-security.md') !== -1,
-            'rewritten pack cliCommands[0] is used for the specialist invocation');
+        assert.ok(run.record.cliCalls[0].indexOf('bash /cache/packs/pr_review/scripts/run-specialist-pool.sh 1800 900 /cache/packs/pr_review/scripts/run-agent.sh input/PROJ-1/pool_specialist-security.md') !== -1,
+            'rewritten pack cliCommands[0] is used for both the launcher and specialist wrapper');
     });
 
     test('poolResolveIoOf derives packPrefix from jp.cliCommands[0] in GraalJS (no __dirname) and falls back to __dirname', function() {

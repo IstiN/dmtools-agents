@@ -88,9 +88,9 @@ Do not review from the diff alone.
 
 Use CodeGraph to find "what could break":
 
-- `codegraph_callers` / `codegraph_callees` on modified public symbols
-- `codegraph_search` for: `PAT_TOKEN`, `secrets.`, `github.token`, `previousViewModel`
-- `codegraph_impact` before flagging architectural changes
+- `codegraph callers` / `codegraph callees` on modified public symbols
+- `codegraph query` for: `PAT_TOKEN`, `secrets.`, `github.token`, `previousViewModel`
+- `codegraph impact` before flagging architectural changes
 
 **If CodeGraph unavailable**, use grep and document it:
 ```bash
