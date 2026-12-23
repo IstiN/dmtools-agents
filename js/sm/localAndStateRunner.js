@@ -23,6 +23,7 @@ var HELPER_SPECS = [
   { id: 'linkedIssuesReport.js', varName: '_lir', modKey: 'linkedIssuesReportModule' },
   { id: 'tokenUsageComment.js', varName: '_tu', modKey: 'tokenUsageCommentModule' },
   { id: 'smDoneCheck.js', varName: '_sdc', modKey: 'smDoneCheckModule' },
+  { id: 'questionsComment.js', varName: '_qc', modKey: 'questionsCommentModule' },
   { id: 'aiChat.js', varName: '_ac', modKey: 'aiChatModule' },
   { id: 'validateInputJql.js', varName: '_vq', modKey: 'validateInputJqlModule' },
   { id: 'buildEncodedConfig.js', varName: '_bc', modKey: 'buildEncodedConfigModule' },

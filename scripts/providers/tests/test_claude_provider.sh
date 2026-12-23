@@ -188,4 +188,26 @@ run_non_stale_failure_case() {
   )
 }
 run_non_stale_failure_case
+# Bedrock mode needs no API key or base URL, but it needs a model and must not set ANTHROPIC_BASE_URL.
+run_bedrock_case() {
+  local case_dir="${TEST_ROOT}/bedrock"
+  local fake_bin="${case_dir}/bin"
+  mkdir -p "${fake_bin}" "${case_dir}/outputs"
+  printf '#!/bin/bash\necho "bedrock=${CLAUDE_CODE_USE_BEDROCK:-} base=${ANTHROPIC_BASE_URL:-} model=${ANTHROPIC_MODEL:-}" > "${CALLS_FILE}"\necho "{}"\n' > "${fake_bin}/claude"
+  chmod +x "${fake_bin}/claude"
+  (
+    cd "${case_dir}"
+    export PATH="${fake_bin}:${PATH}"
+    unset CLAUDE_CODE_API_KEY CLAUDE_CODE_BASE_URL ANTHROPIC_BASE_URL ANTHROPIC_MODEL CLAUDE_CODE_MODEL
+    export CLAUDE_CODE_USE_BEDROCK=1 CALLS_FILE="${case_dir}/calls.txt" DMTOOLS_CLI_LOG_DIR="${case_dir}/logs"
+    PROMPT_ARG="nonexistent-file"; PROMPT="p"; PROMPT_BYTES=1; PASS_ARGS=()
+    rc=0; run_claude_code >/dev/null 2>&1 || rc=$?
+    [ "${rc}" -ne 0 ] || { echo "[bedrock] must fail without a model" >&2; exit 1; }
+    export CLAUDE_CODE_MODEL="eu.example-model"
+    rc=0; run_claude_code >/dev/null 2>&1 || rc=$?
+    [ "${rc}" -eq 0 ] || { echo "[bedrock] expected exit 0, got ${rc}" >&2; exit 1; }
+    grep -q "bedrock=1 base= model=eu.example-model" "${CALLS_FILE}" || { echo "[bedrock] wrong env: $(cat "${CALLS_FILE}")" >&2; exit 1; }
+  )
+}
+run_bedrock_case
 echo "claude provider stale-session cases passed"

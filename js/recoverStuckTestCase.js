@@ -90,7 +90,7 @@ function recoverWithoutOpenPr(ctx) {
 function moveToReworkRecovery(ctx, pr) {
     console.log('PR has conflicts — moving ticket to In Rework');
     try {
-        ctx.tracker.moveToStatus(ctx.ticketKey, ctx.jiraConfig.statuses.IN_REWORK);
+        ctx.tracker.moveToStatus(ctx.ticketKey, ctx.jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
         console.log('✅ Moved', ctx.ticketKey, 'to In Rework');
     } catch (e) {
         console.error('Failed to move to In Rework:', e);

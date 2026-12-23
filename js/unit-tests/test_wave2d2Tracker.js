@@ -228,6 +228,8 @@ suite('wave2d2 ado — createQuestionsAndAssignForReview', function() {
             './common/autoStart.js': { triggerConfiguredWorkflowForTicket: function() { return false; } },
             './common/tokenUsageComment.js': { postTokenUsageComments: function() {}, postTokenUsageSafely: function() {} },
             './common/outputFiles.js': outputFiles,
+            './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
+            './common/questionRecommendation.js': loadModule('js/common/questionRecommendation.js'),
             './common/trackers.js': w2Trackers(rec.mocks)
         }), Object.assign({ file_read: function() { return null; } }, rec.mocks));
         var r = mod.action({ ticket: { key: '829' }, metadata: { contextId: 'story_questions' }, initiator: 'a@b.c', jobParams: W2_ADO });
@@ -314,6 +316,7 @@ suite('wave2d2 ado — postStoryTestAutomationResults', function() {
             './common/machineAuthor.js': w2MachineAuthor,
             './common/autoStart.js': { triggerConfiguredWorkflowForTicket: function() { return false; }, triggerSmIfIdle: function() { return { success: true }; } },
             './common/outputFiles.js': outputFiles,
+            './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
             './common/tokenUsageComment.js': { postTokenUsageComments: function() {} },
             './common/trackers.js': w2Trackers(rec.mocks)
         }), rec.mocks);
@@ -365,6 +368,7 @@ suite('wave2d2 ado — fetchQuestionsToInput', function() {
         var mod = loadModule('js/fetchQuestionsToInput.js', makeRequire({
             './configLoader.js': { loadProjectConfig: function() { return { jira: { questions: { fetchJql: 'parent = {ticketKey}', answerField: 'Answer' } } }; } },
             './common/trackers.js': w2Trackers(rec.mocks),
+            './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
             './fetchParentContextToInput.js': { action: function() {} }
         }), Object.assign({ file_write: function() {} }, rec.mocks));
         mod.action({ inputFolderPath: 'input/20', jobParams: W2_ADO });

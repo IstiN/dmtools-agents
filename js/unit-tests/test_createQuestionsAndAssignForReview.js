@@ -22,7 +22,12 @@ function makeOutputFiles(fileReadImpl) {
     });
 }
 
-function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides) {
+// The recommended-answer gate is covered in its own suite below. Other suites test unrelated
+// behavior with minimal fixtures, so they load the module with the gate switched off.
+var questionRecommendation = loadModule('js/common/questionRecommendation.js');
+var gateOff = { './common/questionRecommendation.js': { extract: questionRecommendation.extract, assertAll: function () { } } };
+
+function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides, gateOn) {
     var comments = [];
     var labels = [];
     var moves = [];
@@ -69,8 +74,10 @@ function loadCreateQuestionsModule(fileMap, extraGlobals, requireOverrides) {
         './common/autoStart.js': { triggerConfiguredWorkflowForTicket: function (opts) { autoStarts.push(opts); return false; } },
         './common/tokenUsageComment.js': { postTokenUsageComments: function () { }, postTokenUsageSafely: function () { } },
         './common/outputFiles.js': outputFiles,
+        './common/questionsComment.js': loadModule('js/common/questionsComment.js'),
         './common/trackers.js': d2Trackers(globals)
     };
+    requireMap['./common/questionRecommendation.js'] = gateOn ? questionRecommendation : gateOff['./common/questionRecommendation.js'];
     Object.assign(requireMap, requireOverrides || {});
 
     var mod = loadModule(
@@ -1020,5 +1027,145 @@ suite('createQuestionsAndAssignForReview — extracted question helpers (gh-1191
         }
         assert.contains(message, 'Failed to create 2 of 3');
         assert.contains(message, 'BICE-1');
+    });
+});
+
+suite('createQuestionsAndAssignForReview — postQuestionsSummary', function () {
+    function run(customParams) {
+        var loaded = loadCreateQuestionsModule({
+            'outputs/questions.json': JSON.stringify([
+                { summary: 'Clarify X', description: 'outputs/questions/question-1.md' },
+                { summary: 'Clarify Y', description: 'outputs/questions/question-2.md' }
+            ]),
+            'outputs/questions/question-1.md': '*Question*: X?\n\n*Recommended Decision*: Use A, as the code does today.',
+            'outputs/questions/question-2.md': '*Question*: Y?'
+        });
+        loaded.mod.action({
+            ticket: { key: 'BICE-829' },
+            metadata: { contextId: 'story_questions' },
+            jobParams: { customParams: customParams }
+        });
+        return loaded;
+    }
+
+    test('off by default: no summary comment', function () {
+        assert.equal(run({}).comments.filter(function (c) { return /recommended answers/.test(c.comment); }).length, 0);
+    });
+
+    test('on via jobParamPatches in the project config', function () {
+        var loaded = loadCreateQuestionsModule({
+            'outputs/questions.json': JSON.stringify([{ summary: 'Clarify X', description: 'outputs/questions/question-1.md' }]),
+            'outputs/questions/question-1.md': '*Recommended Decision*: Use A.'
+        }, null, {
+            './configLoader.js': Object.assign({}, configLoaderModule, {
+                loadProjectConfig: function () {
+                    return Object.assign({}, configLoaderModule.loadProjectConfig({}), {
+                        jobParamPatches: { story_questions: { customParams: { postQuestionsSummary: true } } }
+                    });
+                }
+            })
+        });
+        loaded.mod.action({ ticket: { key: 'BICE-829' }, metadata: { contextId: 'story_questions' }, jobParams: { customParams: {} } });
+        assert.equal(loaded.comments.filter(function (c) { return /recommended answers/.test(c.comment); }).length, 1);
+    });
+
+    test('on: one parent comment lists each question with its key and recommended decision', function () {
+        var summary = run({ postQuestionsSummary: true }).comments.filter(function (c) { return /recommended answers/.test(c.comment); });
+        assert.equal(summary.length, 1);
+        assert.equal(summary[0].key, 'BICE-829');
+        assert.contains(summary[0].comment, '*1. BICE-901: [Q] Clarify X*');
+        assert.contains(summary[0].comment, 'Recommended: Use A, as the code does today.');
+        assert.contains(summary[0].comment, 'No recommendation found');
+    });
+});
+
+suite('createQuestionsAndAssignForReview — recommended answer is mandatory', function () {
+    function run(files) {
+        var loaded = loadCreateQuestionsModule(files, null, null, true);
+        var error = null;
+        try {
+            loaded.mod.action({ ticket: { key: 'BICE-829' }, metadata: { contextId: 'story_questions' }, jobParams: { customParams: {} } });
+        } catch (e) {
+            error = e;
+        }
+        return { loaded: loaded, error: error };
+    }
+    function one(body) {
+        var files = { 'outputs/questions.json': JSON.stringify([{ summary: 'Clarify X', description: 'outputs/questions/question-1.md' }]) };
+        if (body !== null) files['outputs/questions/question-1.md'] = body;
+        return files;
+    }
+
+    test('missing recommendation fails the job before any Jira write', function () {
+        var r = run({
+            'outputs/questions.json': JSON.stringify([
+                { summary: 'Clarify X', description: 'outputs/questions/question-1.md' },
+                { summary: 'Clarify Y', description: 'outputs/questions/question-2.md' }
+            ]),
+            'outputs/questions/question-1.md': '*Question*: X?\n\n*Recommended Answer*: Use A.',
+            'outputs/questions/question-2.md': '*Question*: Y?'
+        });
+        assert.ok(r.error);
+        assert.contains(String(r.error.message), '2. Clarify Y');
+        assert.equal(r.loaded.createdTickets.length, 0);
+        assert.equal(r.loaded.comments.length, 0);
+    });
+
+    test('an empty recommendation section counts as missing', function () {
+        assert.ok(run(one('*Question*: X?\n\n*Recommended Answer*:   ')).error);
+    });
+
+    test('a missing description file counts as missing', function () {
+        assert.ok(run(one(null)).error);
+    });
+
+    test('a recommended answer passes', function () {
+        var r = run(one('*Question*: X?\n\n*Recommended Answer*: Use A.'));
+        assert.equal(r.error, null);
+        assert.equal(r.loaded.createdTickets.length, 1);
+    });
+
+    test('legacy "Recommended Decision" label still counts', function () {
+        assert.equal(run(one('*Question*: X?\n\n*Recommended Decision*: Use A.')).error, null);
+    });
+});
+
+suite('createQuestionsAndAssignForReview — questions as comment (jira.questionsMode)', function () {
+    var files = {
+        'outputs/questions.json': JSON.stringify([
+            { summary: 'Clarify X', description: 'outputs/questions/question-1.md' },
+            { summary: 'Clarify Y', description: 'outputs/questions/question-2.md' }
+        ]),
+        'outputs/questions/question-1.md': 'Question X?\n\n*Recommended Decision*: Use A.',
+        'outputs/questions/question-2.md': 'Question Y?\n\n*Recommended Decision*: Use B.'
+    };
+    var commentMode = {
+        './configLoader.js': Object.assign({}, configLoaderModule, {
+            loadProjectConfig: function () {
+                var cfg = configLoaderModule.loadProjectConfig({});
+                return Object.assign({}, cfg, { jira: Object.assign({}, cfg.jira, { questionsMode: 'comment' }) });
+            }
+        })
+    };
+
+    test('posts one comment with every question and creates no sub-tasks', function () {
+        var loaded = loadCreateQuestionsModule(files, null, commentMode);
+        var result = loaded.mod.action({ ticket: { key: 'BICE-829' }, metadata: { contextId: 'story_questions' }, jobParams: { customParams: {} } });
+        assert.equal(result.success, true);
+        assert.equal(loaded.createdTickets.length, 0);
+        var posted = loaded.comments.filter(function (c) { return /Open questions and recommended answers/.test(c.comment); });
+        assert.equal(posted.length, 1);
+        assert.contains(posted[0].comment, '[Q] Clarify X');
+        assert.contains(posted[0].comment, 'Use B.');
+        assert.contains(posted[0].comment, 'questions_answered');
+    });
+});
+
+suite('questionRecommendation — extract', function () {
+    test('reads Answer and legacy Decision labels, Jira and markdown bold', function () {
+        assert.equal(questionRecommendation.extract('*Recommended Answer*: Use A.'), 'Use A.');
+        assert.equal(questionRecommendation.extract('**Recommended Decision**: Use B.'), 'Use B.');
+        assert.equal(questionRecommendation.extract('no section'), '');
+        assert.equal(questionRecommendation.extract(null), '');
     });
 });

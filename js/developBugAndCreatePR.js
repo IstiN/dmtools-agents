@@ -318,7 +318,7 @@ function handlePrAlreadyOpen(ticketKey, existingPr, tracker, statuses, params) {
         tracker.postComment(ticketKey, buildPrAlreadyOpenComment(ticketKey, existingUrl));
     } catch (e) {}
     try {
-        tracker.moveToStatus(ticketKey, statuses.IN_REVIEW);
+        tracker.moveToStatus(ticketKey, statuses.IN_REVIEW, 'IN_REVIEW');
         console.log('✅ Moved', ticketKey, 'to In Review');
     } catch (e) { console.warn('Failed to move to In Review:', e); }
     removeLabels(ticketKey, params, tracker);

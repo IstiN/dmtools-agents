@@ -444,7 +444,7 @@ function moveTicketAfterReview(ticketKey, isApproved, tracker, jiraConfig, curre
         autoStart.triggerSmIfIdle({ config: config, customParams: customParams });
     } else {
         try {
-            tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK);
+            tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
             console.log('✅ Changes requested — moved', ticketKey, 'to In Rework');
             var triggered = triggerReworkIfConfigured(ticketKey, config, customParams, ticket, tracker);
             // null = capped / needs-human: skip the SM fallback too.

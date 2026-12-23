@@ -16,6 +16,7 @@
 
 var configLoader = require('./configLoader.js');
 var trackersModule = require('./common/trackers.js');
+var questionsComment = require('./common/questionsComment.js');
 // Load-time require (gh-823): a deferred require would resolve against the
 // pack js/ root only — hoist every require to the top of the module.
 var fetchParentContextToInput = require('./fetchParentContextToInput.js');
@@ -304,6 +305,30 @@ function fetchAndWriteQuestions(tracker, provider, plan, answerField, folder) {
 }
 
 /**
+ * Questions-as-comment mode: expose the questions comment and the human replies as one
+ * existing_questions.json entry, so the later agents read the answers the same way.
+ */
+function writeCommentQuestions(tracker, projectConfig, ticketKey, folder) {
+    var thread = questionsComment.splitThread(tracker.getComments(ticketKey));
+    var questions = [];
+    if (thread.questions) {
+        var answered = questionsComment.hasLabel(tracker.getTicket(ticketKey), questionsComment.answeredLabel(projectConfig));
+        questions.push({
+            key: ticketKey,
+            summary: '[Q] Clarification questions (comment)',
+            description: thread.questions.body,
+            status: answered ? 'Done' : 'Open',
+            priority: '',
+            answer: thread.replies.length
+                ? thread.replies.map(function (c) { return c.body.trim(); }).join('\n\n')
+                : null
+        });
+    }
+    file_write(folder + '/existing_questions.json', '{"questions":' + JSON.stringify(questions, null, 2) + '}');
+    console.log('Wrote existing_questions.json (comment mode, ' + thread.replies.length + ' repl' + (thread.replies.length === 1 ? 'y' : 'ies') + ') to ' + folder);
+}
+
+/**
  * Pre-CLI action: fetch question subtasks into input folder
  *
  * @param {Object} params - Parameters from DMTools
@@ -327,7 +352,9 @@ function action(params) {
         var provider = tracker.provider();
         var plan = questionsFetchPlan(provider, questionsConfig, ticketKey);
 
-        if (plan.skip) {
+        if (questionsComment.isCommentMode(projectConfig)) {
+            writeCommentQuestions(tracker, projectConfig, ticketKey, folder);
+        } else if (plan.skip) {
             console.warn('Skipping question subtask fetch — ' + plan.reason);
         } else try {
             fetchAndWriteQuestions(tracker, provider, plan, answerField, folder);

@@ -198,7 +198,7 @@ function resolveBlockingRoute(tracker, ticketKey, labels, totalTCs, blockingTCs,
 
     if (route === 'rework') {
         console.log('Test PR finalized but', blockingCount, 'linked Test Case(s) still block — moving', ticketKey, 'to In Rework (one attempt)');
-        tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK);
+        tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
         tracker.addLabel(ticketKey, 'sm_bug_rework_attempted');
         tracker.postComment(ticketKey, checkHelpers.buildReworkComment(blockingTCs));
         releaseLock(tracker, ticketKey, removeLabel);

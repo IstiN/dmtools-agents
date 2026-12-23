@@ -7,38 +7,64 @@
 #   CLAUDE_CODE_BASE_URL  - Base URL of the proxy (e.g. https://host/api/agent_name)
 # Optional:
 #   CLAUDE_CODE_MODEL     - Model ID (default: claude-sonnet-4-6)
+#
+# Bedrock mode: set CLAUDE_CODE_USE_BEDROCK=1 instead of API key and base URL.
+#   The claude CLI then talks to AWS Bedrock directly. AWS credentials come from the
+#   environment (AWS_PROFILE, AWS_REGION, ...). CLAUDE_CODE_MODEL (or ANTHROPIC_MODEL)
+#   must be a Bedrock model ID or inference profile ARN; there is no default.
 #   CLAUDE_CODE_MAX_TURNS - Max agentic turns (default: 10)
 #
 # Note: ANTHROPIC_* vars are set locally inside this script only (required by Claude Code SDK).
 # They are never exported at the workflow level to avoid conflicts with DMTools ANTHROPIC_* vars.
 
 run_claude_code() {
-  if [ -z "${CLAUDE_CODE_API_KEY:-}" ]; then
-    echo "Error: CLAUDE_CODE_API_KEY environment variable is required for claude-code provider" >&2
-    return 1
-  fi
+  local use_bedrock=false
+  [ "${CLAUDE_CODE_USE_BEDROCK:-}" = "1" ] && use_bedrock=true
 
-  if [ -z "${CLAUDE_CODE_BASE_URL:-}" ]; then
-    echo "Error: CLAUDE_CODE_BASE_URL environment variable is required for claude-code provider" >&2
-    return 1
-  fi
+  local claude_code_model="${CLAUDE_CODE_MODEL:-}"
+  if [ "${use_bedrock}" = "true" ]; then
+    claude_code_model="${claude_code_model:-${ANTHROPIC_MODEL:-}}"
+    if [ -z "${claude_code_model}" ]; then
+      echo "Error: CLAUDE_CODE_MODEL (or ANTHROPIC_MODEL) is required when CLAUDE_CODE_USE_BEDROCK=1" >&2
+      return 1
+    fi
+  else
+    if [ -z "${CLAUDE_CODE_API_KEY:-}" ]; then
+      echo "Error: CLAUDE_CODE_API_KEY environment variable is required for claude-code provider" >&2
+      return 1
+    fi
 
-  local claude_code_model="${CLAUDE_CODE_MODEL:-claude-sonnet-4-6}"
+    if [ -z "${CLAUDE_CODE_BASE_URL:-}" ]; then
+      echo "Error: CLAUDE_CODE_BASE_URL environment variable is required for claude-code provider" >&2
+      return 1
+    fi
+    claude_code_model="${claude_code_model:-claude-sonnet-4-6}"
+  fi
   local claude_code_max_turns="${CLAUDE_CODE_MAX_TURNS:-10}"
+  # Headless -p mode has no prompt to approve tools. "all" is not a tool name, so Write/Edit were denied.
+  local claude_allowed_tools="${CLAUDE_CODE_ALLOWED_TOOLS:-Bash,Read,Write,Edit,Glob,Grep,Skill,Task,WebFetch,WebSearch}"
 
   if ! command -v claude >/dev/null 2>&1; then
     echo "Error: claude CLI not found. Install with: npm install -g @anthropic-ai/claude-code" >&2
     return 1
   fi
 
-  # Map CLAUDE_CODE_* → ANTHROPIC_* required by Claude Code SDK (subprocess scope only).
-  export ANTHROPIC_BASE_URL="${CLAUDE_CODE_BASE_URL}"
-  export ANTHROPIC_API_KEY="${CLAUDE_CODE_API_KEY}"
   export ANTHROPIC_MODEL="${claude_code_model}"
+  if [ "${use_bedrock}" = "true" ]; then
+    export CLAUDE_CODE_USE_BEDROCK=1
+  else
+    # Map CLAUDE_CODE_* → ANTHROPIC_* required by Claude Code SDK (subprocess scope only).
+    export ANTHROPIC_BASE_URL="${CLAUDE_CODE_BASE_URL}"
+    export ANTHROPIC_API_KEY="${CLAUDE_CODE_API_KEY}"
+  fi
 
   echo "Claude Code Configuration:"
   echo "  Model:       ${claude_code_model}"
-  echo "  Base URL:    ${CLAUDE_CODE_BASE_URL}"
+  if [ "${use_bedrock}" = "true" ]; then
+    echo "  Backend:     AWS Bedrock (profile: ${AWS_PROFILE:-default}, region: ${AWS_REGION:-${AWS_DEFAULT_REGION:-unset}})"
+  else
+    echo "  Base URL:    ${CLAUDE_CODE_BASE_URL}"
+  fi
   echo "  Max turns:   ${claude_code_max_turns}"
   echo "Working directory: $(pwd)"
   echo ""
@@ -78,9 +104,9 @@ run_claude_code() {
       local claude_prompt_stdin_file
       claude_prompt_stdin_file="$(mktemp)"
       resumed_session_reread_pointer_notice "${claude_prompt_file}" > "${claude_prompt_stdin_file}"
-      echo "Running: claude --allowedTools all --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (resumed session: pointer to ${claude_prompt_file})"
+      echo "Running: claude --allowedTools ${claude_allowed_tools} --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (resumed session: pointer to ${claude_prompt_file})"
       echo ""
-      claude --allowedTools all \
+      claude --allowedTools "${claude_allowed_tools}" \
         --output-format stream-json \
         --verbose \
         --model "${claude_code_model}" \
@@ -95,10 +121,10 @@ run_claude_code() {
         rm -f "${claude_prompt_file}"
       fi
     elif [ -f "${PROMPT_ARG}" ]; then
-      echo "Running: claude --allowedTools all --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (prompt: ${PROMPT_BYTES} bytes via stdin)"
+      echo "Running: claude --allowedTools ${claude_allowed_tools} --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (prompt: ${PROMPT_BYTES} bytes via stdin)"
       echo ""
       # Use stdin redirect to avoid "Argument list too long" for large prompts (E2BIG).
-      claude --allowedTools all \
+      claude --allowedTools "${claude_allowed_tools}" \
         --output-format stream-json \
         --verbose \
         --model "${claude_code_model}" \
@@ -109,9 +135,9 @@ run_claude_code() {
         2>&1 | tee "${claude_code_log}"
       claude_code_exit_code=${PIPESTATUS[0]}
     else
-      echo "Running: claude --allowedTools all --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (inline prompt: ${PROMPT_BYTES} bytes)"
+      echo "Running: claude --allowedTools ${claude_allowed_tools} --output-format stream-json --verbose --model ${claude_code_model} --max-turns ${claude_code_max_turns} -p (inline prompt: ${PROMPT_BYTES} bytes)"
       echo ""
-      claude --allowedTools all \
+      claude --allowedTools "${claude_allowed_tools}" \
         --output-format stream-json \
         --verbose \
         --model "${claude_code_model}" \

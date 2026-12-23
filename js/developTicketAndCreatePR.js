@@ -1411,7 +1411,7 @@ function reuseOpenPrResult(ctx, existingPr) {
                 'Moved ticket to ' + m.bold('In Review') + ' for review.');
     } catch (e) { }
     try {
-        var moveRes = getTracker().moveToStatus(ctx.ticketKey, ctx.statuses.IN_REVIEW);
+        var moveRes = getTracker().moveToStatus(ctx.ticketKey, ctx.statuses.IN_REVIEW, 'IN_REVIEW');
         logMoveToStatusOutcome(ctx.ticketKey, 'In Review', moveRes);
     } catch (e) { console.warn('Failed to move to In Review:', e); }
     return { success: true, path: 'pr_already_open', ticketKey: ctx.ticketKey };
@@ -1533,7 +1533,7 @@ function finalizeNoChangesOutcome(ctx, agentResponse) {
         console.warn('Failed to post agent analysis comment:', e);
     }
     try {
-        var noChangeMoveRes = getTracker().moveToStatus(ctx.ticketKey, ctx.statuses.IN_REVIEW);
+        var noChangeMoveRes = getTracker().moveToStatus(ctx.ticketKey, ctx.statuses.IN_REVIEW, 'IN_REVIEW');
         logMoveToStatusOutcome(ctx.ticketKey, ctx.statuses.IN_REVIEW, noChangeMoveRes, '(no code changes needed)');
     } catch (e) {
         console.warn('Failed to move ticket to ' + ctx.statuses.IN_REVIEW + ':', e);
@@ -1839,7 +1839,7 @@ function assignAndMoveToReview(ctx) {
 
     // Move ticket to In Review status
     try {
-        var reviewMoveRes = getTracker().moveToStatus(ctx.ticketKey, ctx.statuses.IN_REVIEW);
+        var reviewMoveRes = getTracker().moveToStatus(ctx.ticketKey, ctx.statuses.IN_REVIEW, 'IN_REVIEW');
         logMoveToStatusOutcome(ctx.ticketKey, 'In Review', reviewMoveRes);
     } catch (error) {
         console.warn('Failed to move ticket to In Review:', error);

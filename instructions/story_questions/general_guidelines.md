@@ -26,6 +26,7 @@ flowchart TD
         V4["If answer found in Confluence/specs → DELETE the question"]
         V5["Only keep questions with NO answer anywhere in code or docs"]
         V6["Final check: would a dev need to ask a human? If no → DELETE"]
+        V7["Every kept question MUST end with a concrete Recommended Answer (one choice + one-sentence reason). If you cannot recommend one → research more, or DELETE the question"]
     end
 
     subgraph BAD["❌ Stupid question examples — DO NOT ask these"]

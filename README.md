@@ -819,6 +819,12 @@ fills in anything missing from `./dmtools.env` (same `KEY=VALUE` format
 `JIRA_API_TOKEN`, `JIRA_BASE_PATH`, `GH_TOKEN`/`PAT_TOKEN`, plus whatever the configured
 `AI_AGENT_PROVIDER` needs (e.g. `COPILOT_GITHUB_TOKEN`).
 
+**Running the SM for one ticket:** pass `jobParams.ticketKey`. SM then runs only the Jira-sourced rules and narrows each rule's JQL with `AND key = '<KEY>'`, so the usual rule matching (status, stage label, issue type) picks the agent. Combine it with `dryRun` to see which rule matches, or with `forceLocalTeammate` to run it on this machine:
+
+```bash
+dmtools run agents/sm.json '{"params":{"jobParams":{"ticketKey":"PROJ-123","dryRun":true}}}'
+```
+
 **Switching an entire SM run to local without editing any rule:** rather than adding
 `localTeammate: true` to every rule in `sm.json`/`.dmtools/config.js`, pass a CLI JSON
 override when invoking the SM job. `dmtools run <config_file> <override>` deep-merges
@@ -1014,6 +1020,11 @@ module.exports = {
             READY_FOR_DEVELOPMENT: 'Ready For Development',
             IN_DEVELOPMENT: 'In Development',
             DONE: 'Done',
+            // A stage that has no Jira status of its own: a status PLUS a label.
+            // Code moves the ticket to `status`, sets `label` (default stage_<key>) and
+            // drops the other stage labels. SM queries and state checks use both.
+            // A plain key that shares the status means "the status without sibling labels".
+            PO_REVIEW: { status: 'Definition', label: 'stage_po_review' },
             // ... see config.js for all default status keys
         },
 

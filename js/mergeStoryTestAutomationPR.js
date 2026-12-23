@@ -586,7 +586,7 @@ function triggerTestRework(params, customParams, scm, jiraConfig, mergeResult) {
     releaseLock(storyKey, customParams);
 
     getTracker().postComment(storyKey, reworkFailureComment(mergeResult));
-    getTracker().moveToStatus(storyKey, jiraConfig.statuses.IN_REWORK);
+    getTracker().moveToStatus(storyKey, jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
 }
 
 function action(params) {

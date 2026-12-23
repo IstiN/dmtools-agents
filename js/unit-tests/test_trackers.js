@@ -2662,3 +2662,67 @@ suite('trackers.ticketSummaryOf & ticketDescriptionOf (gh-1442)', function() {
         assert.equal(mod.ticketDescriptionOf({ key: '1', fields: {} }), '');
     });
 });
+
+suite('trackers.js — status + label stages (jira.stageMap)', function () {
+    var STAGE_MAP = {
+        BA_ANALYSIS: { status: 'Definition', label: 'stage_ba_analysis' },
+        IN_REVIEW: { status: 'In Progress', label: 'stage_in_review' },
+        IN_REWORK: { status: 'In Progress', label: 'stage_in_rework' }
+    };
+    var STATUSES = { BACKLOG: 'Definition', BA_ANALYSIS: 'Definition', IN_DEVELOPMENT: 'In Progress', IN_REVIEW: 'In Progress', IN_REWORK: 'In Progress' };
+
+    function setup(ticketStatus, ticketLabels) {
+        var m = jiraMocks();
+        m.jira_move_to_status = recorder('jira_move_to_status', '{}');
+        m.jira_get_ticket = recorder('jira_get_ticket', JSON.stringify({
+            key: 'PS-1', fields: { summary: 's', status: { name: ticketStatus }, labels: ticketLabels }
+        }));
+        var t = loadTrackers(m).createTracker({ jira: { statuses: STATUSES, stageMap: STAGE_MAP } }, { trackerProvider: 'jira' });
+        return { t: t, m: m };
+    }
+    function removed(m) { return m.jira_remove_label.calls.map(function (c) { return c.label; }); }
+
+    test('a labelled stage transitions, sets its label and drops the other stage labels', function () {
+        var x = setup('Definition', ['stage_po_review', 'keep']);
+        var r = x.t.moveToStatusOrMark('PS-1', 'In Progress', 'IN_REVIEW');
+        assert.deepEqual(r, { moved: true, marked: false, label: 'stage_in_review', error: null });
+        assert.equal(x.m.jira_move_to_status.calls.length, 1);
+        assert.equal(x.m.jira_add_label.calls[0].label, 'stage_in_review');
+        assert.deepEqual(removed(x.m), ['stage_po_review']);
+    });
+
+    test('skips the transition when the ticket is already in the status (stage change inside one status)', function () {
+        var x = setup('Definition', []);
+        x.t.moveToStatusOrMark('PS-1', 'Definition', 'BA_ANALYSIS');
+        assert.equal(x.m.jira_move_to_status.calls.length, 0);
+        assert.equal(x.m.jira_add_label.calls[0].label, 'stage_ba_analysis');
+    });
+
+    test('moveToStatus resolves a plain status name to the stage that owns the whole status', function () {
+        var x = setup('Definition', ['stage_in_review']);
+        var r = x.t.moveToStatus('PS-1', 'In Progress');
+        assert.equal(r.label, null);
+        assert.equal(x.m.jira_add_label.calls.length, 0);
+        assert.deepEqual(removed(x.m), ['stage_in_review']);
+    });
+
+    test('hasStage needs the status AND the label for a labelled stage, and no sibling label for the plain one', function () {
+        var t = setup('x', []).t;
+        assert.equal(t.hasStage({ status: 'In Progress', labels: ['stage_in_review'] }, 'IN_REVIEW', 'In Progress'), true);
+        assert.equal(t.hasStage({ status: 'In Progress', labels: [] }, 'IN_REVIEW', 'In Progress'), false);
+        assert.equal(t.hasStage({ status: 'Definition', labels: ['stage_in_review'] }, 'IN_REVIEW', 'In Progress'), false);
+        assert.equal(t.hasStage({ status: 'In Progress', labels: [] }, 'IN_DEVELOPMENT', 'In Progress'), true);
+        assert.equal(t.hasStage({ status: 'In Progress', labels: ['stage_in_rework'] }, 'IN_DEVELOPMENT', 'In Progress'), false);
+    });
+});
+
+suite('trackers.js — status + label stages: plain moves clean stale labels', function () {
+    test('a move to a status outside the stage map still drops the stage labels left on the ticket', function () {
+        var m = jiraMocks();
+        m.jira_move_to_status = recorder('jira_move_to_status', '{}');
+        m.jira_get_ticket = recorder('jira_get_ticket', JSON.stringify({ key: 'PS-1', fields: { summary: 's', labels: ['stage_in_review'] } }));
+        var cfg = { jira: { statuses: { BLOCKED: 'Blocked' }, stageMap: { IN_REVIEW: { status: 'In Progress', label: 'stage_in_review' } } } };
+        loadTrackers(m).createTracker(cfg, { trackerProvider: 'jira' }).moveToStatus('PS-1', 'Blocked');
+        assert.deepEqual(m.jira_remove_label.calls.map(function (c) { return c.label; }), ['stage_in_review']);
+    });
+});

@@ -68,7 +68,7 @@ function linkBugToTC(tracker, ticketKey, bugKey) {
 }
 
 function moveFailedTcToRework(tracker, ticketKey, jiraConfig) {
-    tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK);
+    tracker.moveToStatus(ticketKey, jiraConfig.statuses.IN_REWORK, 'IN_REWORK');
     console.log('🔧 Moved', ticketKey, 'to', jiraConfig.statuses.IN_REWORK);
     try {
         tracker.removeLabel(ticketKey, 'sm_test_automation_triggered');

@@ -53,7 +53,7 @@
  * error that says so, instead of a parse error on the shell's output.
  */
 
-const { STATUSES, LABELS, stageLabel: stageLabelOf } = require('../config.js');
+const { STATUSES, LABELS, stageLabel: stageLabelOf, stageScope } = require('../config.js');
 // Single owner of the GitHub key-shape convention (gh-770): the router's
 // issue-number parser derives from it, so a key the convention accepts can
 // never die with "cannot parse GitHub issue key".
@@ -249,15 +249,20 @@ function _buildEffectiveStatuses(config, customParams, providerName) {
     return merged;
 }
 
-function _findStageKeyForStatus(statusMap, statusName) {
+// A stage without its own label wins the reverse lookup: the plain status name resolves to the stage
+// that owns the whole status, not to one of the labelled stages sharing it.
+function _findStageKeyForStatus(statusMap, statusName, stageMap) {
     if (!statusName || !statusMap) return null;
     var target = String(statusName).trim().toLowerCase();
     var keys = Object.keys(statusMap);
+    var found = null;
     for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
-        if (String(statusMap[k] || '').trim().toLowerCase() === target) return k;
+        if (String(statusMap[k] || '').trim().toLowerCase() !== target) continue;
+        if (!(stageMap && stageMap[k])) return k;
+        found = found || k;
     }
-    return null;
+    return found;
 }
 
 function _extractJobParams(params) {
@@ -1342,6 +1347,9 @@ function createTracker(config, customParams) {
     // hand-off. Set via customParams.stageFallback or config.jira.stageFallback.
     var stageFallback = _resolveStageFallback(config, customParams);
     var effectiveStatuses = _buildEffectiveStatuses(config, customParams, providerName);
+    // jira.statuses.KEY = { status, label }: stages that are a status PLUS a label (see config.isStageEntry)
+    var stageMap = _cfgSection(config, 'jira').stageMap || {};
+    var mappedLabels = Object.keys(stageMap).map(function (k) { return stageMap[k].label; });
     var _stageLabel = stageLabelOf;
     var STAGE_LABEL_PREFIX = _stageLabel('');   // 'stage_'
 
@@ -1361,7 +1369,7 @@ function createTracker(config, customParams) {
             var labels = (ticket && ticket.labels) || [];
             for (var i = 0; i < labels.length; i++) {
                 var l = String(labels[i]);
-                if (l.indexOf(STAGE_LABEL_PREFIX) === 0) add(l);
+                if (l.indexOf(STAGE_LABEL_PREFIX) === 0 || mappedLabels.indexOf(l) !== -1) add(l);
             }
         } catch (e) {
             console.warn('Could not read labels of ' + ticketKey + ' for stage-label cleanup (non-fatal):', e && e.message ? e.message : e);
@@ -1389,7 +1397,7 @@ function createTracker(config, customParams) {
      */
     function _resolveStageKey(statusName, stageKey) {
         if (stageKey) return stageKey;
-        return _findStageKeyForStatus(effectiveStatuses, statusName) || statusName;
+        return _findStageKeyForStatus(effectiveStatuses, statusName, stageMap) || statusName;
     }
 
     function _errorText(err, fallback) {
@@ -1449,7 +1457,8 @@ function createTracker(config, customParams) {
     }
 
     function _applyFallbackStageLabel(ticketKey, statusName, stageKey, previousStageKey, moveError) {
-        var label = _stageLabel(_resolveStageKey(statusName, stageKey));
+        var resolvedKey = _resolveStageKey(statusName, stageKey);
+        var label = stageScope(stageMap, resolvedKey, statusName).label || _stageLabel(resolvedKey);
         var reason = _errorText(moveError, 'unknown error');
         _addStageMarkerOrThrow(ticketKey, statusName, label, reason);
         _removeLabels(ticketKey, _staleStageLabels(ticketKey, label, previousStageKey));
@@ -1458,14 +1467,36 @@ function createTracker(config, customParams) {
         return { moved: false, marked: true, label: label, error: reason };
     }
 
+    function _alreadyInStatus(ticketKey, statusName) {
+        var ticket = normalizeTicket(impl.getTicket(ticketKey));
+        return !!ticket && String(ticket.status || '').trim().toLowerCase() === String(statusName).trim().toLowerCase();
+    }
+
+    /**
+     * Status + label stages (jira.statuses.KEY = { status, label }): the stage is the status AND its label,
+     * so a move is a transition (skipped when the ticket is already in the status, e.g. Definition to
+     * another Definition stage), then the stage label is set and every other stage label is dropped.
+     * A stage without a label sharing its status with labelled stages just drops those labels.
+     */
+    function _moveToMappedStage(ticketKey, statusName, scope, previousStageKey) {
+        if (!(scope.label && _alreadyInStatus(ticketKey, statusName))) impl.moveToStatus(ticketKey, statusName);
+        if (scope.label) impl.addLabel(ticketKey, scope.label);
+        _removeLabels(ticketKey, _staleStageLabels(ticketKey, scope.label, previousStageKey));
+        return { moved: true, marked: false, label: scope.label, error: null };
+    }
+
     function moveToStatusOrMark(ticketKey, statusName, stageKey, previousStageKey) {
         if (providerName === 'github') {
             impl.moveToStatus(ticketKey, statusName);
             return { moved: true, marked: false, label: null, error: null };
         }
+        var scope = stageScope(stageMap, _resolveStageKey(statusName, stageKey), statusName);
+        if (scope.label || scope.excluded.length) {
+            return _moveToMappedStage(ticketKey, statusName, scope, previousStageKey);
+        }
         try {
             impl.moveToStatus(ticketKey, statusName);
-            if (stageFallback === 'label') {
+            if (stageFallback === 'label' || mappedLabels.length > 0) {
                 _removeLabels(ticketKey, _staleStageLabels(ticketKey, null, previousStageKey));
             }
             return { moved: true, marked: false, label: null, error: null };
@@ -1503,9 +1534,17 @@ function createTracker(config, customParams) {
         if (!ticket) return false;
         var fields = ticket.fields || {};
         var status = _ticketStatusOf(ticket);
+        var scope = stageScope(stageMap, stageKey, statusName);
+        var labels = _labelNames(ticket.labels || fields.labels || []);
+        if (scope.label || scope.excluded.length) {
+            // Status + label stage: the status alone is not enough, the label (or its absence) decides.
+            var inStatus = statusName !== undefined && String(status).toLowerCase() === String(statusName).toLowerCase();
+            return inStatus && (scope.label ? labels.indexOf(scope.label) !== -1
+                : !scope.excluded.some(function (l) { return labels.indexOf(l) !== -1; }));
+        }
         if (statusName !== undefined && status === statusName) return true;
         if (stageFallback !== 'label') return false;
-        return _labelNames(ticket.labels || fields.labels || []).indexOf(_stageLabel(stageKey)) !== -1;
+        return labels.indexOf(_stageLabel(stageKey)) !== -1;
     }
 
     return {
