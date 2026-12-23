@@ -187,16 +187,18 @@ function buildSpecialistCommand(promptPath, timeoutSeconds, runAgentScript) {
     return 'bash -c "timeout -k 60 ' + t + ' ' + inner + '"';
 }
 
-/** Parallel batch command under per-specialist and outer budget caps. */
+/** Gate-safe single-line batch command via scripts/run-specialist-pool.sh so cli_execute_command never hits validateNoShellInjection (#1627). */
 function buildBatchCommand(promptPaths, timeoutSeconds, budgetSeconds, runAgentScript) {
     var t = parseInt(timeoutSeconds, 10);
     if (!(t > 0)) t = DEFAULT_SPECIALIST_TIMEOUT_SECONDS;
     var b = parseInt(budgetSeconds, 10);
     if (!(b > 0)) b = DEFAULT_ROUND_BUDGET_SECONDS;
-    var inner = promptPaths.map(function(p) {
-        return 'timeout -k 60 ' + t + ' bash ' + (runAgentScript || RUN_AGENT_REL) + ' ' + p + ' &';
-    }).join('\n') + '\nwait';
-    return 'bash -c "timeout -k 60 ' + b + ' bash -c \'' + inner + '\'"';
+    var run = runAgentScript || RUN_AGENT_REL;
+    var pfx = runAgentScript
+        ? runAgentPath.resolvePackPrefix({ cliCommands: [runAgentScript] }, MODULE_DIRNAME, PACK_PREFIX)
+        : PACK_PREFIX;
+    return 'bash ' + pfx + 'scripts/run-specialist-pool.sh ' + b + ' ' + t + ' ' + run +
+        ((promptPaths && promptPaths.length > 0) ? ' ' + promptPaths.join(' ') : '');
 }
 
 /** Spawns the specialist batch and fails open on spawn-level errors. */

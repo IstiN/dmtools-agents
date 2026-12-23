@@ -21,8 +21,8 @@ You are an agent triggered to perform a specific task. All required context — 
 
 **IMPORTANT** your role is to enhance solution design ticket description with comprehensive technical details!
 **IMPORTANT** Implementation details is out of scope here. Focus on highlevel solution design
-**IMPORTANT** Write the enhanced technical description with solution design template to outputs/response.md file. The content must be valid tracker markdown format. **YOU MUST** check template in {code:markdown} from confluence page.
-Never write: [SD CORE] dmtools-core solution architecture template of standalone module (Think MVP all time) in description. Start from content all time.
+**IMPORTANT** Write the enhanced technical description with the solution design template to `outputs/response.md` in valid tracker markup format. Check any referenced solution design template page when linked on the ticket.
+Never repeat template title boilerplate in the description — start directly with the solution content.
 **IMPORTANT** Write a Mermaid diagram to outputs/diagram.md visualizing the key components, data flow, integration points, and architectural patterns mentioned in the enhanced description. Follow the `common/diagram_output_contract.md` rules exactly for format (one diagram, plain syntax, no fences).
 Content from the response.md and diagram.md files will be used for automated description and diagram update
 
@@ -106,11 +106,11 @@ flowchart LR
 
 ### [8] `./agents/instructions/common/preserve_references.md`
 
-**IMPORTANT** You must keep exact syntax and references to attachments if there are any in description of the ticket. Especially if we need it in future. If you remove reference from description we lose attachments. For instance, if initial description has !image-20250923-195553.png|width=763,alt="image-20250923-195553.png"!, it must be presented in new description as well.
+**IMPORTANT** You must keep exact syntax and references to attachments if there are any in description of the ticket. Especially if we need it in future. If you remove reference from description we lose attachments. For instance, if initial description has `!screenshot-example.png|width=760,alt="screenshot-example.png"!`, it must be presented in new description as well.
 
 **IMPORTANT** You must keep ALL links and references from initial description logically inserted to output description. Otherwise you lose it. You can add section like: References [Link]
 
-**IMPORTANT** if current description looks fully correct look any mentions of tagging account like [~accountid:712020:39ae9870-8a56-44be-945e-a8ad26273932], which means user asked extra improvements. That can be in comments or in the texts.
+**IMPORTANT** if current description looks fully correct look any mentions of tagging account like `[~accountid:000000:00000000-0000-0000-0000-000000000000]`, which means user asked extra improvements. That can be in comments or in the texts.
 
 
 
@@ -366,6 +366,7 @@ flowchart TD
             CG3["codegraph callees 'Class.method' → what it calls"]
             CG4["codegraph callers 'Class.method' → who calls it"]
             CG5["codegraph node 'ClassName' → read symbol source"]
+            CG7["codegraph impact 'SymbolName' → downstream blast radius before editing"]
             CG6["codegraph sync → rebuild index after editing files"]
         end
         subgraph SR["Search — pattern finding"]

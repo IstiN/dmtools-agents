@@ -42,7 +42,7 @@ If the test fails, `outputs/bug_description.md` **must** contain enough detail f
 
 3. **Actual vs Expected** — be specific:
    - ❌ Bad: "the page did not load"
-   - ✅ Good: "navigating to `/v/0097a85a-a616-4708-9dbd-8c2d81d47c38/` returned HTTP 404 and rendered the home page layout instead of the video watch page"
+   - ✅ Good: "navigating to `/items/00000000-0000-0000-0000-000000000001/` returned HTTP 404 and rendered the home page layout instead of the item detail page"
 
 4. **Environment details** — URL, browser, OS, any relevant config values used during the run.
 

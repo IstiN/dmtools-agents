@@ -2,8 +2,8 @@
 
 How to install the AI development factory (dev → PR → CI → review → merge,
 fully autonomous, human only files issues) into a GitHub repository using
-dmtools + dmtools-agents. This is the exact setup running on
-`epam/dmtools-dart`; the same recipe ports any repo, including non-dmtools
+dmtools + dmtools-agents. This setup powers autonomous PR loops on GitHub;
+the same recipe ports to any repository, including non-dmtools
 projects.
 
 ---

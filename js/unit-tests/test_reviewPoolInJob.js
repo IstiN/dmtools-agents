@@ -135,26 +135,24 @@ test('the CWE-78 guard: a hostile ticket key is refused the same way', function(
     assert.deepEqual(round.unavailable, ['security']);
 });
 
-test('the batch command: parallel spawn, per-child caps, the outer round-budget cap', function() {
-    // The parallel in-job decision: every specialist runs backgrounded under
-    // its own gh-75 cap; `wait` settles the batch; the OUTER timeout caps
-    // the whole batch at the round budget — the wall clock stops scaling
-    // with the reviewer count (the security-lens CWE-400 hardening).
+test('the batch command: parallel launcher script, per-child & outer caps, no shell metacharacters (#1627)', function() {
+    var gateUnsafe = /[;\n\r`&|<>]|\$\(|\$\{/;
     var cmd = inJob.buildBatchCommand(
         ['input/gh-1/pool_specialist-alpha.md', 'input/gh-1/pool_specialist-beta.md'],
         900, 1800);
-    assert.ok((cmd.match(/timeout -k 60 900 bash agents\/scripts\/run-agent.sh/g) || []).length === 2,
-        'each specialist carries its own 900s cap');
-    assert.ok(cmd.indexOf('timeout -k 60 1800') !== -1, 'the outer cap is the round budget');
-    assert.ok(cmd.indexOf('\nwait') !== -1, 'the batch settles on wait');
-    assert.ok(cmd.indexOf('&') !== -1, 'the specialists are backgrounded');
-    // One specialist degenerates to the same shape (a single backgrounded run).
+    assert.equal(cmd,
+        'bash agents/scripts/run-specialist-pool.sh 1800 900 agents/scripts/run-agent.sh input/gh-1/pool_specialist-alpha.md input/gh-1/pool_specialist-beta.md');
+    assert.ok(!gateUnsafe.test(cmd), 'command sent to cli_execute_command must pass validateNoShellInjection');
+
     var single = inJob.buildBatchCommand(['input/gh-1/pool_specialist-solo.md'], null, null);
-    assert.ok(single.indexOf('timeout -k 60 900') !== -1 && single.indexOf('wait') !== -1,
-        'the defaults apply (900s cap, the default budget)');
+    assert.equal(single,
+        'bash agents/scripts/run-specialist-pool.sh 1800 900 agents/scripts/run-agent.sh input/gh-1/pool_specialist-solo.md');
+    assert.ok(!gateUnsafe.test(single));
+
     var packed = inJob.buildBatchCommand(['input/gh-1/pool_specialist-solo.md'], 900, 1800, '/cache/packs/pr_review/scripts/run-agent.sh');
-    assert.ok(packed.indexOf('timeout -k 60 900 bash /cache/packs/pr_review/scripts/run-agent.sh') !== -1,
-        'explicit runAgentScript overrides the default wrapper path');
+    assert.equal(packed,
+        'bash /cache/packs/pr_review/scripts/run-specialist-pool.sh 1800 900 /cache/packs/pr_review/scripts/run-agent.sh input/gh-1/pool_specialist-solo.md');
+    assert.ok(!gateUnsafe.test(packed));
 });
 test('prompt: the incremental + partial-write discipline (truncated flag)', function() {
     var prompt = inJob.buildSpecialistPrompt(skillOf('security'), ctxOf({ hasNewHunks: true }));
@@ -290,7 +288,7 @@ test('the round budget default is 1800s — it MUST exceed the per-specialist 90
     assert.equal(inJob.DEFAULT_ROUND_BUDGET_SECONDS, 1800,
         '30 minutes, strictly greater than the per-specialist 900s cap');
     var cmd = inJob.buildBatchCommand(['input/t/pool_specialist-security.md'], null, null);
-    assert.ok(cmd.indexOf('timeout -k 60 1800') !== -1, 'the defaults apply to the command');
+    assert.ok(cmd.indexOf('run-specialist-pool.sh 1800 900') !== -1, 'the defaults apply to the command');
 });
 
 test('readSpecialistOutcomes: no continuation note for a specialist that delivered candidates', function() {

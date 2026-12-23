@@ -405,6 +405,30 @@ suite('trackers.js ado provider', function () {
         assert.deepEqual(adoAddLabel.calls[0], { id: '4242', label: configModule.LABELS.AI_GENERATED });
         assert.deepEqual(adoRemoveLabel.calls[0], { id: '4242', label: 'wip' });
     });
+
+    test('adoAddLabel and adoRemoveLabel retry transient TF26071 revision conflicts and rethrow non-conflicts (#1617)', function () {
+        var addCalls = 0;
+        var removeCalls = 0;
+        var trackers = loadTrackers({
+            ado_add_work_item_label: function () {
+                addCalls++;
+                if (addCalls === 1) throw new Error('TF26071: WorkItemRevisionMismatchException (errorCode 600122)');
+                return { success: true };
+            },
+            ado_remove_work_item_label: function (args) {
+                if (args.label === 'fatal') throw new Error('403 Forbidden');
+                removeCalls++;
+                if (removeCalls < 3) return { error: 'TF26071 revision mismatch' };
+                return null;
+            }
+        });
+        var ado = trackers.createTracker({ tracker: { provider: 'ado' } });
+        assert.deepEqual(ado.addLabel('4242', 'ai_developed'), { success: true });
+        assert.equal(addCalls, 2);
+        assert.equal(ado.removeLabel('4242', 'wip'), null);
+        assert.equal(removeCalls, 3);
+        assert.throws(function () { ado.removeLabel('4242', 'fatal'); }, /403 Forbidden/);
+    });
 });
 
 suite('trackers.js github provider', function () {

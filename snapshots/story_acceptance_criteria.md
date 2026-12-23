@@ -71,7 +71,7 @@ flowchart TD
         A3["Bullets, NO checkboxes [ ]"]
         A4["Present tense: 'The system does...'"]
         A5["Each AC independently testable"]
-        A6["Link to child tickets: (see DMC-123)"]
+        A6["Link to child tickets: (see PROJ-123)"]
         A7["Treat existing_questions.json answers as binding"]
     end
 
@@ -182,6 +182,7 @@ flowchart TD
             CG3["codegraph callees 'Class.method' → what it calls"]
             CG4["codegraph callers 'Class.method' → who calls it"]
             CG5["codegraph node 'ClassName' → read symbol source"]
+            CG7["codegraph impact 'SymbolName' → downstream blast radius before editing"]
             CG6["codegraph sync → rebuild index after editing files"]
         end
         subgraph SR["Search — pattern finding"]
