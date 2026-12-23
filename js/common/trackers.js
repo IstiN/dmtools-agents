@@ -58,7 +58,7 @@ const { STATUSES, LABELS, stageLabel: stageLabelOf, stageScope } = require('../c
 // issue-number parser derives from it, so a key the convention accepts can
 // never die with "cannot parse GitHub issue key".
 const ticketKeyShapes = require('./ticketKeyShapes.js');
-var gitlabProvider = require('./gitlabTracker.js');
+var gitlabProvider = require('./gitlabTracker.js'), adoRetry = require('./adoRevisionRetry.js');
 
 var configLoader = null;
 try { configLoader = require('../configLoader.js'); } catch (e) { /* unit tests may omit configLoader */ }
@@ -535,13 +535,8 @@ function createTracker(config, customParams) {
         return ado_assign_work_item({ id: String(key), userEmail: user });
     }
 
-    function adoAddLabel(key, label) {
-        return ado_add_work_item_label({ id: String(key), label: label });
-    }
-
-    function adoRemoveLabel(key, label) {
-        return ado_remove_work_item_label({ id: String(key), label: label });
-    }
+    function adoAddLabel(key, label) { return adoRetry.retryOnAdoRevisionConflict(function () { return ado_add_work_item_label({ id: String(key), label: label }); }); }
+    function adoRemoveLabel(key, label) { return adoRetry.retryOnAdoRevisionConflict(function () { return ado_remove_work_item_label({ id: String(key), label: label }); }); }
 
     /**
      * The ADO project to create work items in. Scripts written for Jira derive the project from the ticket key

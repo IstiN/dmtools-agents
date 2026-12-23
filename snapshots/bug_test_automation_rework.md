@@ -677,6 +677,7 @@ flowchart TD
             CG3["codegraph callees 'Class.method' → what it calls"]
             CG4["codegraph callers 'Class.method' → who calls it"]
             CG5["codegraph node 'ClassName' → read symbol source"]
+            CG7["codegraph impact 'SymbolName' → downstream blast radius before editing"]
             CG6["codegraph sync → rebuild index after editing files"]
         end
         subgraph SR["Search — pattern finding"]
@@ -730,7 +731,7 @@ flowchart TD
 
     SOURCE -->|Jira| J["dmtools jira_get_ticket KEY<br/>dmtools jira_search_by_jql JQL"]
     SOURCE -->|Confluence| C["dmtools confluence_get_page_by_url URL<br/>dmtools confluence_search QUERY"]
-    SOURCE -->|ADO| A["dmtools ado_get_work_item ID<br/>dmtools ado_search_work_items QUERY"]
+    SOURCE -->|ADO| A["dmtools ado_get_work_item ID<br/>dmtools ado_search_by_wiql WIQL"]
     SOURCE -->|GitHub| G["dmtools github_get_issue REPO NUM<br/>dmtools github_search_code QUERY"]
 
     J --> PARSE["Parse JSON → use in response"]

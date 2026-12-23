@@ -411,6 +411,7 @@ flowchart TD
             CG3["codegraph callees 'Class.method' → what it calls"]
             CG4["codegraph callers 'Class.method' → who calls it"]
             CG5["codegraph node 'ClassName' → read symbol source"]
+            CG7["codegraph impact 'SymbolName' → downstream blast radius before editing"]
             CG6["codegraph sync → rebuild index after editing files"]
         end
         subgraph SR["Search — pattern finding"]
