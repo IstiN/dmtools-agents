@@ -22,10 +22,10 @@ flowchart TD
     POSTCHECK -->|Self-sufficient| GITSTATUS["Run git status and review every new/modified file"]
     GITSTATUS --> SECRETS{Sensitive or untracked non-code files present?}
     SECRETS -->|Yes| IGNORE["Add appropriate patterns to .gitignore"]
-    SECRETS -->|No| GUARD["⚠️ COMPLETION GUARD — prove work landed BEFORE writing the summary:<br/>git fetch origin &amp;&amp; git log &quot;origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD&quot; --oneline<br/>EMPTY result = work did NOT land — re-do or resume the work,<br/>NEVER report done from session memory or the base branch's tip"]
+    SECRETS -->|No| GUARD["⚠️ COMPLETION GUARD — prove work landed BEFORE writing the summary:<br/>BASE_BR=&quot;$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2&gt;/dev/null | cut -d/ -f2)&quot;; [ -n &quot;$BASE_BR&quot; ] || BASE_BR=main;<br/>git -c fetch.recurseSubmodules=no fetch --no-tags origin &quot;+refs/heads/${BASE_BR}:refs/remotes/origin/${BASE_BR}&quot; &amp;&amp; git log &quot;origin/${BASE_BR}..HEAD&quot; --oneline<br/>EMPTY result = work did NOT land — re-do or resume the work,<br/>NEVER report done from session memory or the base branch's tip"]
     IGNORE --> GUARD
     GUARD -->|Diff shows your commits| SUMMARY["Write concise PR description to outputs/response.md — see output_rules.md"]
-    GUARD -->|Empty diff| REDO["Re-do or resume the work — verify the working dir,<br/>git log, git stash list.<br/>If the fix is genuinely already on the base branch,<br/>prove it (git log &quot;origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)&quot; --grep=...) before any<br/>'no changes needed' conclusion"]
+    GUARD -->|Empty diff| REDO["Re-do or resume the work — verify the working dir,<br/>git log, git stash list.<br/>If the fix is genuinely already on the base branch,<br/>prove it (git log &quot;origin/${BASE_BR}&quot; --grep=...) before any<br/>'no changes needed' conclusion"]
     REDO --> IMPLEMENT
     SUMMARY --> END([End — post-processing handles branch, commit and PR])
 ```

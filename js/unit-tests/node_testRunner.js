@@ -246,6 +246,7 @@ var REAL_COMMON_MODULES = {
     gitlabTracker: 'js/common/gitlabTracker.js',
     adoRevisionRetry: 'js/common/adoRevisionRetry.js',
     runAgentPath: 'js/common/runAgentPath.js',
+    prContextFiles: 'js/common/prContextFiles.js',
     // gh-1540: the review in-progress carrier helpers (stamp/clear + the
     // pure PR→linked-issue parse) — pure end-to-end: reviewCarrier → config
     // (static label constants, no requires); suites resolve it for real.

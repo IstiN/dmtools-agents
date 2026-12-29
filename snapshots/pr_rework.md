@@ -189,7 +189,7 @@ flowchart TD
         R3["✅ Returned findings: your fix must differ from the previous attempt and the new/updated test must prove it"]
         R4["✅ Run the FULL test suite before finishing — no regressions allowed<br/>a run counts only on the final revision"]
         R5["✅ Verification order: finalize ALL fixes BEFORE launching the full test-suite/coverage run — a run over a tree you are still editing is wasted"]
-        R6["✅ Long runs (full suite, coverage) start with bash background: true and are collected via bash_job status/output between other steps — NEVER foreground sleep-polling (see prompts/bash_tools.md)"]
+        R6["✅ Long runs (full suite, coverage) start with bash background: true: do other work while they run, then END YOUR TURN when only the job remains so the headless drain wakes you on completion — NEVER poll bash_job status/output or tail logs in a loop"]
         R7["❌ NEVER kill a running verification because files changed after it started — let it finish, treat the result as stale, re-run deliberately"]
     end
 
@@ -224,8 +224,9 @@ it is included in the leg's prompt list right after `tdd_approach.md`.
 ## Full suite
 
 - While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
-- Run the full test suite (the repo's configured full test run) once, before finishing. It is not part of the iteration loop.
+- Run the repo's configured unit-test command (check `AGENTS.md` / `CLAUDE.md` — e.g. exclude slow/credentialed `integration` tests when CI shards run unit tests separately) once, before finishing. It is not part of the iteration loop.
 - A run counts only on the final revision: any change after it requires a re-run.
+- When running a long suite via `bash background: true`, NEVER pipe its stdout through `| tail -N` (which buffers all output until exit so progress looks frozen) and NEVER poll `bash_job` in a loop — redirect to a log file if needed and end your turn so the headless drain wakes you on completion.
 - The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.
 
 

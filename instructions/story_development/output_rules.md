@@ -1,4 +1,4 @@
-Precondition (including any `"no changes needed"` conclusion): run `git fetch origin && git log "origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD" --oneline` per the **Git Completion Guard & Closing-Keyword Rules** section.
+Precondition (including any `"no changes needed"` conclusion): run `BASE_BR="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | cut -d/ -f2)"; [ -n "$BASE_BR" ] || BASE_BR=main; git -c fetch.recurseSubmodules=no fetch --no-tags origin "+refs/heads/${BASE_BR}:refs/remotes/origin/${BASE_BR}" && git log "origin/${BASE_BR}..HEAD" --oneline` per the **Git Completion Guard & Closing-Keyword Rules** section.
 
 ```mermaid
 flowchart TD

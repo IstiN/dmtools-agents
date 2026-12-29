@@ -254,44 +254,35 @@ function branchContainsBase(runCommand, workingDir, baseBranch) {
     }
 }
 
-function branchHasMergeBase(runCommand, workingDir, baseBranch) {
-    if (!isSafeRefName(baseBranch)) {
-        throw new Error('Unsafe base branch name: ' + baseBranch);
-    }
-
+function branchHasMergeBase(runCommand, workingDir, baseBranch, headRef) {
+    if (!isSafeRefName(baseBranch)) throw new Error('Unsafe base branch name: ' + baseBranch);
     try {
-        var mergeBase = lastNonEmptyLine(
-            runCommand('git merge-base origin/' + baseBranch + ' HEAD', workingDir)
-        );
-        return !!mergeBase;
+        return !!lastNonEmptyLine(runCommand('git merge-base origin/' + baseBranch + ' ' + (headRef || 'HEAD'), workingDir));
     } catch (e) {
         return false;
     }
 }
 
-function fetchAdditionalHistoryForMergeBase(runCommand, workingDir, baseBranch, branchName) {
-    var refSpecs = [
-        '+refs/heads/' + baseBranch + ':refs/remotes/origin/' + baseBranch
-    ];
-    if (branchName && isSafeRefName(branchName)) {
-        refSpecs.push('+refs/heads/' + branchName + ':refs/remotes/origin/' + branchName);
+function fetchAdditionalHistoryForMergeBase(runCommand, workingDir, baseBranch, branchName, headRef) {
+    function mergeBaseRefSpecs(base, head) {
+        var list = ['+refs/heads/' + base + ':refs/remotes/origin/' + base];
+        if (head && isSafeRefName(head) && head !== 'HEAD' && head !== base) {
+            list.push('+refs/heads/' + head + ':refs/remotes/origin/' + head);
+        }
+        return list;
     }
-
-    var deepenCommands = [];
-    for (var i = 0; i < refSpecs.length; i++) {
-        deepenCommands.push('git -c fetch.recurseSubmodules=no fetch --deepen=100 origin ' + refSpecs[i]);
-    }
-    deepenCommands.push('git -c fetch.recurseSubmodules=no fetch --unshallow origin');
-
+    var refSpecs = mergeBaseRefSpecs(baseBranch, branchName);
+    var deepenCommands = refSpecs.map(function (refSpec) {
+        return 'git -c fetch.recurseSubmodules=no fetch --no-tags --deepen=100 origin ' + refSpec;
+    });
+    deepenCommands.push('git -c fetch.recurseSubmodules=no fetch --no-tags --filter=blob:none --unshallow origin ' + refSpecs.join(' '));
     for (var j = 0; j < deepenCommands.length; j++) {
         try {
             runCommand(deepenCommands[j], workingDir);
         } catch (e) {
             console.warn('Could not deepen git history for merge-base lookup:', e.message || e);
         }
-        if (branchHasMergeBase(runCommand, workingDir, baseBranch)) {
-            return true;
-        }
+        if (branchHasMergeBase(runCommand, workingDir, baseBranch, headRef)) return true;
     }
     return false;
 }
@@ -915,6 +906,8 @@ module.exports = {
     buildOriginFetchCommand: buildOriginFetchCommand,
     buildTargetedOriginFetchCommand: buildTargetedOriginFetchCommand,
     ensureRemoteBranchRef: ensureRemoteBranchRef,
+    branchHasMergeBase: branchHasMergeBase,
+    fetchAdditionalHistoryForMergeBase: fetchAdditionalHistoryForMergeBase,
     stripGitNoise: stripGitNoise,
     remoteRefLines: remoteRefLines,
     remoteBranchSha: remoteBranchSha,

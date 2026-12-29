@@ -260,10 +260,12 @@ suite('pullRequest helper', function() {
         assert.equal(result.unrecoverableByAgent, true);
         assert.contains(result.error, 'No merge base found');
         assert.equal(commands.indexOf('git merge --no-edit origin/main'), -1);
-        assert.ok(commands.indexOf('git -c fetch.recurseSubmodules=no fetch --deepen=100 origin +refs/heads/main:refs/remotes/origin/main') !== -1,
-            'should deepen base history before declaring histories unrelated');
-        assert.ok(commands.indexOf('git -c fetch.recurseSubmodules=no fetch --deepen=100 origin +refs/heads/feature/DMC-7:refs/remotes/origin/feature/DMC-7') !== -1,
-            'should deepen head branch history before declaring histories unrelated');
+        assert.ok(commands.indexOf('git -c fetch.recurseSubmodules=no fetch --no-tags --deepen=100 origin +refs/heads/main:refs/remotes/origin/main') !== -1,
+            'should deepen base history with --no-tags before declaring histories unrelated');
+        assert.ok(commands.indexOf('git -c fetch.recurseSubmodules=no fetch --no-tags --deepen=100 origin +refs/heads/feature/DMC-7:refs/remotes/origin/feature/DMC-7') !== -1,
+            'should deepen head branch history with --no-tags before declaring histories unrelated');
+        assert.ok(commands.indexOf('git -c fetch.recurseSubmodules=no fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/main:refs/remotes/origin/main +refs/heads/feature/DMC-7:refs/remotes/origin/feature/DMC-7') !== -1,
+            'fallback unshallow must be scoped with --no-tags --filter=blob:none and explicit refspecs');
     });
 
     test('gh-761: refuses to sync while a merge is already in progress (MERGE_HEAD) — never hijacks, resolves, or aborts the agent\'s merge', function() {
@@ -317,7 +319,7 @@ suite('pullRequest helper', function() {
         assert.equal(result.success, true);
         assert.equal(result.updated, true);
         assert.ok(commands.some(function(call) {
-            return call.command === 'git -c fetch.recurseSubmodules=no fetch --deepen=100 origin +refs/heads/main:refs/remotes/origin/main';
+            return call.command === 'git -c fetch.recurseSubmodules=no fetch --no-tags --deepen=100 origin +refs/heads/main:refs/remotes/origin/main';
         }), 'expected base history deepen fetch');
         assert.ok(commands.some(function(call) {
             return call.command === 'git merge --no-edit origin/main';

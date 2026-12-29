@@ -107,6 +107,18 @@ function mergeMain(storyKey, config) {
     // merge nobody deliberately resolved. Refuse with an actionable error
     // instead; the job fails visibly and the tree stays exactly as the
     // agent left it.
+function ensureMainMergeBase(workingDir) {
+    console.log('Deepening repository history if needed so git merge can find merge base...');
+    try {
+        var headBranch = currentBranchName(workingDir);
+        if (!prHelper.branchHasMergeBase(runInRepo, workingDir, 'main', 'HEAD')) {
+            prHelper.fetchAdditionalHistoryForMergeBase(runInRepo, workingDir, 'main', headBranch, 'HEAD');
+        }
+    } catch (e) {
+        console.warn('Deepen fetch failed (may already be complete):', e);
+    }
+}
+
     if (mergeState.isMergeInProgress(runInRepo, workingDir)) {
         throw new Error('mergeMain: a merge is already in progress (MERGE_HEAD exists) in ' +
             (workingDir || '.') + ' — conclude or abort the unconcluded merge before rework can merge origin/main for ' + storyKey);
@@ -121,12 +133,7 @@ function mergeMain(storyKey, config) {
         throw new Error('Failed to fetch origin/main: ' + e);
     }
 
-    console.log('Unshallowing repository so git merge can find merge base...');
-    try {
-        runInRepo('git fetch --unshallow', workingDir);
-    } catch (e) {
-        console.warn('Unshallow fetch failed (may already be complete):', e);
-    }
+    ensureMainMergeBase(workingDir);
 
     var mergeOutput = '';
     try {
