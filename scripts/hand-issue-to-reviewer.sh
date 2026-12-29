@@ -62,4 +62,6 @@ gh issue edit "$NUMBER" --repo "${GITHUB_REPOSITORY}" \
   # status:In Review already on the issue, validate-fresh / validate-fresh-
   # masked-green dispatches CI first, validated-green latches ai_validated,
   # and review-after-dev dispatches the review leg strictly after green CI.
+  gh issue edit "$NUMBER" --repo "${GITHUB_REPOSITORY}" \
+    --remove-label "agent:dev" || true
   echo "→ dev hand-off ready (agent:rework/agent:review stripped) — awaiting green CI (ai_validated) before review-after-dev"

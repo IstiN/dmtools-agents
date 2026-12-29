@@ -898,8 +898,12 @@ suite('developTicketAndCreatePR > post-session landing guard (gh-1164)', functio
 
     test('empty tree + honest no-changes response → NO resume, comment path directly', function () {
         var comments = [];
+        var addedLabels = [];
+        var removedLabels = [];
         var loaded = loadForLandingGuard({
-            jira_post_comment: function (args) { comments.push(args); }
+            jira_post_comment: function (args) { comments.push(args); },
+            jira_add_label: function (args) { addedLabels.push(args.label); },
+            jira_remove_label: function (args) { removedLabels.push(args.label); }
         }, {
             responseMd: 'The fix is already present in the target branch — no code changes are required.'
         });
@@ -907,7 +911,7 @@ suite('developTicketAndCreatePR > post-session landing guard (gh-1164)', functio
         var result = loaded.mod.action({
             ticket: { key: 'TS-20', fields: { summary: 'already fixed', description: '', labels: [] } },
             metadata: { contextId: 'story_development' },
-            customParams: {},
+            customParams: { removeLabel: 'agent:dev' },
             response: 'The fix is already present in the target branch.'
         });
 
@@ -916,6 +920,10 @@ suite('developTicketAndCreatePR > post-session landing guard (gh-1164)', functio
         assert.equal(result.path, 'no-changes-needed');
         assert.equal(comments.length, 1);
         assert.contains(comments[0].comment, 'No Code Changes Needed');
+        assert.ok(addedLabels.indexOf('ai_developed') !== -1,
+            'no-changes-needed must stamp ai_developed so dev-on-assignment and token-burn P1 treat the leg as landed (fa#2852)');
+        assert.ok(removedLabels.indexOf('story_development_wip') !== -1 && removedLabels.indexOf('agent:dev') !== -1,
+            'no-changes-needed must strip WIP and configured removeLabel (agent:dev)');
     });
 
     test('branch carrying work (dirty tree) + claims-changes response → NO resume', function () {
