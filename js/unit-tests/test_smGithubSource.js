@@ -3079,7 +3079,7 @@ suite('sm github source: dev-on-assignment re-derive (gh-944)', function () {
             'the machine login is a deployment knob (resolved by the source), never a pack constant');
         assert.equal(r.query.noOpenPr, true,
             'issues the dev leg already produced a PR for stay with the PR lifecycle rules');
-        ['ai_developed', 'ai_pr_reviewed', 'pr_approved', 'agent:rework', 'agent:skip', 'status:Blocked']
+        ['ai_developed', 'ai_pr_reviewed', 'pr_approved', 'agent:rework', 'agent:skip', 'status:Blocked', 'status:In Review', 'In Review']
             .forEach(function (label) {
                 assert.ok((r.query.notLabels || []).indexOf(label) !== -1,
                     'notLabels must exclude the loop marker "' + label + '" — a live loop item is never re-derived');
@@ -3123,6 +3123,8 @@ suite('sm github source: dev-on-assignment re-derive (gh-944)', function () {
             'hand-issue-to-reviewer.sh must check ai_developed or status:In Review and strip stale agent:review/agent:rework without pre-arming review before green CI');
         assert.notContains(script, '--add-label "agent:review"',
             'CI-first rule (live fa #2804): dev completion must NOT stamp agent:review before validate-fresh runs CI');
+        assert.contains(script, '--remove-label "agent:dev"',
+            'dev completion must strip agent:dev when leaving the dev leg');
     });
 
     test('gh-1301: the ai_questions_asked gate runs AFTER the In Review / ai_developed guards (sticky label must not gate a shipped ticket)', function () {

@@ -591,7 +591,9 @@
               "ai_intake",
               "agent:rework",
               "agent:skip",
-              "status:Blocked"
+              "status:Blocked",
+              "status:In Review",
+              "In Review"
             ]
           },
           "consumeLabels": [
