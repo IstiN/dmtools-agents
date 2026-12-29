@@ -89,6 +89,7 @@
         "js/unit-tests/test_forkDispatch.js",
         "js/unit-tests/test_ghTokenKeeper.js",
         "js/unit-tests/test_gitOps.js",
+        "js/unit-tests/test_prContextFiles.js",
         "js/unit-tests/test_gitPushGuard.js",
         "js/unit-tests/test_gitStaging.js",
         "js/unit-tests/test_githubHelpers.js",
