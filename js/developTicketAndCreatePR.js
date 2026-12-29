@@ -1538,10 +1538,9 @@ function finalizeNoChangesOutcome(ctx, agentResponse) {
     } catch (e) {
         console.warn('Failed to move ticket to ' + ctx.statuses.IN_REVIEW + ':', e);
     }
-    // gh-1301: the no-changes outcome also proceeds past ask-mode — the
-    // stale ai_questions_asked label must not outlive it.
-    needsInputCommon.clearNeedsInputTicket(getTracker(), ctx.ticketKey, LABELS.AI_QUESTIONS_ASKED);
-    removeWipLabelQuietly(ctx.ticketKey, wipLabelFor(ctx.metadata));
+    // Stamp ai_developed + strip ask/WIP/removeLabels so dev-on-assignment & P1 defender never loop on no-changes-needed (live fa#2852)
+    applyDevelopmentOutcomeLabels(ctx);
+    labelsToRemove(ctx.customParams, null).forEach(function (label) { removeWipLabelQuietly(ctx.ticketKey, label); });
     return { success: true, path: 'no-changes-needed', ticketKey: ctx.ticketKey };
 }
 
@@ -1847,21 +1846,8 @@ function assignAndMoveToReview(ctx) {
 }
 
 function applyDevelopmentOutcomeLabels(ctx) {
-    // Add label to indicate AI development
-    try {
-        getTracker().addLabel(ctx.ticketKey, LABELS.AI_DEVELOPED);
-    } catch (error) {
-        console.warn('Failed to add ai_developed label:', error);
-    }
-
-    // gh-1301: a resume leg that made it past ask-mode (PR created / status
-    // In Review) must not stay gated out of the reviewer hand-off by the
-    // previous ask round-trip's label — strip it (inverse of
-    // markNeedsInputTicket, review round 1).
+    try { getTracker().addLabel(ctx.ticketKey, LABELS.AI_DEVELOPED); } catch (error) { console.warn('Failed to add ai_developed label:', error); }
     needsInputCommon.clearNeedsInputTicket(getTracker(), ctx.ticketKey, LABELS.AI_QUESTIONS_ASKED);
-
-
-    // Remove WIP label if configured (dynamically generated from contextId)
     var wipLabel = wipLabelFor(ctx.metadata);
     if (wipLabel) {
         try {
