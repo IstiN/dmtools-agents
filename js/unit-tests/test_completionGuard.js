@@ -29,7 +29,8 @@
 var GUIDELINES = 'instructions/story_development/general_guidelines.md';
 var OUTPUT_RULES = 'instructions/story_development/output_rules.md';
 var GIT_COMPLETION_GUARD = 'instructions/common/git_completion_guard.md';
-var DYNAMIC_HEAD_DIFF = 'origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD';
+var DYNAMIC_HEAD_DIFF = 'origin/${BASE_BR}..HEAD';
+var TARGETED_FETCH = 'fetch --no-tags origin';
 
 function readPackFile(path) {
     var c = file_read({ path: path });
@@ -43,8 +44,8 @@ suite('completion guard — story_development pack (gh-712, gh-1297)', function 
 
     test('general_guidelines.md contains the dynamic completion guard command', function () {
         var text = readPackFile(GUIDELINES);
-        assert.ok(text.indexOf('git fetch origin') !== -1,
-            'guidelines must instruct the agent to fetch origin before proving completion');
+        assert.ok(text.indexOf(TARGETED_FETCH) !== -1,
+            'guidelines must instruct a targeted --no-tags fetch before proving completion (never blanket git fetch origin)');
         assert.ok(text.indexOf(DYNAMIC_HEAD_DIFF) !== -1,
             'guidelines must instruct the agent to diff HEAD against the dynamically discovered default branch');
         assert.ok(text.indexOf('origin/main') === -1 && text.indexOf('origin main') === -1,
@@ -84,8 +85,8 @@ suite('completion guard — story_development pack (gh-712, gh-1297)', function 
 
     test('git_completion_guard.md uses dynamic default-branch discovery instead of hardcoded origin/main', function () {
         var text = readPackFile(GIT_COMPLETION_GUARD);
-        assert.ok(text.indexOf('git fetch origin') !== -1,
-            'git_completion_guard.md must fetch origin');
+        assert.ok(text.indexOf(TARGETED_FETCH) !== -1,
+            'git_completion_guard.md must run targeted --no-tags fetch');
         assert.ok(text.indexOf(DYNAMIC_HEAD_DIFF) !== -1,
             'git_completion_guard.md must diff against the dynamically discovered default branch');
         assert.ok(text.indexOf('origin/main') === -1 && text.indexOf('origin main') === -1,
@@ -104,5 +105,14 @@ suite('completion guard — story_development pack (gh-712, gh-1297)', function 
             'no_closing_keywords.md must preserve the closing-keyword prohibition');
         assert.equal(noClosing.indexOf('git log'), -1,
             'no_closing_keywords.md must not instruct running git log');
+    });
+
+    test('session_ephemerality.md and pr_rework/tdd_approach.md instruct ending turn for headless drain instead of polling bash_job', function () {
+        var ephem = readPackFile('instructions/common/session_ephemerality.md');
+        var reworkTdd = readPackFile('instructions/pr_rework/tdd_approach.md');
+        assert.ok(ephem.indexOf('END YOUR TURN') !== -1 && ephem.indexOf('NEVER poll bash_job') !== -1,
+            'session_ephemerality.md must instruct ending the turn instead of polling bash_job');
+        assert.ok(reworkTdd.indexOf('END YOUR TURN') !== -1 && reworkTdd.indexOf('NEVER poll bash_job') !== -1,
+            'pr_rework/tdd_approach.md must instruct ending the turn instead of polling bash_job');
     });
 });

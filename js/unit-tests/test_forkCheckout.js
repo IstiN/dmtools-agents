@@ -76,7 +76,8 @@ suite('forkCheckout (gh-1096)', function () {
             './gitStaging.js': loadModule('js/common/gitStaging.js'),
             './forkCheckout.js': mod,
             './pullRequest.js': loadModule('js/common/pullRequest.js',
-                makeRequire({ './mergeState.js': loadModule('js/common/mergeState.js') }))
+                makeRequire({ './mergeState.js': loadModule('js/common/mergeState.js') })),
+            './prContextFiles.js': loadModule('js/common/prContextFiles.js', makeRequire({ './forkCheckout.js': mod }))
         }), {
             cli_execute_command: function (args) { commands.push(args.command); return ''; }
         });

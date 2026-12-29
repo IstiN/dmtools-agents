@@ -16,6 +16,7 @@ var prHelperRealForGitOps = loadModule('js/common/pullRequest.js',
     makeRequire({ './mergeState.js': loadModule('js/common/mergeState.js') }));
 
 function loadGitOps(mocks) {
+    var m = mocks || {};
     return loadModule(
         'js/common/gitOps.js',
         makeRequire({
@@ -23,9 +24,11 @@ function loadGitOps(mocks) {
             'config': configModule,
             './gitStaging.js': gitStagingModuleForGitOps,
             './forkCheckout.js': forkCheckoutModule,
-            './pullRequest.js': prHelperRealForGitOps
+            './pullRequest.js': prHelperRealForGitOps,
+            './prContextFiles.js': loadModule('js/common/prContextFiles.js',
+                makeRequire({ './forkCheckout.js': forkCheckoutModule }), m)
         }),
-        mocks || {}
+        m
     );
 }
 
@@ -624,19 +627,36 @@ suite('gitOps.getPRDiff — characterization (gh-962)', function() {
         assert.ok(h.logs.join('\n').indexOf('(in') === -1, 'no "(in <dir>)" suffix without workingDir');
     });
 
-    test('shallow repository: git fetch --unshallow is issued before the diff', function() {
+    test('shallow repository without local merge-base: targeted deepen runs before the diff (never blanket git fetch --unshallow)', function() {
         var h = makeHarness({
             'git rev-parse --is-shallow-repository': 'true\nCOMMAND_EXIT_CODE=0',
+            'git merge-base origin/main feature/x': '\nCOMMAND_EXIT_CODE=0',
             'git diff main...feature/x': 'ok'
         });
 
         run(h, 'main', 'feature/x');
 
         var cmds = h.commandStrings();
-        assert.ok(cmds.indexOf('git fetch --unshallow') !== -1, 'unshallow must run, got: ' + JSON.stringify(cmds));
-        assert.ok(cmds.indexOf('git fetch --unshallow') < cmds.indexOf('git diff main...feature/x'),
-            'unshallow must precede the diff');
-        assert.contains(h.logs.join('\n'), 'Unshallowed repository for full merge base detection');
+        assert.equal(cmds.indexOf('git fetch --unshallow'), -1, 'blanket unshallow must never run');
+        var deepenCmd = 'git -c fetch.recurseSubmodules=no fetch --no-tags --deepen=100 origin +refs/heads/main:refs/remotes/origin/main';
+        assert.ok(cmds.indexOf(deepenCmd) !== -1, 'targeted deepen must run, got: ' + JSON.stringify(cmds));
+        assert.ok(cmds.indexOf(deepenCmd) < cmds.indexOf('git diff main...feature/x'),
+            'deepen must precede the diff');
+        assert.contains(h.logs.join('\n'), 'Deepened shallow repository for merge base detection');
+    });
+
+    test('shallow repository that ALREADY has a local merge-base skips deepen/unshallow completely', function() {
+        var h = makeHarness({
+            'git rev-parse --is-shallow-repository': 'true\nCOMMAND_EXIT_CODE=0',
+            'git merge-base origin/main feature/x': 'abc1234\nCOMMAND_EXIT_CODE=0',
+            'git diff main...feature/x': 'ok'
+        });
+
+        run(h, 'main', 'feature/x');
+
+        var cmds = h.commandStrings();
+        assert.equal(cmds.some(function(c) { return c.indexOf('--deepen') !== -1 || c.indexOf('--unshallow') !== -1; }), false,
+            'no network deepen when merge-base is already local: ' + JSON.stringify(cmds));
     });
 
     test('shallow probe failure is swallowed and the diff still runs', function() {
@@ -1079,13 +1099,15 @@ suite('gitOps.detectMergeConflicts — conflict handling (gh-1011)', function() 
         assert.equal(fx.writes.length, 0, 'no merge_conflicts.md when the state cannot be determined');
     });
 
-    test('a shallow repository is unshallowed before the merge attempt', function() {
+    test('a shallow repository without local merge-base deepens targeted refs before the merge attempt', function() {
         var fx = runConflictDetect({ shallow: 'true' });
 
         assert.deepEqual(fx.conflicts, []);
-        assert.ok(fx.commands.some(function(c) { return c.command === 'git fetch --unshallow'; }),
-            'git fetch --unshallow must run for a shallow clone');
-        assert.contains(fx.logs.join('\n'), 'Unshallowed repository for full merge base detection');
+        assert.equal(fx.commands.some(function(c) { return c.command === 'git fetch --unshallow'; }), false,
+            'blanket git fetch --unshallow must never run');
+        assert.ok(fx.commands.some(function(c) { return c.command.indexOf('fetch --no-tags --deepen=100 origin +refs/heads/main:refs/remotes/origin/main') !== -1; }),
+            'targeted deepen must run for a shallow clone without merge-base');
+        assert.contains(fx.logs.join('\n'), 'Deepened shallow repository for merge base detection');
     });
 
     test('a failing shallow probe is swallowed silently and the merge proceeds', function() {

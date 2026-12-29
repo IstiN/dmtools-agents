@@ -255,7 +255,12 @@ suite('storyTestAutomationRework: mergeMain conflict auto-resolution (gh-1006)',
             'git config user.name "AI Teammate"',
             'git config user.email "ai@example.com"',
             'git fetch origin main',
-            'git fetch --unshallow',
+            'git branch --show-current',
+            'git merge-base origin/main HEAD',
+            'git -c fetch.recurseSubmodules=no fetch --no-tags --deepen=100 origin +refs/heads/main:refs/remotes/origin/main',
+            'git merge-base origin/main HEAD',
+            'git -c fetch.recurseSubmodules=no fetch --no-tags --filter=blob:none --unshallow origin +refs/heads/main:refs/remotes/origin/main',
+            'git merge-base origin/main HEAD',
             'git merge origin/main --no-edit',
             'git diff --name-only --diff-filter=U',
             'git checkout --ours -- "testing/tests/PROJ-123/login.robot"',
@@ -317,15 +322,15 @@ suite('storyTestAutomationRework: mergeMain conflict auto-resolution (gh-1006)',
         assert.contains(threw.toString(), 'Failed to resolve conflict for js/unrelated.js');
     });
 
-    test('unshallow and git-config failures are non-fatal warnings; merge still runs', function () {
+    test('deepen and git-config failures are non-fatal warnings; merge still runs', function () {
         var commands = [];
         runMergeMainConflict(commands, function (command) {
             if (command === 'git config user.name "AI Teammate"') throw new Error('no repo');
-            if (command === 'git fetch --unshallow') throw new Error('already complete');
+            if (command.indexOf('--deepen=100') !== -1 || command.indexOf('--unshallow') !== -1) throw new Error('already complete');
             return '';
         });
         assert.ok(commands.some(function (c) { return c === 'git merge origin/main --no-edit'; }),
-            'merge must still run when author config and unshallow fail');
+            'merge must still run when author config and deepen fail');
     });
 
     test('a failing origin/main fetch aborts before any merge attempt', function () {

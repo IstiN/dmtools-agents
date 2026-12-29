@@ -126,10 +126,10 @@ flowchart TD
     POSTCHECK -->|Self-sufficient| GITSTATUS["Run git status and review every new/modified file"]
     GITSTATUS --> SECRETS{Sensitive or untracked non-code files present?}
     SECRETS -->|Yes| IGNORE["Add appropriate patterns to .gitignore"]
-    SECRETS -->|No| GUARD["⚠️ COMPLETION GUARD — prove work landed BEFORE writing the summary:<br/>git fetch origin &amp;&amp; git log &quot;origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD&quot; --oneline<br/>EMPTY result = work did NOT land — re-do or resume the work,<br/>NEVER report done from session memory or the base branch's tip"]
+    SECRETS -->|No| GUARD["⚠️ COMPLETION GUARD — prove work landed BEFORE writing the summary:<br/>BASE_BR=&quot;$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2&gt;/dev/null | cut -d/ -f2)&quot;; [ -n &quot;$BASE_BR&quot; ] || BASE_BR=main;<br/>git -c fetch.recurseSubmodules=no fetch --no-tags origin &quot;+refs/heads/${BASE_BR}:refs/remotes/origin/${BASE_BR}&quot; &amp;&amp; git log &quot;origin/${BASE_BR}..HEAD&quot; --oneline<br/>EMPTY result = work did NOT land — re-do or resume the work,<br/>NEVER report done from session memory or the base branch's tip"]
     IGNORE --> GUARD
     GUARD -->|Diff shows your commits| SUMMARY["Write concise PR description to outputs/response.md — see output_rules.md"]
-    GUARD -->|Empty diff| REDO["Re-do or resume the work — verify the working dir,<br/>git log, git stash list.<br/>If the fix is genuinely already on the base branch,<br/>prove it (git log &quot;origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)&quot; --grep=...) before any<br/>'no changes needed' conclusion"]
+    GUARD -->|Empty diff| REDO["Re-do or resume the work — verify the working dir,<br/>git log, git stash list.<br/>If the fix is genuinely already on the base branch,<br/>prove it (git log &quot;origin/${BASE_BR}&quot; --grep=...) before any<br/>'no changes needed' conclusion"]
     REDO --> IMPLEMENT
     SUMMARY --> END([End — post-processing handles branch, commit and PR])
 ```
@@ -199,8 +199,9 @@ it is included in the leg's prompt list right after `tdd_approach.md`.
 ## Full suite
 
 - While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
-- Run the full test suite (the repo's configured full test run) once, before finishing. It is not part of the iteration loop.
+- Run the repo's configured unit-test command (check `AGENTS.md` / `CLAUDE.md` — e.g. exclude slow/credentialed `integration` tests when CI shards run unit tests separately) once, before finishing. It is not part of the iteration loop.
 - A run counts only on the final revision: any change after it requires a re-run.
+- When running a long suite via `bash background: true`, NEVER pipe its stdout through `| tail -N` (which buffers all output until exit so progress looks frozen) and NEVER poll `bash_job` in a loop — redirect to a log file if needed and end your turn so the headless drain wakes you on completion.
 - The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.
 
 
@@ -226,7 +227,7 @@ Write your failing test in the repository's existing test tree that matches the 
 
 # Git Completion & Closing-Keyword Guard
 
-- **Completion guard**: Before writing `outputs/response.md`, run `git fetch origin && git log "origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD" --oneline`. An empty result means your commits did not land — re-do or resume the work before declaring completion.
+- **Completion guard**: Before writing `outputs/response.md`, run `BASE_BR="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | cut -d/ -f2)"; [ -n "$BASE_BR" ] || BASE_BR=main; git -c fetch.recurseSubmodules=no fetch --no-tags origin "+refs/heads/${BASE_BR}:refs/remotes/origin/${BASE_BR}" && git log "origin/${BASE_BR}..HEAD" --oneline`. An empty result means your commits did not land — re-do or resume the work before declaring completion.
 - **No closing keywords in commits or PR bodies**: Do NOT include `Fixes #...`, `Closes #...`, or `Resolves #...` against tracker tickets unless explicitly instructed; ticket lifecycle transitions are managed by the post-action workflow.
 
 
@@ -254,7 +255,7 @@ When work cannot proceed because required credentials, secrets, permissions, tes
 
 ### [12] `./agents/instructions/story_development/output_rules.md`
 
-Precondition (including any `"no changes needed"` conclusion): run `git fetch origin && git log "origin/$(git rev-parse --abbrev-ref origin/HEAD | cut -d/ -f2)..HEAD" --oneline` per the **Git Completion Guard & Closing-Keyword Rules** section.
+Precondition (including any `"no changes needed"` conclusion): run `BASE_BR="$(git symbolic-ref -q --short refs/remotes/origin/HEAD 2>/dev/null | cut -d/ -f2)"; [ -n "$BASE_BR" ] || BASE_BR=main; git -c fetch.recurseSubmodules=no fetch --no-tags origin "+refs/heads/${BASE_BR}:refs/remotes/origin/${BASE_BR}" && git log "origin/${BASE_BR}..HEAD" --oneline` per the **Git Completion Guard & Closing-Keyword Rules** section.
 
 ```mermaid
 flowchart TD
@@ -362,7 +363,7 @@ flowchart TD
 ```mermaid
 flowchart LR
     ENV["⚠️ ONE-SHOT SESSION — this agent runs in an ephemeral CI runner.<br/>When your final turn ends, the process EXITS and the runner is destroyed:<br/>- schedule_message / self-reminders NEVER fire after exit — no wake-up exists<br/>- detached processes (nohup/&) are killed with the runner<br/>- nothing can be finished 'later' — there is no later"]
-    ENV --> RULE["NEVER end the session with work pending.<br/>A long job (full test suite, build) must be concluded INSIDE the turn:<br/>run it in background (bash background:true) and poll with<br/>bash_job status/output BETWEEN your steps — the process stays alive<br/>while you keep working — or run it in the foreground if nothing else<br/>remains. Do NOT arm a timer and exit; do NOT nohup-and-exit."]
+    ENV --> RULE["NEVER end the session with work pending.<br/>A long job (full test suite, build) must be concluded INSIDE the session:<br/>start it with bash background:true, finish any remaining local edits/files,<br/>and when ONLY the background job remains, END YOUR TURN immediately —<br/>the headless background-job drain keeps the session alive at ZERO token cost<br/>and wakes you on completion! NEVER poll bash_job status/output or tail logs in a tight loop.<br/>Do NOT arm schedule_message and exit; do NOT raw nohup-and-exit."]
     RULE --> ARTIFACT["The ONLY completion artifact is outputs/response.md<br/>written BEFORE you exit ON THIS RUNNER. Missing response.md = the run is read as<br/>'interrupted mid-way': the ticket resets for retry and the<br/>whole leg re-runs — your work survives only if committed to the branch."]
     ARTIFACT --> RESUME["⚠️ RESUMED SESSION TRAP: outputs/* is runner-local and NEVER persisted in git or fa-sess/*!<br/>Even if your restored working_set / conversation memory says you already wrote<br/>outputs/response.md (or rca.md / scope_estimate.json) in a prior leg,<br/>this fresh runner starts with an EMPTY outputs/ directory — ALWAYS verify on disk<br/>and write outputs/response.md AGAIN before ending this session."]
 ```

@@ -59,6 +59,7 @@ _Pre-CLI Rework Setup Action (preCliJSAction for pr_rework agent)_
 - Side effects:
   - post ticket comment (via tracker)
   - move ticket to status (via tracker)
+  - git checkout
   - git merge
 - Parameters (customParams):
   - `aiRepository`
