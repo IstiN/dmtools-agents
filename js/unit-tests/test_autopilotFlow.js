@@ -28,7 +28,10 @@ var trustedActors = loadModule('js/common/trustedActors.js',
 var autopilot = loadModule('js/common/autopilot.js',
     makeRequire({ './machineAuthor.js': machineAuthor, './trustedActors.js': trustedActors }), {});
 var autopilotRunner = loadModule('js/sm/autopilotRunner.js',
-    makeRequire({ '../common/autopilot.js': autopilot, '../common/trustedActors.js': trustedActors }), {});
+    makeRequire({
+        '../common/autopilot.js': autopilot, '../common/trustedActors.js': trustedActors,
+        './probeText.js': loadModule('js/sm/probeText.js', makeRequire({}), {})
+    }), {});
 // The SM shell loads ALL-REAL through the ordered sandbox loader (the
 // test_smAgent SM_EXTRACTED_FILES pattern): every sm sibling is loaded
 // in dependency order through ONE shared require, so each hoisted

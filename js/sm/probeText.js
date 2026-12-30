@@ -33,8 +33,10 @@ function firstMachineLogin(machineLogins) {
   return (Array.isArray(machineLogins) && machineLogins.length) ? machineLogins[0] : null;
 }
 
-module.exports = {
-  cliText: cliText,
-  parseCommentsArray: parseCommentsArray,
-  firstMachineLogin: firstMachineLogin
-};
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        cliText: cliText,
+        parseCommentsArray: parseCommentsArray,
+        firstMachineLogin: firstMachineLogin
+    };
+}

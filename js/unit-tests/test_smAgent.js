@@ -154,6 +154,9 @@ function smLocalHelperRequireMap(trackersForSm, freshConfigLoader, mockScmModule
 }
 
 var SM_EXTRACTED_FILES = [
+    // gh-1636 rework: the shared sm probe-text shims — the pure leaf the
+    // guest/autopilot runners' hoisted require resolves in this map.
+    'probeText.js',
     'ciDispatchPriority.js',
     'validationProbes.js',
     'parkAndActorProbes.js',
