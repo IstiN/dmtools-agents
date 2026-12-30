@@ -60,18 +60,25 @@ suite('sm github source', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools);
     }
@@ -1755,18 +1762,25 @@ suite('sm github source — runAsync batching', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return seqStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools);
     }
@@ -1836,18 +1850,25 @@ suite('sm github source — runAsync batching', function () {
         }), merged);
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return batchStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), merged);
     }
@@ -2001,16 +2022,22 @@ function maskedGreenHarness() {
         }), mergedTools);
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': { createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify },
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify, ghPrAuthor: smProviderReal().ghPrAuthor },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), mergedTools);
     }
@@ -2633,18 +2660,25 @@ suite('sm github source: trigger fail-open overfetch (gh-922)', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return localProvider; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools);
     };
@@ -2950,18 +2984,25 @@ suite('sm github source: dev-on-assignment re-derive (gh-944)', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return devStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools);
     }
@@ -3154,17 +3195,24 @@ suite('sm github source — gh-1009 CRAP characterization (paths touched by the 
         providerStub.listOpenPrs = null;
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/smAsync.js': loadModule('js/common/smAsync.js', makeRequire({
                 './common/smProvider.js': { createSmProvider: function () { return providerStub; } }
@@ -3279,16 +3327,22 @@ suite('sm github source: gh-1000 phantom-heal helpers', function () {
     function loadBare() {
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': { createSmProvider: function () { return null; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify },
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify, ghPrAuthor: smProviderReal().ghPrAuthor },
             '../../common/smAsync.js': {},
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), {});
     }
@@ -3408,19 +3462,26 @@ suite('sm github source: gh-1000 phantom-heal probe edges', function () {
     function loadBare2(dropSpy) {
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return null; },
                 ioCacheDrop: dropSpy,
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': {},
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), {});
     }
@@ -3457,19 +3518,26 @@ suite('sm github source: gh-1000 IT-1 phantom self-heal through queryPrs (AC2)',
     function loadSrc(ioCacheDrop) {
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return null; },
                 ioCacheDrop: ioCacheDrop,
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': {},
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), {});
     }
@@ -3599,7 +3667,10 @@ suite('sm github source: gh-807 latestVerdict receiver binding (fa tick crash 20
         }), tools);
         var srcMod = loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': machineAuthor,
             '../../common/smAsync.js': {},
@@ -3619,7 +3690,10 @@ suite('githubSource — gh-1070 maintainer-edits probe on the PR item', function
     function load(tools) {
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
@@ -3627,7 +3701,8 @@ suite('githubSource — gh-1070 maintainer-edits probe on the PR item', function
                     return { branchExists: function () { return true; } };
                 },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': loadModule('js/common/smAsync.js', makeRequire({
                 './common/smProvider.js': { createSmProvider: function () {
@@ -3636,7 +3711,10 @@ suite('githubSource — gh-1070 maintainer-edits probe on the PR item', function
             }), tools || {}),
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools || {});
     }
@@ -3695,12 +3773,16 @@ suite('sm github source — guest-transplant guards (gh-1140)', function () {
             '../../common/smProvider.js': {
                 createSmProvider: function () { return null; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools || {});
     }
@@ -3772,7 +3854,10 @@ suite('sm github source — matchesGuards guard table (direct, provider-free)', 
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), {});
     }
@@ -3836,12 +3921,16 @@ suite('sm github source — gh-1194 query split helpers', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': Object.assign({ createSmProvider: function () { return {}; } }, {
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             }),
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {})
@@ -4092,12 +4181,16 @@ suite('sm github source — gh-1194 parallel issue enrichment', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': Object.assign({ createSmProvider: function () { return {}; } }, {
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             }),
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {})
@@ -4200,7 +4293,10 @@ suite('sm github source — matchesGuards probe order (gh-1221 composite split)'
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), {});
     }
@@ -4296,18 +4392,25 @@ suite('sm github source: review in-progress carrier skips (gh-1540)', function (
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools);
     }
@@ -4452,18 +4555,25 @@ suite('sm github source: sweep-stale-reviewing deployed query (gh-1558)', functi
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
-                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), tools);
     }

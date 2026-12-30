@@ -26,8 +26,10 @@
  */
 
 var machineAuthor = loadModule('js/common/machineAuthor.js', makeRequire({}), {});
-var mod = loadModule('js/common/guestTransplant.js',
+var trustedActors = loadModule('js/common/trustedActors.js',
     makeRequire({ './machineAuthor.js': machineAuthor }), {});
+var mod = loadModule('js/common/guestTransplant.js',
+    makeRequire({ './machineAuthor.js': machineAuthor, './trustedActors.js': trustedActors }), {});
 
 var SHA_A = 'aaa00000000000000000000000000000000000aa';
 var SHA_B = 'bbb00000000000000000000000000000000000bb';
@@ -773,6 +775,76 @@ suite('guestTransplant: transport command builders (byte-pinned; no fork ref is 
             'an absent knob refuses too');
     });
 });
+
+suite('guestTransplant: trustedActors whitelist on the arm gate (gh-1636 AC4/UT-3)', function () {
+
+    test('classifyArmActor LEGACY shape (no trustedActors arg) keeps the old semantics', function () {
+        var logins = ['ai-bot[bot]'];
+        assert.equal(mod.classifyArmActor({ login: 'any-human' }, logins), 'human',
+            'the wiring-less call stays any-non-machine-human (pure-core back-compat)');
+    });
+
+    test('classifyArmActor with a trustedActors LIST requires membership', function () {
+        var logins = ['ai-bot[bot]'];
+        assert.equal(mod.classifyArmActor({ login: 'productowner' }, logins,
+            ['productowner', 'alice']), 'human', 'a listed human arms');
+        assert.equal(mod.classifyArmActor({ login: 'stranger' }, logins,
+            ['productowner', 'alice']), 'untrusted', 'an unlisted human is UNTRUSTED');
+        assert.equal(mod.classifyArmActor({ login: '@ProductOwner' }, logins,
+            ['productowner']), 'human', '@ and case normalize');
+        assert.equal(mod.classifyArmActor({ login: 'ai-bot' }, logins,
+            ['ai-bot']), 'machine', 'a machine login is MACHINE even when listed');
+        assert.equal(mod.classifyArmActor(null, logins, ['productowner']), 'unverified',
+            'missing proof refuses regardless of the whitelist');
+    });
+
+    test('an EMPTY trustedActors list refuses every human (fail closed)', function () {
+        assert.equal(mod.classifyArmActor({ login: 'whoever' }, ['ai-bot[bot]'], []), 'untrusted',
+            'a resolved-to-nobody whitelist trusts nobody');
+    });
+
+    test('transplantSequence: an UNTRUSTED human arm is REFUSED with reason untrusted-actor', function () {
+        var seq = mod.transplantSequence(baseInput({
+            armEvent: { login: 'stranger' },
+            trustedActors: ['productowner']
+        }));
+        assert.equal(seq.decision, 'refuse');
+        assert.equal(seq.reason, 'untrusted-actor');
+        assert.equal(seq.steps.length, 0, 'audit only, no action');
+    });
+
+    test('transplantSequence: a TRUSTED human arm still transplants', function () {
+        var seq = mod.transplantSequence(baseInput({
+            armEvent: { login: 'productowner' },
+            trustedActors: ['productowner']
+        }));
+        assert.equal(seq.decision, 'transplant');
+        assert.ok(seq.steps.length > 0);
+    });
+
+    test('transplantSequence: a machine arm stays refused even when listed as trusted', function () {
+        var seq = mod.transplantSequence(baseInput({
+            armEvent: { login: 'ai-bot[bot]' },
+            trustedActors: ['ai-bot']
+        }));
+        assert.equal(seq.decision, 'refuse');
+        assert.equal(seq.reason, 'machine-actor',
+            'the machineAuthor allowlist never vouchers a HUMAN arm');
+    });
+});
+
+suite('guestTransplant: trigger-label aliases (gh-1636 autopilot reuses the engine)', function () {
+
+    test('resolveGuestTransplantConfig ships labels defaulting to [label]', function () {
+        var cfg = mod.resolveGuestTransplantConfig({}, { smGuestTransplant: {} });
+        assert.deepEqual(cfg.labels, ['po_accept']);
+        var cfg2 = mod.resolveGuestTransplantConfig({}, {
+            smGuestTransplant: { label: 'po_accept', labels: ['po_accept', 'autopilot'] }
+        });
+        assert.deepEqual(cfg2.labels, ['po_accept', 'autopilot']);
+    });
+});
+
 
 suite('guestTransplant: close comment (AC1 names both SHAs)', function () {
 

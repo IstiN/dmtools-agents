@@ -3,7 +3,7 @@
  *
  * Implements close_issue, advance_plan, mark_developed, arm_review,
  * reconcile_verdicts, arm_rework, restore_rework_arm, merge_pr,
- * complete_validation, and transplant_guest_pr.
+ * complete_validation, transplant_guest_pr, and enroll_autopilot_pr.
  */
 'use strict';
 
@@ -15,6 +15,8 @@ var machineNoticeModule = require('../common/machineNotice.js');
 var planAdvanceModule = require('../common/planAdvance.js');
 var prTerminalStateModule = require('../common/prTerminalState.js');
 var reworkLoopGuardModule = require('../common/reworkLoopGuard.js');
+var autopilotRunnerModule = require('./autopilotRunner.js');
+var trustedActorsModule = require('../common/trustedActors.js');
 function handleCloseIssueAction(deps, repoInfo, ticket, key, processedKeys) {
   try {
     deps.closeIssue(repoInfo, ticket.issueNumber);
@@ -272,13 +274,24 @@ function handleCompleteValidationAction(deps, repoInfo, ticket, key, processedKe
     deps.error('  ❌ complete_validation failed for ' + key + ': ' + (e.message || e));
   }
 }
+// gh-1636: the arm gate keys on the deployment's trustedActors
+// whitelist (env > jobParams/config > [owner]); the pure core keeps
+// legacy semantics only when the list is absent, and the wiring always
+// passes it. The ONE resolution the human-armed lane handlers share.
+function armGateTrustedActors(deps, effectiveConfig, repoInfo) {
+  return trustedActorsModule.resolveTrustedActors({
+    jobParams: deps.jobParams, config: effectiveConfig, owner: repoInfo.owner,
+    error: function (msg) { deps.warn('  ⚠️  ' + msg); }
+  });
+}
 function handleTransplantGuestPrAction(deps, guestCfg, effectiveConfig, repoInfo, ticket, key, processedKeys) {
   try {
     if (!guestCfg) {
       deps.log('  ⏸️  ' + key + ' guest-transplant inert (no smGuestTransplant) — skipped');
       return;
     }
-    if (deps.transplantGuestPrAction(repoInfo, ticket, guestCfg, deps.verdictMachineLogins(effectiveConfig))) {
+    var trustedActors = armGateTrustedActors(deps, effectiveConfig, repoInfo);
+    if (deps.transplantGuestPrAction(repoInfo, ticket, guestCfg, deps.verdictMachineLogins(effectiveConfig), trustedActors)) {
       processedKeys.push(key);
     }
   } catch (e) {
@@ -328,6 +341,20 @@ function runRedVerdictForTicket(ctx, rule, ticket, key, repoInfo, effectiveConfi
     stampInProgress: function (h) { ctx.stampValidationChecks(repoInfo, h, 'in_progress', null, null); }
   });
 }
+function handleEnrollAutopilotPrAction(deps, autoCfg, effectiveConfig, repoInfo, ticket, key, processedKeys) {
+  try {
+    if (!autoCfg) {
+      deps.log('  ⏸️  ' + key + ' autopilot inert (no smAutopilot) — skipped');
+      return;
+    }
+    var trustedActors = armGateTrustedActors(deps, effectiveConfig, repoInfo);
+    if (deps.enrollAutopilotPrAction(repoInfo, ticket, autoCfg, deps.verdictMachineLogins(effectiveConfig), trustedActors)) {
+      processedKeys.push(key);
+    }
+  } catch (e) {
+    deps.error('  ❌ enroll_autopilot_pr failed for ' + key + ': ' + (e.message || e));
+  }
+}
 function bindActionHandlerDeps(d, m, ticketHelpers) {
   d.closeIssue = m.closeIssue;
   d.armReviewOnlyMachineMerges = function (r, t, k, ma) { return m.parkAndActorProbesModule.armReviewOnlyMachineMerges(m.pDeps, r, t, k, ma); };
@@ -352,6 +379,11 @@ function bindActionHandlerDeps(d, m, ticketHelpers) {
   d.guestZeroFailingMergeGate = function (r, rule, t, k, cfg) { return m.mergeAndParkProbesModule.guestZeroFailingMergeGate(m.pDeps, r, rule, t, k, cfg); };
   d.attemptMergeProbe = function (r, t, k) { return m.mergeAndParkProbesModule.attemptMergeProbe(m.pDeps, r, t, k); };
   d.transplantGuestPrAction = function (r, t, gCfg, logins) { return m.guestTransplantRunnerModule.transplantGuestPrAction(m.gtDeps, r, t, gCfg, logins); };
+  d.enrollAutopilotPrAction = function (r, t, cfg, logins, trustedActors) {
+    var runnerDeps = Object.assign({}, m.gtDeps);
+    runnerDeps.tracker = d.githubTracker(r);
+    return m.autopilotRunnerModule.enrollAutopilotPrAction(runnerDeps, r, t, cfg, logins, trustedActors);
+  };
   d.resolveHeadSha = m.resolveHeadSha;
   d.freshHeadSha = m.freshHeadSha;
   d.headCommitActor = function (r, sha) { return m.parkAndActorProbesModule.headCommitActor(m.pDeps, r, sha); };
@@ -448,6 +480,7 @@ if (typeof module !== 'undefined' && module.exports) {
       handleArmReworkAction: handleArmReworkAction,
       handleMergePrAction: handleMergePrAction,
       handleCompleteValidationAction: handleCompleteValidationAction,
-      handleTransplantGuestPrAction: handleTransplantGuestPrAction
+      handleTransplantGuestPrAction: handleTransplantGuestPrAction,
+      handleEnrollAutopilotPrAction: handleEnrollAutopilotPrAction
     };
 }

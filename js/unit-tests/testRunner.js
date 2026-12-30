@@ -232,6 +232,7 @@ var REAL_COMMON_MODULES = {
     // (the adaptive dispatcher resolves modes through it) — pure module, same class
     // as branchSetup below.
     developmentMode: 'js/common/developmentMode.js',
+    headRepo: 'js/common/headRepo.js',
     jiraWikiToMarkdown: 'js/common/jiraWikiToMarkdown.js',
     // gh-1406: mergeGate now loads the marker grammar (js/common/reviewPoolMarkers.js);
     // suites shim mergeGate's siblings but need the real marker module. The

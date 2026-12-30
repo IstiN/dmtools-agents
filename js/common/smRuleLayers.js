@@ -76,6 +76,9 @@ var LAYERS = {
     // transplant runs first among the agent legs and the new machine PR
     // is picked up by the standard lanes next tick.
     'guest-transplant': 'L4',
+    // gh-1636: the same-repo autopilot enrollment — L4 like its fork twin:
+    // one comment + one assignee write, no head move, no dispatch.
+    'autopilot-enroll': 'L4',
     'rework-on-red-ci': 'L4',
     'rework-on-label': 'L4',
     'rework-arm-restore': 'L4',
