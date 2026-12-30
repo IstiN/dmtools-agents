@@ -21,6 +21,21 @@
 
 const fs = require('fs');
 const path = require('path');
+const v8 = require('v8');
+const childProcess = require('child_process');
+
+// Re-exec once with a 4 GiB V8 old-space ceiling when started on standard
+// 2 GiB GitHub runners (12,000+ instrumented eval() suites cross ~2 GiB).
+const MIN_HEAP_MB = 4096;
+if (!process.env.DMTOOLS_COV_HEAP_SET &&
+    v8.getHeapStatistics().heap_size_limit < 3500 * 1024 * 1024) {
+  const r = childProcess.spawnSync(
+    process.execPath,
+    ['--max-old-space-size=' + MIN_HEAP_MB, __filename].concat(process.argv.slice(2)),
+    { stdio: 'inherit', env: Object.assign({}, process.env, { DMTOOLS_COV_HEAP_SET: '1' }) }
+  );
+  process.exit(r.status !== null ? r.status : 1);
+}
 
 const runner = process.argv[2];
 const outFile = process.argv[3];
