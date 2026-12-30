@@ -25,6 +25,7 @@
 
 var redConvergence = require('../common/redConvergence.js');
 var prTerminalState = require('../common/prTerminalState.js');
+var mergeTrain = require('./mergeTrain.js');
 
 var FLAKE_MARKER_RE = /\uD83C\uDFB2 flake rerun head ([0-9a-f]{7,40})\b/g;
 
@@ -151,6 +152,11 @@ function linkedFromBranch(branch) {
     return bm ? parseInt(bm[1], 10) : null;
 }
 
+/** gh-1632: a TRAIN PR's `Closes #<member issue>` lines must never arm a frozen member's issue. */
+function trainIssueLinkBlocked(prObj, branch) {
+    return (prObj && mergeTrain.isTrainPr(prObj)) || mergeTrain.isTrainBranch(branch);
+}
+
 /** { linked, terminal } — github_get_pr body/branch linkage + gh-1369 terminal guard. */
 function machineLinkage(ctx, deps) {
     var prObj = null;
@@ -159,8 +165,12 @@ function machineLinkage(ctx, deps) {
     } catch (e) {
         deps.warn('  \u26a0\ufe0f linked-issue lookup failed: ' + (e.message || e));
     }
-    var linked = linkedFromBody(prObj) || (ctx.branch ? linkedFromBranch(ctx.branch) : null);
     var terminal = prObj ? prTerminalState.isTerminalPrState(prObj.state, prObj.merged) : false;
+    // gh-1632: a TRAIN PR's body carries `Closes #<member issue>` lines —
+    // the linked-issue scrape would arm a FROZEN member's issue behind the
+    // train's back. The combined-rework arm is PR-anchored on ai/train-*.
+    if (trainIssueLinkBlocked(prObj, ctx.branch)) return { linked: null, terminal: terminal };
+    var linked = linkedFromBody(prObj) || (ctx.branch ? linkedFromBranch(ctx.branch) : null);
     return { linked: linked, terminal: terminal };
 }
 
@@ -273,6 +283,16 @@ function escalateEmptyCap(ctx, deps, s) {
             ' not be re-validated \u2014 the machine will not re-arm itself here.');
     } catch (e) {
         deps.warn('  \u26a0\ufe0f  empty-lap escalation post failed: ' + (e.message || e));
+    }
+    // gh-1632 owner review: on a TRAIN PR the withheld arm must still stamp
+    // `rework-loop-escalated` — dissolve-stuck-train requires it, and this
+    // was the only escalation path that never did (a red train left with
+    // merge_train + validation_failed and NO rework arm deadlocked forever).
+    // Solo PRs keep the plain human-escalation contract (no label).
+    if (mergeTrain.isTrainBranch(ctx.branch) ||
+        (ctx.pr && mergeTrain.isTrainPr(ctx.pr))) {
+        safeAddLabel(deps, ctx.prNumber, 'rework-loop-escalated',
+            'empty-lap cap on a train PR — dissolve-stuck-train stays reachable');
     }
 }
 

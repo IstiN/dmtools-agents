@@ -172,6 +172,27 @@ function queuedUnapprovedRuns(runs, prIdx) {
     return isDispatch(r) && isQueued(r) && !!pr && !hasLabel(pr, 'pr_approved');
   });
 }
+// gh-1632: queued dispatch runs on FROZEN member branches (in_merge_train) —
+// the member sits behind the train; its solo validation run is wasted CI.
+function queuedFrozenRuns(runs, prIdx) {
+  return (runs || []).filter(function (r) {
+    return isDispatch(r) && isQueued(r) && hasLabel(prIdx[r.head_branch], 'in_merge_train');
+  });
+}
+// gh-1632: queued dispatch runs on the TRAIN branch itself (merge_train).
+function queuedTrainRuns(runs, prIdx) {
+  return (runs || []).filter(function (r) {
+    return isDispatch(r) && isQueued(r) && hasLabel(prIdx[r.head_branch], 'merge_train');
+  });
+}
+// gh-1632: queued SOLO approved runs (pr_approved, not the train) — they
+// yield the runner when a train run is queued (train-first priority).
+function queuedSoloApprovedRuns(runs, prIdx) {
+  return (runs || []).filter(function (r) {
+    var pr = prIdx[r.head_branch];
+    return isDispatch(r) && isQueued(r) && hasLabel(pr, 'pr_approved') && !hasLabel(pr, 'merge_train');
+  });
+}
 // Pure: in-flight dispatch runs of OTHER approved PRs (stale after a merge).
 function otherApprovedRuns(runs, prIdx, mergedBranch) {
   return (runs || []).filter(function (r) {
@@ -237,6 +258,12 @@ function runSweep(deps, repoInfo, ciWorkflow) {
   var pending = approvedPendingExists(runs, prIdx) || !!_armedApproved[repoKey(repoInfo)];
   if (pending) {
     cancelQueuedUnapproved(deps, repoInfo, runs, prIdx, seen);
+  }
+  // gh-1632: frozen members never run solo CI behind the train's back, and
+  // a queued train run outranks queued SOLO approved runs (train first).
+  cancelBatch(deps, repoInfo, queuedFrozenRuns(runs, prIdx), 'merge-train member frozen: solo validation cancelled (the train PR validates for the group)', seen, null);
+  if (queuedTrainRuns(runs, prIdx).length) {
+    cancelBatch(deps, repoInfo, queuedSoloApprovedRuns(runs, prIdx), 'train-first: the merge train takes the runner (solo re-arms after it lands)', seen, null);
   }
   return { approvedPending: pending };
 }
@@ -335,6 +362,9 @@ if (typeof module !== 'undefined' && module.exports) {
     supersededHeadRuns: supersededHeadRuns,
     approvedPendingExists: approvedPendingExists,
     queuedUnapprovedRuns: queuedUnapprovedRuns,
+    queuedFrozenRuns: queuedFrozenRuns,
+    queuedTrainRuns: queuedTrainRuns,
+    queuedSoloApprovedRuns: queuedSoloApprovedRuns,
     otherApprovedRuns: otherApprovedRuns,
     cancelQueuedUnapproved: cancelQueuedUnapproved,
     cancelDeadBranchRuns: cancelDeadBranchRuns,

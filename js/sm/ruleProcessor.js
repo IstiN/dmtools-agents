@@ -16,6 +16,7 @@ var guestTransplantModule = require('../common/guestTransplant.js');
 var labelListModule = require('../common/labelList.js');
 var localAndStateRunnerModule = require('./localAndStateRunner.js');
 var machineAuthorModule = require('../common/machineAuthor.js');
+var mergeTrainActionsModule = require('./mergeTrainActions.js');
 var prLifecycleActionsModule = require('./prLifecycleActions.js');
 var prUpdateAndValidateActionsModule = require('./prUpdateAndValidateActions.js');
 var prVerdictAndSweepActionsModule = require('./prVerdictAndSweepActions.js');
@@ -245,6 +246,18 @@ var LOCAL_ACTION_DISPATCH_TABLE = {
   },
   merge_pr: function (c) {
     prLifecycleActionsModule.handleMergePrAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
+  },
+  assemble_merge_train: function (c) {
+    mergeTrainActionsModule.handleAssembleMergeTrainAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
+  },
+  reconcile_train_members: function (c) {
+    mergeTrainActionsModule.handleReconcileTrainMembersAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
+  },
+  sweep_orphan_in_merge_train: function (c) {
+    mergeTrainActionsModule.handleSweepOrphanInMergeTrainAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
+  },
+  dissolve_stuck_train: function (c) {
+    mergeTrainActionsModule.handleDissolveStuckTrainAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
   },
   complete_validation: function (c) {
     prLifecycleActionsModule.handleCompleteValidationAction(c.actionDeps, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);

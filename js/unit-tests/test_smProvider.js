@@ -2052,6 +2052,68 @@ suite('smProvider — gh-1352 ledger primitives: postPrComment invalidates the p
 // close-issue precedent).
 // -------------------------------------------------------------------------
 
+suite('smProvider — merge-train carriers never pair to member issues (gh-1632 owner review)', function () {
+
+    var MOD2 = 'js/common/smProvider.js';
+    function carrierMod() {
+        return loadModule(MOD2, makeRequire({
+            './reviewVerdicts.js': rvReal(),
+            './validationLiveness.js': vlReal(),
+            './mergeStateReconcile.js': msrReal()
+        }, {}), { github_list_prs: function () { return '[]'; }, github_list_branches: function () { return '[]'; } });
+    }
+    var trainPr = {
+        number: 50, state: 'OPEN',
+        head: { label: 'o:ai/train-10-1c700c7', ref: 'ai/train-10-1c700c7' },
+        labels: [{ name: 'merge_train' }, { name: 'pr_approved' }],
+        body: 'Closes #10\nCloses #11'
+    };
+    function memberPr(n) {
+        return { number: n, state: 'OPEN', head: { label: 'o:ai/gh-' + n, ref: 'ai/gh-' + n },
+            labels: [{ name: 'ai_validated' }, { name: 'in_merge_train' }], body: 'Closes #' + n };
+    }
+
+    ['train-first', 'members-first'].forEach(function (order) {
+        test('findPr resolves the member PR, never the train carrier — ' + order, function () {
+            var mod = carrierMod();
+            var prs = order === 'train-first' ? [trainPr, memberPr(10), memberPr(11)]
+                                              : [memberPr(11), memberPr(10), trainPr];
+            var p = mod.createSmProvider({
+                scm: { provider: 'github' }, repository: { owner: 'o', repo: 'r' },
+                preseed: { openPrs: prs, mergedPrs: [] }
+            });
+            assert.equal(p.findPr(10, 'ai/gh-').number, 10, 'issue #10 pairs to its own ai/gh-10 PR');
+            assert.equal(p.findPr(11, 'ai/gh-').number, 11, 'issue #11 pairs to its own ai/gh-11 PR');
+        });
+    });
+
+    test('ghPrIsMergeTrainCarrier: the shared predicate across payload shapes', function () {
+        var mod = carrierMod();
+        assert.equal(mod.ghPrIsMergeTrainCarrier(null), false, 'no payload → not a carrier');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ head: { ref: 'ai/train-10-abc' } }), true, 'ai/train-* head');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ headRefName: 'ai/train-11-def' }), true, 'headRefName shape');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ labels: ['merge_train'] }), true, 'string labels');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ labels: [{ name: 'merge_train' }] }), true, 'object labels');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ labels: [{ name: 'pr_approved' }], head: { ref: 'main' } }), false,
+            'a normal PR is never a carrier');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ head: { ref: 'main' } }), false,
+            'no labels at all → the ref decides');
+        assert.equal(mod.ghPrIsMergeTrainCarrier({ labels: [null, 'merge_train'], head: { ref: 'main' } }), true,
+            'a null label element is skipped, the string label matches');
+    });
+
+    test('a train carrier referencing an issue with no open member PR pairs to NOTHING', function () {
+        var mod = carrierMod();
+        var p = mod.createSmProvider({
+            scm: { provider: 'github' }, repository: { owner: 'o', repo: 'r' },
+            preseed: { openPrs: [trainPr], mergedPrs: [] }
+        });
+        assert.equal(p.findPr(10, 'ai/gh-'), null,
+            'the train PR must not be paired via its Closes #N body — the issue stays unpaired');
+        assert.equal(p.findPr(11, 'ai/gh-'), null);
+    });
+});
+
 suite('smProvider — gh-1366 failure-analyzer issue-comment primitives', function () {
 
     var MOD = 'js/common/smProvider.js';

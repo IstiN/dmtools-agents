@@ -12,6 +12,7 @@ var guestTransplantModule = require('../common/guestTransplant.js');
 var issuePlanModule = require('../common/issuePlan.js');
 var machineAuthorModule = require('../common/machineAuthor.js');
 var machineNoticeModule = require('../common/machineNotice.js');
+var mergeTrainActionsModule = require('./mergeTrainActions.js');
 var planAdvanceModule = require('../common/planAdvance.js');
 var prTerminalStateModule = require('../common/prTerminalState.js');
 var reworkLoopGuardModule = require('../common/reworkLoopGuard.js');
@@ -258,6 +259,10 @@ function handleMergePrAction(deps, rule, effectiveConfig, repoInfo, ticket, key,
   }
   try {
     var outcome = deps.attemptMergeProbe(repoInfo, ticket, key);
+    // gh-1632: a merged merge_train PR settles its members (close + unfreeze
+    // + linked-issue close + branch deletes) — squash-only main never sees
+    // the --no-ff parents, so GitHub cannot close the members itself.
+    outcome = mergeTrainActionsModule.settleMergedTrainForOutcome(deps, repoInfo, ticket, outcome);
     ciDispatchPriorityModule.afterMergeOutcome(deps, repoInfo, ticket, outcome);
     if (outcome === 'merged' && typeof deps.syncMemoryBranch === 'function') {
       deps.syncMemoryBranch(repoInfo, effectiveConfig, { justMergedPr: true });

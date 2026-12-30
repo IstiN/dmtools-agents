@@ -1089,7 +1089,9 @@ function issueNumberFromBranch(branch, branchPrefix) {
 }
 
 // An explicit reference in the body wins; the machine branch name is the fallback.
+// gh-1632 owner review: a merge-train PR anchors NO member issue (Closes #N x every member).
 function _prIssueNumber(p, repoInfo, branchPrefix) {
+    if (smProviderModule.ghPrIsMergeTrainCarrier(p)) return null;
     var bodyIssue = linkedIssueNumber(p.body, repoInfo);
     return bodyIssue !== null ? bodyIssue : issueNumberFromBranch(_prListBranch(p), branchPrefix);
 }
@@ -1488,6 +1490,7 @@ if (typeof module !== 'undefined' && module.exports) {
         _applyIssuePrRef: _applyIssuePrRef,
         _enrichIssueItemsParallel: _enrichIssueItemsParallel,
         _enrichIssueItemsSequential: _enrichIssueItemsSequential,
+        _prIssueNumber: _prIssueNumber,
         _guardMatchedIssues: _guardMatchedIssues,
         _fifoSliceIssues: _fifoSliceIssues,
         _visiblePrItems: _visiblePrItems,

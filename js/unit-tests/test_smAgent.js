@@ -99,6 +99,13 @@ function smLocalHelperRequireMap(trackersForSm, freshConfigLoader, mockScmModule
     var shapes = loadModule('js/common/ticketKeyShapes.js', makeRequire({}), {});
     return {
         './common/ticketKeyShapes.js': shapes,
+        // gh-748 (post-merge): the trusted-actor whitelist is required by the
+        // extracted sm modules (autopilotRunner / mergeAndParkProbes /
+        // guestTransplantRunner / prLifecycleActions) — remapped to
+        // '../common/trustedActors.js' by attachSmExtractedModules.
+        './common/trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+            './machineAuthor.js': machineAuthorReal()
+        }), {}),
         './common/linkedIssuesReport.js': loadModule('js/common/linkedIssuesReport.js', makeRequire({}), {}),
         './common/tokenUsageComment.js': loadModule('js/common/tokenUsageComment.js', makeRequire({
             './trackers.js': trackersForSm,
@@ -178,6 +185,11 @@ var SM_EXTRACTED_FILES = [
     // sandbox require map.
     'autopilotRunner.js',
     'localAndStateRunner.js',
+    // gh-1632: merge-train core + handlers — prLifecycleActions AND
+    // ruleProcessor require mergeTrainActions, so both load BEFORE
+    // prLifecycleActions for the sandbox sibling require to resolve.
+    'mergeTrain.js',
+    'mergeTrainActions.js',
     'prLifecycleActions.js',
     'prVerdictAndSweepActions.js',
     // gh-155: the orphaned ai_reviewing carrier sweep — its own module (the
@@ -200,6 +212,11 @@ function attachSmExtractedModules(reqMap, smMocks) {
     var req = makeRequire(reqMap);
     var cleanMocks = Object.assign({}, smMocks || {});
     delete cleanMocks.file_read;
+    // gh-1632: mergeTrain delegates its naming builders to this sibling module —
+    // the sandbox sibling require must resolve it under both spec shapes.
+    var namingMod = loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), cleanMocks);
+    reqMap['./sm/mergeTrainNaming.js'] = namingMod;
+    reqMap['./mergeTrainNaming.js'] = namingMod;
     for (var i = 0; i < SM_EXTRACTED_FILES.length; i++) {
         var name = SM_EXTRACTED_FILES[i];
         var mod = loadModule('js/sm/' + name, req, cleanMocks);
@@ -270,6 +287,7 @@ function makeSmAgent(opts) {
         },
         reviewThreadNodesOf: smProviderRealForGh1249().reviewThreadNodesOf,
         ghPrMaintainerCanModify: smProviderRealForGh1249().ghPrMaintainerCanModify,
+        ghPrIsMergeTrainCarrier: smProviderRealForGh1249().ghPrIsMergeTrainCarrier,
         BOOKKEEPING_CHECK_PREFIXES: smProviderRealForGh1249().BOOKKEEPING_CHECK_PREFIXES
     };
 
@@ -655,6 +673,7 @@ function makeSmAgent(opts) {
             ghPrHeadRepoFull: smProviderRealMod.ghPrHeadRepoFull,
             ghPrMaintainerCanModify: smProviderRealMod.ghPrMaintainerCanModify,
             ghPrAuthor: smProviderRealMod.ghPrAuthor,
+            ghPrIsMergeTrainCarrier: smProviderRealMod.ghPrIsMergeTrainCarrier,
             // gh-1249: the shared GraphQL reviewThreads envelope nav
             // (smAgent.fetchPrReviewThreadNodes delegates to it).
             reviewThreadNodesOf: smProviderRealMod.reviewThreadNodesOf };
@@ -779,10 +798,27 @@ function makeSmAgent(opts) {
             './common/machineNotice.js': loadModule('js/common/machineNotice.js'),
             // gh-1369: the terminal-PR guard — pure leaf, loaded real.
             './common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+            // gh-1632: the merge-train action glue reads the MCP payload
+            // parser + the terminal-PR guard through the same leaves.
+            './common/mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
             './common/redConvergence.js': loadModule('js/common/redConvergence.js', makeRequire({}), {}),
             './sm/redVerdict.js': loadModule('js/sm/redVerdict.js', makeRequire({
                 '../common/redConvergence.js': loadModule('js/common/redConvergence.js', makeRequire({}), {}),
-                '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {})
+                '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+                './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
+                    '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                        './machineAuthor.js': machineAuthorReal(),
+                        './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                            './machineAuthor.js': machineAuthorReal()
+                        }), {})
+                    }), {}),
+                    // gh-1632: mergeTrain delegates its naming builders to this sibling module.
+                    './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
+                    '../common/machineAuthor.js': machineAuthorReal(),
+                    '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
+                        '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
+                    }), {})
+                }), {})
             }), {}),
             './common/issuePlan.js': loadModule('js/common/issuePlan.js', makeRequire({}), {}),
             './common/planAdvance.js': loadModule('js/common/planAdvance.js', makeRequire({

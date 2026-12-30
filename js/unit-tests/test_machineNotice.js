@@ -92,6 +92,25 @@ function loadPreCliReworkSetup(mocks, gitOpsStub) {
                 detectFailedChecks: function() {}
             },
             './forkCheckout.js': forkCheckoutModule,
+            './sm/mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
+                '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {}),
+                // gh-1632: mergeTrain delegates its naming builders to this sibling module.
+                './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
+                '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
+                    '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
+                }), {})
+            }), {}),
+            // gh-1632: the train-member context moved to js/sm/trainReworkContext.js;
+            // these suites don't exercise it — stub the delegation as a no-op.
+            './sm/trainReworkContext.js': {
+                isTrainReworkPr: function () { return false; },
+                collectTrainMembers: function () { return { titleByPr: {}, diffByPr: {} }; },
+                writeTrainMembersContext: function () { return null; },
+                writeTrainMembersContextSafe: function () { return null; }
+            },
             './common/gitOps.js': gitOpsStub,
             './common/commentMarkup.js': loadModule('js/common/commentMarkup.js',
                 makeRequire({ './ticketKeyShapes.js': loadModule('js/common/ticketKeyShapes.js') })),

@@ -28,6 +28,9 @@ var setupCommands = require('./common/setupCommands.js');
 var baseBranchMarker = require('./common/baseBranchMarker.js');
 var wipSquash = require('./common/wipSquash.js');
 var agentMemorySync = require('./common/agentMemorySync.js');
+// gh-1632: merge-train combined-rework context (input/train_members.md) —
+// extracted to its own module (preCliReworkSetup module-size pin).
+var trainReworkContext = require('./sm/trainReworkContext.js');
 var sessionDelta = null;
 try { sessionDelta = require('./common/sessionDelta.js'); } catch (e) { sessionDelta = null; }
 var interLegGitDelta = null;
@@ -790,7 +793,7 @@ function writeReworkInputContext(inputFolder, config, scm, pr, prDetails, branch
     console.log('Fetching PR discussions...');
     const discussionData = gh.fetchDiscussionsAndRawData(scm, pr.number);
     gitOps.writePRContext(inputFolder, prDetails, diff, discussionData.markdown, discussionData.rawThreads);
-    return { headSha: headSha, failedChecks: failedChecks, discussionData: discussionData };
+    return { headSha: headSha, failedChecks: failedChecks, discussionData: discussionData, diff: diff };
 }
 
 function enforceReworkInputContract(inputFolder, scm, prDetails, discussionData, failedChecks, reviewPolicy) {
@@ -923,6 +926,11 @@ function action(params) {
         // reviewPolicy rides the contract (review_policy.md).
         enforceReworkInputContract(inputFolder, scm, prDetails, inputContext.discussionData, inputContext.failedChecks, reviewPolicy);
 
+        // gh-1632: a TRAIN PR's combined rework carries the member manifest —
+        // write input/train_members.md (member PRs + diffs). Non-train PRs
+        // return null here; probe failures are non-fatal by contract.
+        trainReworkContext.writeTrainMembersContextSafe(inputFolder, scm, prDetails, inputContext.failedChecks, repoInfo);
+
         // Step 7 & parent context + gh-1064 session delta snapshot/manifest
         enrichReworkInputStep(params, actualParams, {
             inputFolder: inputFolder, ticketKey: ticketKey, repo: repoInfo.owner + '/' + repoInfo.repo,
@@ -993,5 +1001,10 @@ if (typeof module !== 'undefined' && module.exports) {
         writeReworkInputContext,
         enforceReworkInputContract,
         postReworkStartedCommentOrSkip,
+        // gh-1632: merge-train combined-rework context (input/train_members.md)
+        isTrainReworkPr: trainReworkContext.isTrainReworkPr,
+        collectTrainMembers: trainReworkContext.collectTrainMembers,
+        writeTrainMembersContext: trainReworkContext.writeTrainMembersContext,
+        writeTrainMembersContextSafe: trainReworkContext.writeTrainMembersContextSafe,
     };
 }

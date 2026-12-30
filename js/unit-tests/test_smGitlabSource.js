@@ -75,7 +75,8 @@ suite('sm gitlab source', function () {
             ioCacheDrop: realProvider.ioCacheDrop,
             ghPrHeadRepoFull: realProvider.ghPrHeadRepoFull,
             ghPrMaintainerCanModify: realProvider.ghPrMaintainerCanModify,
-            ghPrAuthor: realProvider.ghPrAuthor
+            ghPrAuthor: realProvider.ghPrAuthor,
+            ghPrIsMergeTrainCarrier: realProvider.ghPrIsMergeTrainCarrier
         };
         var smAsyncMod = loadModule('js/common/smAsync.js', makeRequire({
             './common/smProvider.js': providerMod

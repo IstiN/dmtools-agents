@@ -20,7 +20,8 @@
               "ai_validated"
             ],
             "notLabels": [
-              "agent:rework"
+              "agent:rework",
+              "in_merge_train"
             ],
             "notMergeState": [
               "BEHIND",
@@ -48,7 +49,8 @@
               "ai_validated"
             ],
             "notLabels": [
-              "agent:rework"
+              "agent:rework",
+              "in_merge_train"
             ],
             "notMergeState": [
               "BEHIND",
@@ -74,7 +76,10 @@
             "latestVerdict": [
               "APPROVE"
             ],
-            "draft": false
+            "draft": false,
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "reconcile_verdicts",
           "limit": 10
@@ -91,6 +96,9 @@
             "prState": "OPEN",
             "latestVerdict": [
               "APPROVE"
+            ],
+            "notPrLabels": [
+              "in_merge_train"
             ]
           },
           "localAction": "reconcile_verdicts",
@@ -109,10 +117,39 @@
               "REQUEST_CHANGES",
               "BLOCK"
             ],
-            "draft": false
+            "draft": false,
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "reconcile_verdicts",
           "limit": 10
+        },
+        {
+          "description": "Merge-train orphan freeze sweep (gh-1632, L0 hygiene — no head moves, no dispatches): any OPEN PR carrying in_merge_train that is NOT listed in a currently OPEN merge_train PR's signed body manifest has the freeze stripped immediately, with an explanatory comment. Guarantees zero stranded in_merge_train deadlocks when a tick crashes mid-close or a human manually closes the train PR (AC4). The manifest — <!-- dmtools-merge-train: {\"members\":[...]} --> in the train PR body — is the ONE source of truth: labels alone can never prove membership. Runs AHEAD of the whole merge window (L0 ⊂ pre-L3), so a stale freeze can never block a PR's own lanes in the same tick that heals it. Idempotent: stripping an absent label is a no-op; limit 10 bounds the label writes per tick.",
+          "source": "github",
+          "query": {
+            "type": "pr",
+            "labels": [
+              "in_merge_train"
+            ]
+          },
+          "localAction": "sweep_orphan_in_merge_train",
+          "limit": 10,
+          "id": "sweep-orphan-in-merge-train"
+        },
+        {
+          "description": "Merge-train human-escape reconciliation (gh-1632, L0 — runs AHEAD of validation every tick): for every OPEN train PR (merge_train), each manifest member is probed LIVE; a member a human touched — closed, blocked/agent:skip, pr_approved removed, or a NEW head pushed (head sha != manifest member sha) — is evicted: the train PR is closed, in_merge_train is stripped from EVERY member (pr_approved stays — sticky per the owner invariant), the train branch is deleted, and the remaining eligible set re-assembles on the next tick's assemble-merge-train (a rebuild is NOT a stuck-train dissolution, so no cooldown marker is stamped). Ensures in_merge_train can NEVER trap a PR when a human intervenes or edits the branch (AC4). Probe failures keep the member frozen (fail-closed to keeping the freeze — never dissolves on a blind tick). limit 1: at most one train per base branch exists, so one reconciliation per tick is the natural pacing.",
+          "source": "github",
+          "query": {
+            "type": "pr",
+            "labels": [
+              "in_merge_train"
+            ]
+          },
+          "localAction": "reconcile_train_members",
+          "limit": 1,
+          "id": "reconcile-train-members"
         },
         {
           "description": "Validated-but-stale: armed (ai_validating) + validation concluded but BASE MOVED (BEHIND only). BLOCKED must NOT unarm: since #483 BLOCKED is a real verdict, and on a freshly armed head BLOCKED simply means 'required checks pending' — unarming there races validate-armed in the SAME tick and deadlocks the PR forever (live: fa pr-762 armed at 08:25:37, unarmed 08:25:58 by the BLOCKED match, re-armed next tick, loop). silent-update-behind excludes ai_validating and merge-validated needs CLEAN, so without this unarm a genuinely moved base still deadlocks (live: fa pr-744) — BEHIND-only keeps that recovery and stops the self-inflicted one. gh-751 VERDICT-AWARE STRIP (live: fa #1295 — the arm was stripped FIVE times in one day with zero latches, [ai_validating]→[]→[ai_validating] yo-yo under a saturated CI queue): every main merge made the armed head BEHIND and this strip DISCARDED the head's ALREADY-CONCLUDED green verdict — it lost the race to the strip (merge-validated needs CLEAN; validated-green sits later and excludes pr_approved), silent-update refreshed, validate-fresh re-armed, the next merge re-struck: a full re-validation per main merge. The action now probes the head's dispatched validation runs before stripping: a GREEN run ANYWHERE on the head latches ai_validated instead of the bare unarm — not only the newest run: gh-748 showed two workflow_dispatch runs landing on ONE head seconds apart, and the latch consumer (validate-armed's skipIfValidatedHead → hasSuccessfulDispatchedRun) accepts any completed-green run on the head, so the strip consumes that same facet (complete_validation parity — sweep_stale_validation's success-branch shape; the latch excludes the PR from validate-fresh, and validate-armed latch-skips on the unchanged head so the merge window re-flows without new CI); only when NO green run exists on the head (red / absent / in-flight / cancelled-only) does the bare unarm stand (refresh + re-validate recovery).",
@@ -125,7 +162,10 @@
             "mergeState": [
               "BEHIND"
             ],
-            "draft": false
+            "draft": false,
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "unarm_validation",
           "limit": 1,
@@ -138,7 +178,8 @@
             "type": "pr",
             "notLabels": [
               "ai_validating",
-              "rework-loop-escalated"
+              "rework-loop-escalated",
+              "in_merge_train"
             ],
             "mergeState": [
               "BEHIND"
@@ -160,7 +201,8 @@
             ],
             "notLabels": [
               "ai_validating",
-              "blocked"
+              "blocked",
+              "in_merge_train"
             ],
             "draft": false
           },
@@ -181,6 +223,9 @@
             "notLatestVerdict": [
               "REQUEST_CHANGES",
               "BLOCK"
+            ],
+            "notLabels": [
+              "in_merge_train"
             ]
           },
           "localAction": "merge_pr",
@@ -206,7 +251,10 @@
               "REQUEST_CHANGES",
               "BLOCK"
             ],
-            "draft": false
+            "draft": false,
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "merge_pr",
           "guestZeroFailing": true,
@@ -221,7 +269,10 @@
             "labels": [
               "ai_validating"
             ],
-            "checks": "red"
+            "checks": "red",
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "fail_validation",
           "limit": 10,
@@ -239,7 +290,8 @@
               "ai_validating",
               "validation_failed",
               "agent:rework",
-              "chore:pin"
+              "chore:pin",
+              "in_merge_train"
             ],
             "prMachineAuthor": true,
             "notMergeState": [
@@ -263,7 +315,8 @@
             ],
             "notLabels": [
               "agent:rework",
-              "ai_validating"
+              "ai_validating",
+              "in_merge_train"
             ],
             "checks": [
               "red"
@@ -286,7 +339,10 @@
             "notMergeState": [
               "BEHIND"
             ],
-            "draft": false
+            "draft": false,
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "sweep_stale_validation",
           "staleMinutes": 15,
@@ -300,6 +356,9 @@
             "type": "pr",
             "labels": [
               "ai_reviewing"
+            ],
+            "notLabels": [
+              "in_merge_train"
             ]
           },
           "localAction": "sweep_stale_reviewing",
@@ -307,6 +366,34 @@
           "staleMinutes": 30,
           "limit": 5,
           "id": "sweep-stale-reviewing"
+        },
+        {
+          "description": "Merge-train assembly (gh-1632, L3 — directly before validate-armed, so the train is cut before the merge window arms the oldest solo PR): with ≥ 2 eligible pr_approved PRs waiting (tier-aware: priority_blocker first, FIFO within a tier), cut ai/train-<firstPr>-<shortSha> from the base head and fold the members OLDEST → NEWEST via the GitHub merges API. Clean fold → member labeled in_merge_train (its pr_approved STAYS — sticky); textual conflict (409) → SKIP that member (never auto-resolved, never stripped — it stays in the approved queue for the next cycle). The machine-authored train PR opens with labels pr_approved + ai_pr_reviewed + merge_train, body Closes #issue lines + the signed manifest marker <!-- dmtools-merge-train: {...} -->; it then takes the normal ai_validating turn through validate-armed (its pr_approved carries it into the existing lanes unchanged). Case A (≤ 1 eligible PR & slot free) is the zero-train fast path — this rule no-ops on fewer-than-two. An OPEN train PR (max 1 per base branch) or a matching tuple-cooldown marker (🚂 train-cooldown on the oldest member, jobParams.mergeTrainCooldownMinutes default 360) skips assembly. Assembly refuses in-flight ai_validating PRs (they are excluded from the candidate set) — a member can never hold the validation mutex while joining. Zero member-branch mutation: all folds happen on ai/train-* only. Pure localAction — no workflow dispatch, no merge-slot spend. limit 20 so the whole queue is visible to the assembly decision.",
+          "source": "github",
+          "query": {
+            "type": "pr",
+            "labels": [
+              "pr_approved"
+            ],
+            "notLabels": [
+              "ai_validating",
+              "validation_failed",
+              "rework-loop-escalated",
+              "in_merge_train",
+              "merge_train",
+              "chore:pin",
+              "blocked",
+              "agent:skip"
+            ],
+            "notMergeState": [
+              "BEHIND",
+              "DIRTY"
+            ],
+            "draft": false
+          },
+          "localAction": "assemble_merge_train",
+          "limit": 20,
+          "id": "assemble-merge-train"
         },
         {
           "description": "Post-approval merge window — OWNER FIFO RULE (2026-09-22): lead the OLDEST approved PR all the way to merge; never validate other approved PRs meanwhile (the merge moves the base — they would re-validate anyway). Advance to the next approved ONLY when the oldest is DIRTY (conflict-rework owns it) or its validation went RED (rework leg fixes it) — both free this slot while the oldest repairs. BEHIND/DIRTY excluded here: silent-update refreshes BEHIND heads first; conflicted heads can never reach CLEAN. Mutex ai_validating = one validation at a time; the action re-verifies that mutex at ARM time on a LIVE list (owner directive 2026-10-04, live fa 12:0x: #1194 + #1215 both armed after a manual strip — the query-time scan read the stale cached list). RED YIELDS THE SLOT (owner directive 2026-10-04): a candidate whose CURRENT head SHA already went red redHeadCap (default 3) times — counted from the 🔴 markers on its fail reports — is SKIPPED until a NEW head lands; jobParams.redHeadSkip=false disables. validation_failed excluded (owner 2026-09-27, live: fa#923 — a GUEST PR whose head went red cycles arm→CI red→silent-update→re-arm forever, holding this limit-1 slot hostage; the silent-update action labels such guests validation_failed and they stay parked until the head changes (the gh-994 head-change reset removes the label on ANY new head)). PRIORITY TIERS (owner directive 2026-10-08, amends the 2026-09-22 FIFO rule): the approved queue is FIFO WITHIN a tier — priority_blocker PREEMPTS (a younger blocker takes this arm slot and the ai_validating mutex ahead of older mediums; the limit-1 pick is tier-aware in queryPrs and logs a 🥇 line per preemption), priority_low SINKS below all mediums, and a PR with NO priority label is medium (the priority_medium label is NOT required to exist). The label carrier is the PR itself OR its linked issue — either counts (issue labels resolved via github_get_issue, per-tick cached). Label NAMES are configurable per project via .dmtools/config.js smPriorityLabels (defaults blocker/medium/low = priority_blocker/priority_medium/priority_low; absent mapping entries degrade to the defaults). gh-837 PARALLEL VALIDATIONS (merge-cadence goal; option chosen over merge-train and validation wall-time cut): jobParams.validationConcurrency (default 1 = today's strictly serial behavior) relaxes this mutex to admit up to N CONCURRENT approved-arm validations when the approved queue depth is at/above jobParams.validationConcurrencyQueueWatermark (default 3) — the SM patches query.mutexMax on this rule (and the revalidate-armed/-green twins) per tick, githubSource defers new arms only once OTHER holders reach the cap, and the validate_pr action-time re-check counts against the same number. Runner cost is hard-capped at N x validationMinutesEstimate (default 35) and reported per tick (AC2). A red validation still parks exactly one head — fail-validation is per-PR, the parallel arms share no state (AC3, #832 semantics preserved). The dev lane (mutexAmong [pr_approved]) is untouched: only approved arms widen. The arm limit also rises to the cap (limit N) so every free slot fills in ONE tick — with a limit-1 arm the second validation dispatches a tick behind the first, concludes after the first merge, and its run is wasted (BEHIND); simultaneous arms conclude together and the mergeBot's one-run batch (it merges EVERY green + CLEAN approved head per run) lands them in a single window (L2 replay, test_mergeCadence: serial ~50 min/merge -> parallel-2 ~25 min/merge at queue depth 6, sustained <=30 target met; the owner's 1/hour floor holds even at N=2 with one lost batch). gh-842 LATCH-SKIP VOID (the unarmed twin of the #1457 ghost shape: pr_approved + ai_validated + green dispatched run + green rollup, but zombie in_progress check-runs hold mergeState BLOCKED — arming WITHOUT a dispatch would deadlock forever since merge-validated needs CLEAN and no run is ever ordered to override the ghosts): when the head carries check-run zombies (js/common/checkRunZombies.js), validate_pr voids the latch-skip and dispatches a real validation instead. gh-990 SKIP-AND-CONTINUE (2nd live instance dart #424/#419, 2026-10-17): a PR carrying rework-loop-escalated (the gh-957 no-op loop guard human-handoff) is EXCLUDED from this FIFO via notLabels — a human owns that PR, so arming it would hold the ai_validating mutex hostage while every approved PR behind it logs FIFO-queued and the merge slot never arms (queue-wide stall until a human cleared the label). The PR re-enters this queue the tick a human clears the label, as soon as the standard guards admit it (a new head or a clean census). The gh-990 guard refinement suppresses the escalation itself in the nothing-to-rework state (0 unresolved threads AND no red validation), so a labeled PR is by definition a genuine human handoff.",
@@ -319,7 +406,8 @@
             "notLabels": [
               "ai_validating",
               "validation_failed",
-              "rework-loop-escalated"
+              "rework-loop-escalated",
+              "in_merge_train"
             ],
             "notMergeState": [
               "BEHIND",
@@ -368,6 +456,9 @@
             "notLatestVerdict": [
               "REQUEST_CHANGES",
               "BLOCK"
+            ],
+            "notLabels": [
+              "in_merge_train"
             ]
           },
           "localAction": "validate_pr",
@@ -400,6 +491,9 @@
             "notLatestVerdict": [
               "REQUEST_CHANGES",
               "BLOCK"
+            ],
+            "notLabels": [
+              "in_merge_train"
             ]
           },
           "localAction": "validate_pr",
@@ -419,7 +513,8 @@
             "notLabels": [
               "ai_validating",
               "pr_approved",
-              "chore:pin"
+              "chore:pin",
+              "in_merge_train"
             ],
             "notMergeState": "BEHIND",
             "draft": false
@@ -440,7 +535,8 @@
               "ai_validating",
               "pr_approved",
               "chore:pin",
-              "validation_failed"
+              "validation_failed",
+              "in_merge_train"
             ],
             "notMergeState": [
               "BEHIND",
@@ -469,7 +565,8 @@
               "ai_validating"
             ],
             "notLabels": [
-              "pr_approved"
+              "pr_approved",
+              "in_merge_train"
             ],
             "checks": "green"
           },
@@ -488,7 +585,8 @@
               "po_accept"
             ],
             "notLabels": [
-              "agent:rework"
+              "agent:rework",
+              "in_merge_train"
             ],
             "notMachine": true,
             "crossRepo": true,
@@ -509,7 +607,8 @@
               "autopilot"
             ],
             "notLabels": [
-              "agent:skip",
+              "in_merge_train",
+        "agent:skip",
               "blocked"
             ],
             "sameRepo": true
@@ -525,7 +624,10 @@
             "mergeState": [
               "DIRTY"
             ],
-            "draft": false
+            "draft": false,
+            "notLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "conflict_rework",
           "limit": 5,
@@ -540,7 +642,8 @@
               "agent:rework"
             ],
             "notPrLabels": [
-              "agent:rework"
+              "agent:rework",
+              "in_merge_train"
             ],
             "prMachineAuthor": true
           },
@@ -556,12 +659,33 @@
           "workflowRef": "{branch}"
         },
         {
+          "description": "Merge-train stuck dissolution (gh-1632, safety escape hatch — L4, after the rework lanes had their chance): ONLY a train PR (merge_train) that went validation_failed AND carries rework-loop-escalated (the gh-957 no-op loop guard — the machine's own escalation after repeated empty combined-rework laps on the same head) is dissolved: the train PR closes, in_merge_train is stripped from EVERY member (pr_approved KEPT — sticky), a tuple cooldown marker (🚂 train-cooldown <members> at <iso>) lands on the oldest member so the identical member set does not immediately re-train (jobParams.mergeTrainCooldownMinutes, default 360), the ai/train-* branch is deleted, and the members fall back to the solo FIFO queue (validate-armed arms them one-by-one again). Before this rule matches, the combined rework loop owns the red train (agent:rework is PR-anchored on the train PR — the member Closes lines in the body never arm a frozen member's issue). notLabels ai_validating: an armed train is still validating, never dissolving. limit 1: one train per base branch by construction.",
+          "source": "github",
+          "query": {
+            "type": "pr",
+            "labels": [
+              "merge_train",
+              "validation_failed",
+              "rework-loop-escalated"
+            ],
+            "notLabels": [
+              "ai_validating"
+            ]
+          },
+          "localAction": "dissolve_stuck_train",
+          "limit": 1,
+          "id": "dissolve-stuck-train"
+        },
+        {
           "description": "Manual rework request: agent:rework label on the PR itself -> rework on demand, ANY author (owner override: a manual label by a write/admin actor fires even on guest PRs). PR-anchored (gh-683 bug E, live fa #1194 2026-10-04: the {issueNumber} body-scrape resolved a stale bare '#327' mention — a wrong-but-EXISTING issue, so the #544 existence guard passed it — while the real linked issue was gh-1044; the factory guard rejected the anchor, run=false, 75s no-op, and the failed consume (bug D) re-fanned it every tick). The label is ON the PR and the rework runs on the PR head, so anchor on inputs.pr directly (the same PR-anchored shape as review-on-label / review-external-once / review-machine-unlinked): preCliReworkSetup's #544 path runs the leg on pr-<N> with no ticket lookup, no scrape, no anchor to mis-resolve. The PR label is consumed on dispatch so the next tick does not re-fire. gh-715: the engine's cross-anchor guard (smAgent triggerWorkflow) also consumes the label when the dispatch is SUPPRESSED because a leg for the same issue/PR is already in flight under the other anchor (e.g. an issue-anchored rework run while this PR-anchored rule matched) — the active run fulfills the request, and consuming prevents a duplicate leg on the next quiet tick; rework-unresolved-threads re-arms the PR if the threads stay unresolved, so the recovery path is intact. workflowRef={branch}: the leg runs on the PR head.",
           "source": "github",
           "query": {
             "type": "pr",
             "labels": [
               "agent:rework"
+            ],
+            "notLabels": [
+              "in_merge_train"
             ]
           },
           "workflowFile": "ai-teammate.yml",
@@ -585,7 +709,8 @@
           "query": {
             "type": "pr",
             "notLabels": [
-              "agent:rework"
+              "agent:rework",
+              "in_merge_train"
             ],
             "threadsResolved": false,
             "prMachineAuthor": true
@@ -614,6 +739,9 @@
               "status:Blocked",
               "status:In Review",
               "In Review"
+            ],
+            "notPrLabels": [
+              "in_merge_train"
             ]
           },
           "consumeLabels": [
@@ -639,7 +767,10 @@
             ],
             "prState": "OPEN",
             "prChecks": "green",
-            "prMachineAuthor": true
+            "prMachineAuthor": true,
+            "notPrLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "mark_developed"
         },
@@ -658,7 +789,8 @@
             "notPrLabels": [
               "ai_pr_reviewed",
               "pr_approved",
-              "ai_reviewing"
+              "ai_reviewing",
+              "in_merge_train"
             ],
             "prLabels": [
               "ai_validated"
@@ -684,7 +816,8 @@
               "ai_pr_reviewed",
               "agent:review",
               "pr_approved",
-              "ai_reviewing"
+              "ai_reviewing",
+              "in_merge_train"
             ],
             "trackedChecks": "green",
             "draft": false,
@@ -713,7 +846,8 @@
               "pr_approved",
               "agent:review",
               "ai_validating",
-              "ai_reviewing"
+              "ai_reviewing",
+              "in_merge_train"
             ],
             "checks": [
               "green",
@@ -743,7 +877,8 @@
               "agent:review",
               "agent:rework",
               "ai_validating",
-              "pr_approved"
+              "pr_approved",
+              "in_merge_train"
             ],
             "trackedChecks": "green",
             "draft": false,
@@ -765,7 +900,8 @@
             "notLabels": [
               "agent:review",
               "ai_validating",
-              "pr_approved"
+              "pr_approved",
+              "in_merge_train"
             ],
             "trackedChecks": "green",
             "draft": false,
@@ -789,7 +925,8 @@
             "notLabels": [
               "agent:review",
               "ai_validating",
-              "pr_approved"
+              "pr_approved",
+              "in_merge_train"
             ],
             "checks": "none",
             "draft": false,
@@ -813,7 +950,8 @@
               "agent:rework",
               "agent:review",
               "ai_validating",
-              "validation_failed"
+              "validation_failed",
+              "in_merge_train"
             ],
             "prMachineAuthor": true,
             "threadsResolved": false,
@@ -832,7 +970,8 @@
               "agent:review"
             ],
             "notLabels": [
-              "ai_reviewing"
+              "ai_reviewing",
+              "in_merge_train"
             ]
           },
           "workflowFile": "ai-teammate.yml",
@@ -865,7 +1004,8 @@
             "notPrLabels": [
               "agent:review",
               "pr_approved",
-              "ai_reviewing"
+              "ai_reviewing",
+              "in_merge_train"
             ],
             "prState": "OPEN",
             "draft": false
@@ -889,7 +1029,10 @@
             "labels": [
               "ai_developed"
             ],
-            "prState": "MERGED"
+            "prState": "MERGED",
+            "notPrLabels": [
+              "in_merge_train"
+            ]
           },
           "localAction": "close_issue",
           "limit": 5,
@@ -902,6 +1045,9 @@
             "type": "issue",
             "labels": [
               "ai_planned"
+            ],
+            "notPrLabels": [
+              "in_merge_train"
             ]
           },
           "localAction": "advance_plan",

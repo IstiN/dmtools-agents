@@ -248,6 +248,21 @@ var REAL_COMMON_MODULES = {
     // poll scans) — pure module; suites shim the collaborators and
     // resolve this one for real.
     probeCache: 'js/common/probeCache.js',
+    // gh-1632 owner review finding 6: the merge-train settlement split —
+    // mergeTrain re-exports it, so suites shimming mergeTrain resolve the
+    // sibling for real (pure chain: naming/guestTransplant/checkRunStamp/mcpParse).
+    mergeTrainSetlement: 'js/sm/mergeTrainSetlement.js',
+    mergeTrainNaming: 'js/sm/mergeTrainNaming.js',
+    mergeTrain: 'js/sm/mergeTrain.js',
+    // post-merge (gh-1632): guestTransplant + its trustedActors sibling are
+    // pure (machineAuthor/reviewVerdicts chain) — the settlement split needs
+    // them resolvable from the empty fallback map.
+    guestTransplant: 'js/common/guestTransplant.js',
+    trustedActors: 'js/common/trustedActors.js',
+    // checkRunStamp (shellQuote source) — pure; its one require is token_usage.
+    checkRunStamp: 'js/common/checkRunStamp.js',
+    mcpParse: 'js/common/mcpParse.js',
+    token_usage: 'js/factory/token_usage.js',
     // gh-1471: the reviewer-pool execution chain (pure end-to-end) — the
     // post action and the pre-cli dispatcher require it; suites shim the
     // collaborators and resolve these for real.

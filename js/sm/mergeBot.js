@@ -68,6 +68,10 @@ var mergeVerdictGate = require('../common/mergeVerdictGate.js');
 // dmtools:merge-note residue marker posted after a squash-merge the
 // backstop counted anything on (pure-clean merges stay silent).
 var mergeNote = require('../common/mergeNote.js');
+// gh-1632 owner review finding 4: the event-driven merge path settles a
+// merged TRAIN PR (members close, never re-queue solo) — smAgent's
+// handleMergePrAction stays the idempotent fallback.
+var mergeTrainActionsModule = require('./mergeTrainActions.js');
 
 // Thin wrapper keeps every call site unchanged.
 function parseMcp(raw) { return mcpParse.parseMcp(raw); }
@@ -668,6 +672,8 @@ function mergedExit(run, pr, gate, verdictGate, mergedLine) {
         verdict: verdictGate && verdictGate.verdict
     });
     run.say(mergedLine);
+    // gh-1632 owner review finding 4: a squash-merged TRAIN PR settles its members here.
+    mergeTrainActionsModule.settleMergedTrainForMergeBot(run, pr);
     return 1;
 }
 
@@ -910,8 +916,8 @@ function skipFifoEntry(run, pr, labels, headSha) {
     if (!isLiveOpenPr(pr)) return true;
     if (pr.draft) return true;
     if (!headSha) return true;
-    if (hasLabel(labels, 'blocked')) {
-        run.say('⏭️ pr-' + pr.number + ' skipped: blocked');
+    if (hasLabel(labels, 'blocked') || hasLabel(labels, 'in_merge_train')) {
+        run.say('⏭️ pr-' + pr.number + ' skipped: ' + (hasLabel(labels, 'in_merge_train') ? 'frozen in a merge train (in_merge_train, gh-1632)' : 'blocked')); // gh-1632: frozen member = idle while the train PR validates; settlement closes it, never a solo merge
         run.skippedHeads++;
         run.deadHeadPassed = true;
         return true;

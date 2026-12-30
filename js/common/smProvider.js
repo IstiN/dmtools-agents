@@ -660,6 +660,19 @@ function _ghListMachineIssues(owner, repo, full, machineLabels, agentHandle, lim
     return out.slice(0, limit || 50);
 }
 
+// gh-1632 owner review: ONE merge-train-carrier predicate (an `ai/train-*`
+// head or the merge_train label) — findPr pairing + _prIssueNumber anchoring skip it.
+function ghPrIsMergeTrainCarrier(p) {
+    return !!p && (ghPrLabelNames(p).indexOf('merge_train') !== -1 ||
+        String((p.head && p.head.ref) || p.headRefName || '').indexOf('ai/train-') === 0);
+}
+
+function ghPrLabelNames(p) {
+    return ((p && p.labels) || []).map(function (l) {
+        return (l && l.name) || l;
+    });
+}
+
 function _prHeadLabel(p) {
     return (p.head && p.head.label);
 }
@@ -675,7 +688,10 @@ function _ghFindOpenPr(owner, repo, issueNumber, headFilter, branch) {
     });
     var bodyRe = new RegExp('(^|[^0-9])#' + issueNumber + '([^0-9]|$)');
     if (!open.length) {
-        open = list.filter(function (p) { return _prBodyRefsIssue(p, bodyRe); });
+        // gh-1632 owner review: the train PR's Closes #N lines must never pair it to a member issue.
+        open = list.filter(function (p) {
+            return _prBodyRefsIssue(p, bodyRe) && !ghPrIsMergeTrainCarrier(p);
+        });
     }
     if (!open.length) return null;
     return { number: open[0].number, state: 'OPEN',
@@ -1628,6 +1644,8 @@ if (typeof module !== 'undefined' && module.exports) {
         // gh-1636 rework: ONE author resolver shared with githubSource.js
         // (the PR-list pick was a drifting copy of _ghPrAuthor — deleted).
         ghPrAuthor: _ghPrAuthor,
+        ghPrIsMergeTrainCarrier: ghPrIsMergeTrainCarrier, // gh-1632 owner review (shared with githubSource)
+        ghPrLabelNames: ghPrLabelNames,
         // gh-1249: shared GraphQL reviewThreads envelope nav (smAgent delegates).
         reviewThreadNodesOf: reviewThreadNodesOf,
         _cache: _cache
