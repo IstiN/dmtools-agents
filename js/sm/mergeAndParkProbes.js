@@ -9,6 +9,7 @@ var guestValidationPathModule = require('../common/guestValidationPath.js');
 var invisibleRequiredModule = require('../common/invisibleRequiredChecks.js');
 var labelListModule = require('../common/labelList.js');
 var machineAuthorModule = require('../common/machineAuthor.js');
+var trustedActorsModule = require('../common/trustedActors.js');
 var smProviderModule = require('../common/smProvider.js');
 var validationLivenessModule = require('../common/validationLiveness.js');
 var workflowRunsModule = require('../common/workflowRuns.js');
@@ -73,6 +74,18 @@ function guestZeroFailingMergeGate(deps, repoInfo, rule, ticket, key, effectiveC
   var gMachineAuthor = machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig);
   if (!guestValidationPathModule.isManualArm(gArm, gMachineAuthor)) {
     deps.log('  ⏭️  ' + key + ' guest zero-failing gate: ai_validating was added by `' + gArm.login + '` (a machine identity) — the machine arms ride the normal CI path');
+    return false;
+  }
+  // gh-1636: the manual arm is a HUMAN voucher only from a CONFIGURED
+  // trustedActors whitelist (CONFIGURED-ONLY resolution: an unconfigured
+  // deployment keeps the legacy any-write-capable-human behavior; any
+  // configured knob — even a fail-closed [] — is enforced strictly).
+  var gTrusted = trustedActorsModule.resolveConfiguredTrustedActors({
+    jobParams: deps.jobParams, config: effectiveConfig, owner: repoInfo.owner,
+    error: function (msg) { deps.warn('  ⚠️  ' + msg); }
+  });
+  if (gTrusted && !trustedActorsModule.isTrustedHumanActor(gArm.login, gTrusted, gMachineAuthor)) {
+    deps.log('  ⏭️  ' + key + ' guest zero-failing gate: manual arm by `' + gArm.login + '` refused — not on the configured trustedActors whitelist (gh-1636, fail closed)');
     return false;
   }
   deps.log('  🤝 ' + key + ' external validation arm — ai_validating added by `' + gArm.login + '` at ' + (gArm.createdAt || 'unknown time') + ', head carries ' + gTally.real + ' real check(s), none red, none in flight' + ' (gh-113: the stub-only rollup never reads green — the manual arm is the verdict)');

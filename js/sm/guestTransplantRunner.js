@@ -4,6 +4,7 @@
 'use strict';
 
 var guestTransplantModule = require('../common/guestTransplant.js');
+var trustedActorsModule = require('../common/trustedActors.js');
 function cliText(res) {
   return String(res && (res.output || res.stdout) || res || '');
 }
@@ -43,12 +44,21 @@ function guestMarker(deps, repoInfo, prNumber, machineLogins) {
     return null;
   }
 }
-function guestArmEvent(deps, repoInfo, prNumber, label) {
+// The arm-event probe. gh-1636: `labels` may carry the trigger ALIASES
+// (po_accept + autopilot) — a single label keeps the legacy single-label
+// parse byte-for-byte; a multi-label probe replays the labeled/unlabeled
+// timeline (the newest arm across ALL aliases wins, an unlabeled-last
+// sequence reads not armed).
+function guestArmEvent(deps, repoInfo, prNumber, labels) {
   try {
     var res = deps.exec({
       command: guestTransplantModule.buildListLabelEventsCommand(repoInfo.owner, repoInfo.repo, prNumber)
     });
-    return guestTransplantModule.parseLabelEvents(cliText(res), label);
+    var list = Array.isArray(labels) && labels.length ? labels : [labels];
+    if (list.length === 1) {
+      return guestTransplantModule.parseLabelEvents(cliText(res), list[0]);
+    }
+    return trustedActorsModule.latestLabelArmEvent(cliText(res), list);
   } catch (e) {
     deps.warn('  ⚠️  arm-event probe failed (fail closed): ' + (e.message || e));
     return null;
@@ -341,7 +351,7 @@ function buildTransplantSourceInput(prNumber, ticket) {
 function firstMachineLogin(machineLogins) {
   return Array.isArray(machineLogins) && machineLogins.length ? machineLogins[0] : null;
 }
-function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins) {
+function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins, trustedActors) {
   var prNumber = ticket.prNumber;
   var branch = guestTransplantModule.transplantBranchName(cfg.branchPrefix, prNumber);
   var marker = guestMarker(deps, repoInfo, prNumber, machineLogins);
@@ -356,8 +366,10 @@ function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins) {
     },
     source: buildTransplantSourceInput(prNumber, ticket),
     headSha: headSha,
-    armEvent: guestArmEvent(deps, repoInfo, prNumber, cfg.label),
+    armEvent: guestArmEvent(deps, repoInfo, prNumber, cfg.labels || cfg.label),
     machineLogins: machineLogins,
+    // gh-1636: the resolved trustedActors whitelist (absent = legacy).
+    trustedActors: Array.isArray(trustedActors) ? trustedActors : undefined,
     actorLogin: actorLogin,
     marker: marker,
     branchExists: guestBranchExists(deps, repoInfo, branch),

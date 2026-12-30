@@ -150,6 +150,9 @@ function isMachineLogin(login, machineAuthor) {
 var RELEASE_BUMP_BRANCH_RE = /^chore\/release-v/;
 var RELEASE_BUMP_TITLE_RE = /^chore\(release\):/;
 
+// gh-1636: the same-repo autopilot label — the enrollment control surface.
+var AUTOPILOT_LABEL = 'autopilot';
+
 // Carrier-field reader: the SM item shape carries author/branch/title
 // either flat on the item or on the linked pr payload (both appear in the
 // wild — issue-carrier items are flat, prStatus payloads nest under pr).
@@ -172,16 +175,54 @@ function isMachineReleaseBump(item, owner) {
         RELEASE_BUMP_TITLE_RE.test(itemField(item, 'title'));
 }
 
+// gh-1636: the same-repo `autopilot` enrollment. An enrolled PR (the
+// `autopilot` label + a machineAuthor ASSIGNEE — both fields already on
+// the PR-list payload, zero extra probes) flows through the
+// `prMachineAuthor` rules: the machine legs (review → rework → validate
+// → merge) drive the PR in-place on its own number/branch. The label is
+// the off switch — removal flips this false on the next query. A PR
+// that carries the label but has NO readable assignees payload fails
+// CLOSED (not managed): a payload that cannot attribute the assignment
+// never reads as a machine enrollment. Verification of WHO armed the
+// enrollment is the enroll action's job (the trusted-actor timeline
+// event + the machine-authored marker) — this predicate is the cheap
+// query-time recognition, not the audit.
+function autopilotAssignees(item) {
+    var a = (item && item.assignees && item.assignees.length) ? item.assignees
+        : (item && item.pr && item.pr.assignees && item.pr.assignees.length) ? item.pr.assignees : [];
+    return Array.isArray(a) ? a : [];
+}
+
+function autopilotLabels(item) {
+    var l = (item && item.labels && item.labels.length) ? item.labels
+        : (item && item.pr && item.pr.labels && item.pr.labels.length) ? item.pr.labels : [];
+    return Array.isArray(l) ? l : [];
+}
+
+function isAutopilotManaged(item, machineAuthor) {
+    if (!machineAuthor) return false;
+    if (autopilotLabels(item).indexOf(AUTOPILOT_LABEL) === -1) return false;
+    var assignees = autopilotAssignees(item);
+    if (!assignees.length) return false;
+    for (var i = 0; i < assignees.length; i++) {
+        var login = assignees[i] && typeof assignees[i] === 'object'
+            ? assignees[i].login : assignees[i];
+        if (isMachineLogin(login, machineAuthor)) return true;
+    }
+    return false;
+}
+
 /**
  * The single machine-authorship predicate for every author-keyed guard
  * (`prMachineAuthor` positive gate, `notMachine` negative filter, the
  * rework re-arms): the deployment's machine logins (the knob is a
  * comma-separated LIST since gh-728 — trim + case-SENSITIVE exact match
  * per entry; PR authors arrive canonicalized from the API) OR a
- * release-bump PR authored by the repo owner (see isMachineReleaseBump).
- * Everything else — including an owner-authored PR with a non-bump
- * shape — is NOT machine. Unconfigured (null/empty knob) → only the
- * release-bump carve-out can match.
+ * release-bump PR authored by the repo owner (see isMachineReleaseBump)
+ * OR — gh-1636 — a same-repo PR enrolled via the `autopilot` label (see
+ * isAutopilotManaged). Everything else — including an owner-authored PR
+ * with a non-bump shape — is NOT machine. Unconfigured (null/empty
+ * knob) → only the release-bump carve-out can match.
  */
 function isMachineAuthored(item, machineAuthor, owner) {
     var author = itemAuthor(item);
@@ -198,6 +239,7 @@ function isMachineAuthored(item, machineAuthor, owner) {
             }
         }
     }
+    if (isAutopilotManaged(item, machineAuthor)) return true;
     return isMachineReleaseBump(item, owner);
 }
 
@@ -231,6 +273,8 @@ module.exports = {
     isMachineLogin: isMachineLogin,
     isMachineReleaseBump: isMachineReleaseBump,
     isMachineAuthored: isMachineAuthored,
+    isAutopilotManaged: isAutopilotManaged,
+    AUTOPILOT_LABEL: AUTOPILOT_LABEL,
     stripBotSuffix: stripBotSuffix,
     loginMatchesList: loginMatchesList,
     commentAuthorLogin: commentAuthorLogin,

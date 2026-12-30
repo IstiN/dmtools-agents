@@ -1116,6 +1116,15 @@ function _prItemFromPr(p, repoInfo, branchPrefix) {
         draft: !!p.draft,
         branch: _prListBranch(p),
         headRepo: smProviderModule.ghPrHeadRepoFull(p),
+        // gh-1636: assignee logins (REST /pulls assignees) — the cheap
+        // query-time carrier the autopilot enrollment recognition reads
+        // (label + machine assignee, machineAuthor.isAutopilotManaged).
+        // Empty when the payload omits the field — recognition fails
+        // closed (a payload that cannot attribute the assignment never
+        // reads as machine-managed).
+        assignees: (Array.isArray(p.assignees) ? p.assignees : []).map(function (a) {
+            return (a && a.login) ? a.login : a;
+        }),
         // gh-1070: the maintainer-edits probe ("Allow edits from maintainers")
         // for the fork-aware silent update — resolved by the ONE shared
         // smProvider resolver (gh-1059) so the PR-list and prStatus payload

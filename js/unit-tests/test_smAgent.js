@@ -170,6 +170,10 @@ var SM_EXTRACTED_FILES = [
     'validationCheckSync.js',
     'branchRefresh.js',
     'guestTransplantRunner.js',
+    // gh-1636: the autopilot enroll transport — loaded BEFORE
+    // prLifecycleActions so its hoisted sibling require resolves in the
+    // sandbox require map.
+    'autopilotRunner.js',
     'localAndStateRunner.js',
     'prLifecycleActions.js',
     'prVerdictAndSweepActions.js',
@@ -663,8 +667,11 @@ function makeSmAgent(opts) {
                 '../../common/smAsync.js': smAsyncForSource,
                 '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
                 '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                    './machineAuthor.js': machineAuthorModule
-                }), {})
+                    './machineAuthor.js': machineAuthorModule,
+                    './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                        './machineAuthor.js': machineAuthorModule
+                    }), {})
+                }))
             }),
             smMocks
         );
@@ -692,7 +699,24 @@ function makeSmAgent(opts) {
             // gh-1140: the guest-transplant decision core (loaded once for
             // every smAgent require map in this file).
             './common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                './machineAuthor.js': machineAuthorModule,
+                // gh-1636: the trusted-actor whitelist gates the arm.
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': machineAuthorModule
+                }), {})
+            }), {}),
+            // gh-1636: the trusted-actor whitelist (autopilot/po_accept arms,
+            // the workflow assigned-gate decision — shared by the extracted
+            // sm modules through the same map).
+            './common/trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
                 './machineAuthor.js': machineAuthorModule
+            }), {}),
+            // gh-1636: the autopilot enrollment decision core.
+            './common/autopilot.js': loadModule('js/common/autopilot.js', makeRequire({
+                './machineAuthor.js': machineAuthorModule,
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': machineAuthorModule
+                }), {})
             }), {}),
             './common/reviewVerdicts.js': loadModule('js/common/reviewVerdicts.js', makeRequire({ './machineAuthor.js': machineAuthorReal() }), {}),
             './common/reworkLatch.js': loadModule('js/common/reworkLatch.js', makeRequire({ './legRunVocab.js': legRunVocabReal() }), {}),

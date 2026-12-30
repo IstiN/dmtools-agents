@@ -174,7 +174,44 @@ jobs:
           ASSIGNEES: ${{ join(github.event.issue.assignees.*.login, ' ') }}
           LABELS: ${{ join(github.event.issue.labels.*.name, ' ') }}
           INPUT_LEG: ${{ github.event.inputs.leg }}
+          # gh-1636 (AC5): the trusted-actor assigned-gate inputs — the
+          # actor who PERFORMED the assignment must be on the deployment's
+          # TRUSTED_ACTORS whitelist (repo/org vars FACTORY_TRUSTED_ACTORS
+          # / DMTOOLS_TRUSTED_ACTORS, CSV or JSON array) or a machine
+          # identity; both unset → the gate degrades to [repoOwner] (the
+          # trustedActors.js default). The strict pure decision lives in
+          # js/common/trustedActors.js (decideTrustedActorGate) — this
+          # bash gate is the same contract, transport-spelled.
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          EVENT_NAME_G: ${{ github.event_name }}
+          ACTION_G: ${{ github.event.action }}
+          TRUSTED_ACTORS: ${{ vars.DMTOOLS_TRUSTED_ACTORS || vars.FACTORY_TRUSTED_ACTORS || '' }}
+          MACHINE_IDENTITIES: ${{ vars.FACTORY_MACHINE_AUTHOR || '' }}
+          AGENT_HANDLE_GATE: ai-teammate
         run: |
+          # gh-1636 (AC5): the untrusted-actor gate runs FIRST — an
+          # untrusted assignment is ignored BEFORE any leg (and therefore
+          # any secret) is exposed. Membership is checked against
+          # TRUSTED_ACTORS ∪ machine identities (CSV or JSON-array knob;
+          # both sides normalized: trimmed, leading @ stripped, lowercased,
+          # one [bot] suffix bracket pair stripped so App identities match
+          # their bare knob entries).
+          normalize_actors() {
+            printf '%s\n' "$@" | tr ',' '\n' | tr -d '[]"@' | sed 's/^[[:space:]]*//;s/[[:space:]]*$//' | grep -v '^$' | tr 'A-Z' 'a-z'
+          }
+          if [ "$EVENT_NAME_G" = "issues" ] && [ "$ACTION_G" = "assigned" ] && echo "$ASSIGNEES" | grep -qw "$AGENT_HANDLE_GATE"; then
+            actor="$(printf '%s' "$ACTOR" | tr -d '[]"@' | tr 'A-Z' 'a-z')"
+            trusted_list="$TRUSTED_ACTORS"
+            if [ -z "$trusted_list" ]; then
+              trusted_list="$OWNER"
+            fi
+            if [ -z "$actor" ] || ! normalize_actors "$trusted_list" "$MACHINE_IDENTITIES" "$AGENT_HANDLE_GATE" | grep -qxF -- "$actor"; then
+              echo "::notice::untrusted actor ${ACTOR:-<none>} — ignored (gh-1636 TRUSTED_ACTORS gate)"
+              echo "run=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           if [ -n "$INPUT_LEG" ]; then
             LABELS="$(gh issue view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json labels -q '[.labels[].name] | join(" ")')"
             ASSIGNEES="$(gh issue view "$NUMBER" --repo "$GITHUB_REPOSITORY" --json assignees -q '[.assignees[].login] | join(" ")')"

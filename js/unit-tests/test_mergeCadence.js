@@ -58,7 +58,10 @@ suite('gh-837 merge cadence simulation (AC1)', function () {
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
             }), {})
         }), {
             github_list_prs: function () { return openPrs(); }

@@ -80,7 +80,10 @@ suite('sm gitlab source', function () {
             './common/smProvider.js': providerMod
         }), tools);
         var guestTransplantMod = loadModule('js/common/guestTransplant.js', makeRequire({
-            './machineAuthor.js': machineAuthorMod
+            './machineAuthor.js': machineAuthorMod,
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                './machineAuthor.js': machineAuthorMod
+            }), {})
         }), {});
         var source = loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/smProvider.js': providerMod,
