@@ -178,12 +178,23 @@ jobs:
           SELF_ID: ${{ github.run_id }}
           SELF_RUN_NUMBER: ${{ github.run_number }}
           WORKFLOW_FILE: ai-teammate.yml
+          # gh-1636 (AC5): the trusted-actor gate inputs — the actor who
+          # PERFORMED the assignment and the deployment's whitelist knobs
+          # (repo/org vars; CSV or JSON array). MACHINE_IDENTITIES carries
+          # the machineAuthor allowlist spelling (FACTORY_MACHINE_AUTHOR);
+          # both unset → the gate degrades to [repoOwner] (decideTrustedActorGate).
+          ACTOR: ${{ github.actor }}
+          OWNER: ${{ github.repository_owner }}
+          TRUSTED_ACTORS: ${{ vars.DMTOOLS_TRUSTED_ACTORS || vars.FACTORY_TRUSTED_ACTORS || '' }}
+          MACHINE_IDENTITIES: ${{ vars.FACTORY_MACHINE_AUTHOR || '' }}
           # GITHUB_OUTPUT is provided by the runner — do NOT set it here.
         run: |
           node <<'DEDUP_PROBE_EOF'
           const { execFileSync } = require('child_process');
           const fs = require('fs');
           const dedup = require('./js/common/teammateEventDedup.js');
+          // gh-1636: the trusted-actor assigned-gate decision (pure).
+          const trustedActors = require('./js/common/trustedActors.js');
 
           const env = process.env;
           // gh-1065 rework (review thread): label/login names may contain
@@ -207,6 +218,31 @@ jobs:
           };
 
           try {
+            // gh-1636 (AC5): the TRUSTED_ACTORS gate on the assigned path —
+            // the ACTOR who performed the assignment must be on the
+            // FACTORY_TRUSTED_ACTORS / DMTOOLS_TRUSTED_ACTORS whitelist
+            // (repo/org var, CSV or JSON array) or a machine identity,
+            // before any leg (and therefore any secret) is exposed. The
+            // decision is the unit-tested pure module trustedActors.js;
+            // this step is transport only. Fail closed: malformed config,
+            // a missing actor, or an unlisted actor proceeds NOWHERE.
+            if (env.EVENT_NAME === 'issues' && env.ACTION === 'assigned') {
+              const trustedGate = trustedActors.decideTrustedActorGate({
+                eventName: env.EVENT_NAME,
+                action: env.ACTION,
+                actor: env.ACTOR || '',
+                owner: env.OWNER || '',
+                trustedActorsRaw: env.TRUSTED_ACTORS || '',
+                machineIdentitiesRaw: env.MACHINE_IDENTITIES || '',
+                agentHandle: 'ai-teammate'
+              });
+              if (!trustedGate.proceed) {
+                out(false, 'teammate trusted-actor gate (gh-1636): ' +
+                  (trustedGate.notice || 'untrusted actor — ignored'));
+                process.exit(0);
+              }
+            }
+
             // gh-1076: the `labeled` trigger is gone — `labeled` never
             // reaches this probe. Skip the probe entirely (no API burn)
             // for assigns not addressed to ai-teammate (the job gate

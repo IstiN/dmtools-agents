@@ -408,6 +408,24 @@ suite('workflow contract — ai-teammate stub (gh-676)', function () {
         assert.deepEqual(lint.findDuplicateKeys(TEMPLATE), [],
             'target repos copy this file — ship it parseable');
     });
+
+    // gh-1636 rework (IMPORTANT): the template's bash TRUSTED_ACTORS gate
+    // is the transport spelling of the pure module's fail-closed contract.
+    // A JSON-HEADED knob that fails to parse must refuse EVERYTHING —
+    // `tr -d '[]"@'` silently REPAIRS malformed JSON into usable entries,
+    // widening trust exactly where the module refuses it.
+    test('template assigned-gate FAILS CLOSED on a malformed TRUSTED_ACTORS JSON knob', function () {
+        var gateIdx = TEMPLATE.indexOf('the untrusted-actor gate runs FIRST');
+        assert.ok(gateIdx !== -1,
+            'the gh-1636 assigned-gate block is present in the template');
+        var gate = TEMPLATE.substring(gateIdx, gateIdx + 4000);
+        assert.ok(gate.indexOf('JSON.parse') !== -1,
+            'the gate parses a JSON-headed knob with JSON.parse before trusting it');
+        assert.ok(gate.indexOf('run=false') !== -1,
+            'a malformed knob refuses the run (fail closed, machine identities included)');
+        assert.ok(gate.indexOf('trusting NOBODY') !== -1,
+            'the refusal names the fail-closed contract (the docs §5b wording)');
+    });
 });
 
 // ── repo contract: every committed workflow is parseable-shaped ──────────────

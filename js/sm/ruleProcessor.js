@@ -11,6 +11,7 @@ var buildEncodedConfigModule = require('../common/buildEncodedConfig.js');
 var checkRunStampModule = require('../common/checkRunStamp.js');
 var ciDispatchPriorityModule = require('./ciDispatchPriority.js');
 var configLoader = require('../configLoader.js');
+var autopilotModule = require('../common/autopilot.js');
 var guestTransplantModule = require('../common/guestTransplant.js');
 var labelListModule = require('../common/labelList.js');
 var localAndStateRunnerModule = require('./localAndStateRunner.js');
@@ -60,7 +61,9 @@ function resolveGuestTransplantSetup(deps, rule, effectiveConfig, effectiveRepoI
     };
   }
   if (rule.query) {
-    rule.query.labels = [guestCfg.label];
+    // gh-1636: the trigger-label ALIASES (cfg.labels, e.g. po_accept +
+    // autopilot) replace the query's label match.
+    rule.query.labels = Array.isArray(guestCfg.labels) ? guestCfg.labels.slice() : [guestCfg.label];
   }
   try {
     deps.sweepClosedGuestBranches(effectiveRepoInfo, guestCfg, deps.verdictMachineLogins(effectiveConfig));
@@ -88,9 +91,34 @@ function detectRuleSelfManagesLabel(deps, rule) {
   }
   return selfManages;
 }
+function resolveAutopilotSetup(deps, rule, effectiveConfig, effectiveRepoInfo) {
+  if (rule.autopilot !== true) {
+    return {
+      inert: false,
+      autoCfg: null
+    };
+  }
+  var autoCfg = autopilotModule.resolveAutopilotConfig(deps.jobParams, effectiveConfig);
+  if (!autoCfg) {
+    deps.log('  ⏸️  autopilot inert — smAutopilot not configured (REG-guest113 doctrine)');
+    return {
+      inert: true,
+      autoCfg: null
+    };
+  }
+  if (rule.query) {
+    rule.query.labels = [autoCfg.label];
+  }
+  return {
+    inert: false,
+    autoCfg: autoCfg
+  };
+}
+
 function queryAndPrepareRuleTickets(deps, rule, effectiveConfig, effectiveRepoInfo, interpolatedJql, workflowBudget, budgetCapped) {
   var gtSetup = resolveGuestTransplantSetup(deps, rule, effectiveConfig, effectiveRepoInfo);
-  if (gtSetup.inert) {
+  var apSetup = resolveAutopilotSetup(deps, rule, effectiveConfig, effectiveRepoInfo);
+  if (gtSetup.inert || apSetup.inert) {
     return {
       earlyExit: true
     };
@@ -112,6 +140,7 @@ function queryAndPrepareRuleTickets(deps, rule, effectiveConfig, effectiveRepoIn
   return {
     earlyExit: false,
     guestCfg: gtSetup.guestCfg,
+    autoCfg: apSetup.autoCfg,
     tickets: tickets,
     ruleSelfManagesLabel: ruleSelfManagesLabel,
     effectiveLimit: effectiveLimit
@@ -236,6 +265,9 @@ var LOCAL_ACTION_DISPATCH_TABLE = {
   transplant_guest_pr: function (c) {
     prLifecycleActionsModule.handleTransplantGuestPrAction(c.actionDeps, c.guestCfg, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
   },
+  enroll_autopilot_pr: function (c) {
+    prLifecycleActionsModule.handleEnrollAutopilotPrAction(c.actionDeps, c.autoCfg, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
+  },
   update_branch: function (c) {
     prUpdateAndValidateActionsModule.handleUpdateBranchAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
   },
@@ -330,6 +362,7 @@ function runTicketsLoop(deps, rule, prep, effectiveConfig, effectiveRepoInfo, wo
         actionDeps: deps.buildActionDeps(ticketHelpers),
         rule: rule,
         guestCfg: prep.guestCfg,
+        autoCfg: prep.autoCfg,
         effectiveConfig: effectiveConfig,
         effectiveRepoInfo: effectiveRepoInfo,
         workflowBudget: workflowBudget,

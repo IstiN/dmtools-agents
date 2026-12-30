@@ -1625,6 +1625,9 @@ if (typeof module !== 'undefined' && module.exports) {
         // PR-list and prStatus payload dialects must never drift apart).
         ghPrHeadRepoFull: _ghPrHeadRepoFull,
         ghPrMaintainerCanModify: _ghPrMaintainerCanModify,
+        // gh-1636 rework: ONE author resolver shared with githubSource.js
+        // (the PR-list pick was a drifting copy of _ghPrAuthor — deleted).
+        ghPrAuthor: _ghPrAuthor,
         // gh-1249: shared GraphQL reviewThreads envelope nav (smAgent delegates).
         reviewThreadNodesOf: reviewThreadNodesOf,
         _cache: _cache
