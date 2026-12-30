@@ -102,7 +102,8 @@ function makeDeps(opts) {
         labels: o.labels !== undefined ? o.labels : ['autopilot'],
         state: 'OPEN',
         author: 'IstiN',
-        branch: 'feature/wip'
+        branch: 'feature/wip',
+        headRepo: 'acme/widget'
     }];
     var deps = {
         jobParams: o.jobParams || {},
@@ -288,6 +289,67 @@ suite('IT-2 — cross-repo fork: autopilot feeds the SAME guestTransplant engine
         assert.equal(seq.decision, 'transplant',
             'the fork PR takes the po_accept path under the autopilot alias');
         assert.ok(seq.steps.length > 0);
+    });
+});
+
+// gh-1636 rework (BLOCKING): the QUERY layer is the first wall — the
+// enroll rule must not even SEE a fork head (sameRepo guard), and the
+// recognition predicate must not resurrect a refused enrollment.
+suite('IT-1b — fork exclusion: the enroll lane never claims a fork head', function () {
+
+    test('the sameRepo query guard drops fork items (and fails closed on missing headRepo)', function () {
+        var rule = { query: { type: 'pr', labels: ['autopilot'], sameRepo: true } };
+        var fork = {
+            key: 'pr-77', prNumber: 77, author: 'extcontributor', branch: 'fix',
+            labels: ['autopilot'], headRepo: 'extcontributor/widget-fork'
+        };
+        var same = {
+            key: 'pr-42', prNumber: 42, author: 'IstiN', branch: 'feature/wip',
+            labels: ['autopilot'], headRepo: 'acme/widget'
+        };
+        var unattributable = {
+            key: 'pr-78', prNumber: 78, author: 'IstiN', branch: 'feature/x',
+            labels: ['autopilot'], headRepo: null
+        };
+        assert.equal(githubSource.matchesGuards(fork, rule, null, 'ai-teammate', 'acme',
+            REPO), false, 'a fork head never matches the enroll query');
+        assert.equal(githubSource.matchesGuards(same, rule, null, 'ai-teammate', 'acme',
+            REPO), true, 'a same-repo head matches');
+        assert.equal(githubSource.matchesGuards(unattributable, rule, null, 'ai-teammate',
+            'acme', REPO), false,
+            'a head the payload cannot attribute FAILS CLOSED (never enroll blind)');
+        assert.equal(githubSource.matchesGuards(fork,
+            { query: { type: 'pr', labels: ['autopilot'] } }, null, 'ai-teammate', 'acme',
+            REPO), true,
+            'without the guard the behavior is unchanged (opt-in query field)');
+    });
+
+    test('the recognition never resurrects a fork enrollment (isAutopilotManaged + repo)', function () {
+        var forkEnrolled = {
+            key: 'pr-77', prNumber: 77, author: 'extcontributor', branch: 'fix',
+            labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+            headRepo: 'extcontributor/widget-fork'
+        };
+        assert.equal(githubSource.matchesGuards(forkEnrolled,
+            { query: { type: 'pr', labels: ['autopilot'], prMachineAuthor: true } }, null,
+            'ai-teammate', 'acme', REPO), false,
+            'even with label+machine assignee, a fork head is NOT machine-managed');
+    });
+
+    test('a tick over a fork-labeled ticket consumes NOTHING (end to end)', function () {
+        var deps = makeDeps({
+            tickets: [{
+                key: 'pr-77', prNumber: 77, labels: ['autopilot'], state: 'OPEN',
+                author: 'extcontributor', branch: 'fix', headRepo: 'extcontributor/widget-fork'
+            }]
+        });
+        var cfg = { smAutopilot: {}, machineAuthor: 'ai-teammate', trustedActors: 'IstiN' };
+        var rule = autopilotRule();
+        rule.query.sameRepo = true;
+        var res = ruleProcessor.processRule(deps, rule, REPO, 0, null, cfg, '');
+        assert.equal(res.processedKeys.length, 0, 'the fork PR is not enrolled');
+        assert.equal(deps.__calls.exec.length, 0, 'no assignee write');
+        assert.equal(deps.__calls.posted.length, 0, 'no marker');
     });
 });
 

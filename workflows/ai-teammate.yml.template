@@ -206,6 +206,21 @@ jobs:
             if [ -z "$trusted_list" ]; then
               trusted_list="$OWNER"
             fi
+            # gh-1636 rework (IMPORTANT): a JSON-HEADED knob must PARSE —
+            # the shell normalizer must not silently repair malformed JSON
+            # into trusted entries. A malformed/JSON-headed-but-not-an-array
+            # knob refuses EVERYTHING (machine identities and the agent
+            # handle included), mirroring js/common/trustedActors.js
+            # (fail closed, the docs §5b invariant).
+            case "$(printf '%s' "$trusted_list" | sed 's/^[[:space:]]*//')" in
+              \[*|\{*)
+                if ! printf '%s' "$trusted_list" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const v=JSON.parse(d);if(!Array.isArray(v)||v.some(x=>typeof x!=="string"))process.exit(1)}catch(e){process.exit(1)}})' 2>/dev/null; then
+                  echo "::notice::TRUSTED_ACTORS knob is malformed JSON — trusting NOBODY (fail closed, gh-1636)"
+                  echo "run=false" >> "$GITHUB_OUTPUT"
+                  exit 0
+                fi
+                ;;
+            esac
             if [ -z "$actor" ] || ! normalize_actors "$trusted_list" "$MACHINE_IDENTITIES" "$AGENT_HANDLE_GATE" | grep -qxF -- "$actor"; then
               echo "::notice::untrusted actor ${ACTOR:-<none>} — ignored (gh-1636 TRUSTED_ACTORS gate)"
               echo "run=false" >> "$GITHUB_OUTPUT"

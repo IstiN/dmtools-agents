@@ -224,11 +224,26 @@ function prAssigneeLogins(raw) {
     return out;
 }
 
-function isAutopilotManaged(item, machineAuthor) {
+function isAutopilotManaged(item, machineAuthor, owner, repo) {
     if (!machineAuthor) return false;
     if (autopilotLabels(item).indexOf(AUTOPILOT_LABEL) === -1) return false;
     var assignees = autopilotAssignees(item);
     if (!assignees.length) return false;
+    // gh-1636 rework (BLOCKING): with the base spelled, a FORK head can
+    // never read as autopilot-managed — the recognition must not
+    // resurrect an enrollment the decision core refused. A head the
+    // payload cannot attribute keeps the legacy behavior (the sameRepo
+    // query guard owns that wall).
+    if (owner && repo) {
+        var headFull = item.headRepo || (item.pr && item.pr.headRepo) || null;
+        if (typeof headFull === 'string') {
+            var parts = headFull.split('/');
+            var same = parts.length === 2 && parts[0] && parts[1] &&
+                parts[0].toLowerCase() === String(owner).toLowerCase() &&
+                parts[1].toLowerCase() === String(repo).toLowerCase();
+            if (!same) return false;
+        }
+    }
     for (var i = 0; i < assignees.length; i++) {
         var login = assignees[i] && typeof assignees[i] === 'object'
             ? assignees[i].login : assignees[i];
@@ -249,7 +264,7 @@ function isAutopilotManaged(item, machineAuthor) {
  * with a non-bump shape — is NOT machine. Unconfigured (null/empty
  * knob) → only the release-bump carve-out can match.
  */
-function isMachineAuthored(item, machineAuthor, owner) {
+function isMachineAuthored(item, machineAuthor, owner, repo) {
     var author = itemAuthor(item);
     if (author) {
         // gh-1025: the bare login part stays case-SENSITIVE (design);
@@ -264,7 +279,7 @@ function isMachineAuthored(item, machineAuthor, owner) {
             }
         }
     }
-    if (isAutopilotManaged(item, machineAuthor)) return true;
+    if (isAutopilotManaged(item, machineAuthor, owner, repo)) return true;
     return isMachineReleaseBump(item, owner);
 }
 

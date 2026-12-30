@@ -555,6 +555,17 @@ module.exports = {
 };
 ```
 
+**The same-repo wall (fork exclusion is enforced three deep):** the
+`autopilot-enroll` query carries `sameRepo: true` (a head the PR payload
+cannot attribute FAILS CLOSED — the lane never touches a head it cannot
+attribute), the enroll decision core re-checks `base` vs the PR's
+`headRepo` (a foreign or unattributable head SKIPS — audit only, never a
+refusal, so a fork labeled `autopilot` stays in the `po_accept` lane with
+its Security Gate), and `isAutopilotManaged` ignores fork heads entirely
+(label + machine assignee on a fork head reads NOT machine-managed). A
+fork head can therefore never enter the native machine loop — its path to
+secrets always goes through the guest-transplant `gate.gateJobs` first.
+
 The workflow-side gate reads repo/org **variables** (not secrets): set
 `FACTORY_TRUSTED_ACTORS = "IstiN,teammate"` (JSON `'["IstiN","teammate"]'`
 works too) on the target repo; optionally `FACTORY_MACHINE_AUTHOR` to
@@ -564,7 +575,10 @@ PERFORMED the assignment) must be in `TRUSTED_ACTORS ∪ machineAuthor`,
 otherwise the workflow logs `::notice::untrusted actor — ignored` and
 skips before any secret is exposed (`js/common/trustedActors.js`
 `decideTrustedActorGate` — the pure, unit-tested decision; the stub's
-dedup probe and the template's guard job are transport only).
+dedup probe and the template's guard job are transport only, and the
+template's bash gate re-checks a JSON-headed knob with `JSON.parse` —
+a malformed knob trusts NOBODY (fail closed, machine identities
+included), exactly like the module).
 
 ### Operator playbook — hand off your own WIP PR (`autopilot`, same-repo)
 

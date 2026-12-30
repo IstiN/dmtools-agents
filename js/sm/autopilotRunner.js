@@ -94,8 +94,12 @@ function autopilotSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trus
     source: {
       prNumber: prNumber,
       labels: ticket.labels || [],
-      state: ticketStateOf(ticket)
+      state: ticketStateOf(ticket),
+      // gh-1636 rework (BLOCKING): the head attribution rides into the
+      // decision core — the same-repo fork exclusion needs it.
+      headRepo: ticket.headRepo || (ticket.pr && ticket.pr.headRepo) || null
     },
+    base: { owner: repoInfo.owner, repo: repoInfo.repo },
     armEvent: autopilotArmEvent(deps, repoInfo, prNumber, cfg.label),
     trustedActors: Array.isArray(trustedActors) ? trustedActors : undefined,
     machineLogins: machineLogins,

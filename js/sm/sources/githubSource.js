@@ -520,12 +520,26 @@ function _threadsGuardsFail(q, item, provider) {
     return false;
 }
 
-function _machineAuthorGuardFail(q, item, machineAuthor, owner) {
+function _machineAuthorGuardFail(q, item, machineAuthor, owner, repoInfo) {
     // Machine-author gate (owner rule): auto legs only fire on
     // machine-authored PRs — the deployment's machine login, or a
     // release-bump PR authored by the repo owner (#1104). Fail-closed.
     if (!q.prMachineAuthor) return false;
-    return !machineAuthorModule.isMachineAuthored(item, machineAuthor, owner);
+    return !machineAuthorModule.isMachineAuthored(item, machineAuthor, owner,
+        repoInfo && repoInfo.repo);
+}
+
+// gh-1636 rework (BLOCKING): `sameRepo: true` — the mirror of the
+// crossRepo guard. The enroll lane must never even SEE a fork head:
+// a head the payload cannot attribute FAILS CLOSED (the lane never
+// touches a head it cannot attribute, same doctrine as crossRepo),
+// and a foreign head fails the guard.
+function _sameRepoGuardFail(q, item, repoInfo) {
+    if (!q.sameRepo) return false;
+    var headFull = item.headRepo || (item.pr && item.pr.headRepo) || null;
+    if (typeof headFull !== 'string') return true;
+    return guestTransplantModule.isCrossRepoHead(headFull,
+        repoInfo && repoInfo.owner, repoInfo && repoInfo.repo);
 }
 
 // gh-1140 guest transplant: `crossRepo: true` matches CROSS-REPO heads
@@ -594,8 +608,9 @@ function _lazyProbeGuardsFail(q, item, provider, machineAuthor, owner, repoInfo)
 // Composite: the post-probe PR-state guards — machine authorship, cross-repo
 // attribution, plain PR state, PR-side labels.
 function _stateGuardsFail(q, item, machineAuthor, owner, repoInfo) {
-    if (_machineAuthorGuardFail(q, item, machineAuthor, owner)) return true;
+    if (_machineAuthorGuardFail(q, item, machineAuthor, owner, repoInfo)) return true;
     if (_crossRepoGuardFail(q, item, repoInfo)) return true;
+    if (_sameRepoGuardFail(q, item, repoInfo)) return true;
     if (_prStateGuardsFail(q, item)) return true;
     return _prLabelGuardsFail(q, item);
 }

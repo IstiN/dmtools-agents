@@ -281,6 +281,35 @@ suite('machineAuthor — isAutopilotManaged (gh-1636)', function () {
             'plain-string assignees parse too');
     });
 
+    // gh-1636 rework (BLOCKING): a FORK head can never read as
+    // autopilot-managed — the recognition must not resurrect an
+    // enrollment the enroll decision refused at the core.
+    test('a CROSS-REPO headRepo disqualifies the recognition (owner+repo spelled)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'attacker/widget-fork' }, 'ai-teammate', 'acme', 'widget'), false,
+            'the label+assignee pair on a fork head is not machine-managed');
+        assert.equal(mod.isMachineAuthored(
+            { author: 'human', labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'attacker/widget-fork' }, 'ai-teammate', 'acme', 'widget'), false,
+            'isMachineAuthored passes the repo through to the autopilot clause');
+    });
+
+    test('a SAME-REPO headRepo keeps the recognition (case-insensitive)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'ACME/Widget' }, 'ai-teammate', 'acme', 'widget'), true);
+    });
+
+    test('a MISSING headRepo keeps the legacy recognition (payloads without the field)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] },
+            'ai-teammate', 'acme', 'widget'), true);
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] }, 'ai-teammate'), true,
+            'legacy two-arg spelling unchanged');
+    });
+
     test('the label alone is NOT enough — a machine assignee is required', function () {
         assert.equal(mod.isAutopilotManaged(
             { labels: ['autopilot'], assignees: [{ login: 'somehuman' }] }, 'ai-teammate'), false);

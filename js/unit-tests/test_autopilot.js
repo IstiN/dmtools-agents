@@ -277,12 +277,94 @@ suite('autopilot: transport builders (byte-pinned)', function () {
     test('buildAddAssigneeCommand addresses the base repo issues API', function () {
         assert.equal(
             mod.buildAddAssigneeCommand('acme', 'widget', 42, 'ai-teammate'),
-            'gh api repos/acme/widget/issues/42/assignees -X POST -f "assignees[]=ai-teammate"');
+            "gh api repos/acme/widget/issues/42/assignees -X POST -f 'assignees[]=ai-teammate'");
     });
 
     test('the assignee login is injected verbatim (machine logins are trusted config)', function () {
         assert.equal(
             mod.buildAddAssigneeCommand('acme', 'widget', 7, 'github-actions[bot]'),
-            'gh api repos/acme/widget/issues/7/assignees -X POST -f "assignees[]=github-actions[bot]"');
+            "gh api repos/acme/widget/issues/7/assignees -X POST -f 'assignees[]=github-actions[bot]'");
+    });
+
+    test('the assignee value is SHELL-SAFE: single-quoted, embedded quotes escaped (gh-1636 rework NIT)', function () {
+        // RED for the rework NIT: the value rides inside ONE single-quoted
+        // shell word, so a config spelling containing double quotes, $( ),
+        // or a semicolon cannot terminate the word and become execution.
+        var hostile = "ai'; $(touch /tmp/pwned); #";
+        var cmd = mod.buildAddAssigneeCommand('acme', 'widget', 9, hostile);
+        assert.ok(cmd.indexOf("-f 'assignees[]=ai'") !== -1,
+            'the assignee rides inside a single-quoted shell word: ' + cmd);
+        assert.ok(cmd.indexOf("'\\''") !== -1,
+            "embedded single quotes are escaped with the '\\'' idiom: " + cmd);
+        assert.equal(cmd.indexOf('"assignees[]='), -1,
+            'no double-quoted interpolation is left: ' + cmd);
+    });
+});
+
+// -- gh-1636 rework (BLOCKING): fork heads can NEVER enroll in-place ------
+// The enroll decision is same-repo ONLY: a cross-repo fork head labeled
+// `autopilot` must SKIP (audit only) so it stays in the guest-transplant
+// lane (the Security Gate). The check lives in the pure decision core --
+// the query guard (sameRepo) is the first wall, this is the second.
+suite('autopilot: fork exclusion — same-repo enrollment only (gh-1636 rework)', function () {
+
+    test('a CROSS-REPO fork head labeled autopilot skips (never enrolls)', function () {
+        var seq = mod.autopilotEnrollSequence(baseInput({
+            base: { owner: 'acme', repo: 'widget' },
+            source: baseSource({ headRepo: 'attacker/widget-fork' })
+        }));
+        assert.equal(seq.decision, 'skip');
+        assert.equal(seq.reason, 'cross-repo-fork');
+        assert.equal(seq.steps.length, 0, 'no marker, no assignee, no label write');
+    });
+
+    test('the skip is a SKIP, not a refusal (the fork stays in the guest-transplant lane)', function () {
+        var seq = mod.autopilotEnrollSequence(baseInput({
+            base: { owner: 'acme', repo: 'widget' },
+            source: baseSource({ headRepo: 'contributor/widget' })
+        }));
+        assert.equal(seq.decision, 'skip');
+        assert.deepEqual(stepsOf('remove_label', seq), [],
+            'no disenroll — a trusted actor may have armed it for po_accept');
+    });
+
+    test('a SAME-REPO head enrolls as before (unchanged happy path)', function () {
+        var seq = mod.autopilotEnrollSequence(baseInput({
+            base: { owner: 'acme', repo: 'widget' },
+            source: baseSource({ headRepo: 'acme/widget' })
+        }));
+        assert.equal(seq.decision, 'enroll');
+    });
+
+    test('the head-repo comparison is case-insensitive', function () {
+        var seq = mod.autopilotEnrollSequence(baseInput({
+            base: { owner: 'Acme', repo: 'Widget' },
+            source: baseSource({ headRepo: 'acme/widget' })
+        }));
+        assert.equal(seq.decision, 'enroll');
+        var fork = mod.autopilotEnrollSequence(baseInput({
+            base: { owner: 'Acme', repo: 'Widget' },
+            source: baseSource({ headRepo: 'ACME/WIDGET-FORK' })
+        }));
+        assert.equal(fork.decision, 'skip');
+    });
+
+    test('a MISSING headRepo with a known base cannot enroll (fail closed at the core)', function () {
+        var seq = mod.autopilotEnrollSequence(baseInput({
+            base: { owner: 'acme', repo: 'widget' },
+            source: baseSource({ headRepo: null })
+        }));
+        assert.equal(seq.decision, 'skip');
+        assert.equal(seq.reason, 'cross-repo-fork',
+            'an unattributable head is treated as foreign — the query guard shares the rule');
+    });
+
+    test('NO base on the input = legacy wiring (no exclusion, back-compat)', function () {
+        var seq = mod.autopilotEnrollSequence(baseInput({
+            source: baseSource({ headRepo: 'attacker/widget-fork' })
+        }));
+        assert.equal(seq.decision, 'enroll',
+            'the pure core keeps its legacy shape when the transport omits base — ' +
+            'the SM transport ALWAYS passes it (see autopilotRunner)');
     });
 });

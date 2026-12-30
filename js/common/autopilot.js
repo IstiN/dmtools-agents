@@ -170,9 +170,16 @@ function parseAutopilotMarker(comments, trustedLogins) {
 
 // ── Transport command builder ────────────────────────────────────────────
 
+// One single-quoted shell word; an embedded single quote uses the '\''
+// idiom so a config spelling can never terminate the word (the rework
+// NIT: the assignee rode unquoted inside a double-quoted shell string).
+function shellSingleQuote(value) {
+    return "'" + String(value).replace(/'/g, "'\\''") + "'";
+}
+
 function buildAddAssigneeCommand(owner, repo, prNumber, assignee) {
     return 'gh api repos/' + owner + '/' + repo + '/issues/' + String(prNumber) +
-        '/assignees -X POST -f "assignees[]=' + assignee + '"';
+        '/assignees -X POST -f ' + shellSingleQuote('assignees[]=' + assignee);
 }
 
 // ── The decision core ────────────────────────────────────────────────────
@@ -236,10 +243,30 @@ function _refusal(actorClass, source, cfg, marker, assignee, audit) {
 
 // The two early skips: a closed source and a PR without the trigger
 // label. Returns the skip decision or null (the decision continues).
-function _skipGuard(source, cfg, audit) {
+function _skipGuard(source, cfg, audit, base) {
     if (source.state && source.state !== 'OPEN') {
         return { decision: 'skip', reason: 'source-closed', steps: [],
                  audit: audit + 'skipped — source is ' + source.state };
+    }
+    // gh-1636 rework (BLOCKING): the enroll lane is SAME-REPO ONLY — a
+    // fork head labeled `autopilot` must stay in the guest-transplant
+    // lane (the Security Gate), never enroll in-place into the native
+    // machine loop. With the base known, ANY head that is not a
+    // well-formed same-repo full name (missing/unattributable included)
+    // skips — fail closed; the query guard (sameRepo) is the first wall,
+    // this core check is the second. `base` omitted = legacy wiring.
+    if (base) {
+        var head = (typeof source.headRepo === 'string') ? source.headRepo : null;
+        var parts = head ? head.split('/') : [];
+        var same = parts.length === 2 && parts[0] && parts[1] &&
+            parts[0].toLowerCase() === String(base.owner).toLowerCase() &&
+            parts[1].toLowerCase() === String(base.repo).toLowerCase();
+        if (!same) {
+            return { decision: 'skip', reason: 'cross-repo-fork', steps: [],
+                     audit: audit + 'skipped — head ' + (head || '<unattributable>') +
+                         ' is not ' + base.owner + '/' + base.repo +
+                         ' (fork heads ride the guest-transplant Security Gate)' };
+        }
     }
     if ((source.labels || []).indexOf(cfg.label) === -1) {
         return { decision: 'skip', reason: 'not-armed', steps: [],
@@ -269,7 +296,7 @@ function autopilotEnrollSequence(input) {
     var source = input.source || {};
     var audit = 'autopilot: #' + String(source.prNumber) + ' ';
 
-    var skip = _skipGuard(source, cfg, audit);
+    var skip = _skipGuard(source, cfg, audit, input.base);
     if (skip) return skip;
 
     var actorClass = _armActorClass(input.armEvent, input.machineLogins, input.trustedActors);
