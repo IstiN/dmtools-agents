@@ -1096,16 +1096,10 @@ function _prIssueNumber(p, repoInfo, branchPrefix) {
 // (REST head.repo.full_name; null when the fork is deleted) — the
 // dead-head bench oracle must probe THERE for fork PRs, not the base.
 // gh-1059: resolved by the ONE shared smProvider resolver
-// (ghPrHeadRepoFull) — never a second implementation here.
-function _prListAuthor(p) {
-    // REST /pulls carries the creator under `user` (no `author` key at
-    // all — live-verified); GraphQL and the unit fixtures use `author`.
-    if (p.user && p.user.login) return p.user.login;
-    if (p.author && p.author.login) return p.author.login;
-    if (p.author && p.author.name) return p.author.name;
-    return '';
-}
-
+// (ghPrHeadRepoFull) — never a second implementation here. The PR-list
+// AUTHOR pick rides the same rule (gh-1636 rework: the local
+// _prListAuthor copy is gone — smProvider.ghPrAuthor is the ONE
+// user/author dual-read, shared with the prStatus payload dialect).
 function _prItemFromPr(p, repoInfo, branchPrefix) {
     return {
         key: 'pr-' + p.number,
@@ -1116,15 +1110,10 @@ function _prItemFromPr(p, repoInfo, branchPrefix) {
         draft: !!p.draft,
         branch: _prListBranch(p),
         headRepo: smProviderModule.ghPrHeadRepoFull(p),
-        // gh-1636: assignee logins (REST /pulls assignees) — the cheap
-        // query-time carrier the autopilot enrollment recognition reads
-        // (label + machine assignee, machineAuthor.isAutopilotManaged).
-        // Empty when the payload omits the field — recognition fails
-        // closed (a payload that cannot attribute the assignment never
-        // reads as machine-managed).
-        assignees: (Array.isArray(p.assignees) ? p.assignees : []).map(function (a) {
-            return (a && a.login) ? a.login : a;
-        }),
+        // gh-1636: the assignee-logins carrier of the autopilot enrollment
+        // recognition (machineAuthor.isAutopilotManaged) — the ONE shared
+        // normalization, fail closed to [] on an unusable payload.
+        assignees: machineAuthorModule.prAssigneeLogins(p.assignees),
         // gh-1070: the maintainer-edits probe ("Allow edits from maintainers")
         // for the fork-aware silent update — resolved by the ONE shared
         // smProvider resolver (gh-1059) so the PR-list and prStatus payload
@@ -1132,14 +1121,14 @@ function _prItemFromPr(p, repoInfo, branchPrefix) {
         // field: the lane re-probes fresh, fail closed to the guest park.
         maintainerCanModify: smProviderModule.ghPrMaintainerCanModify(p),
         title: p.title || '',
-        author: _prListAuthor(p)
+        author: smProviderModule.ghPrAuthor(p)
     };
 }
 
 function _buildPrItems(prs, repoInfo, branchPrefix) {
-    var items = [];
-    for (var i = 0; i < prs.length; i++) items.push(_prItemFromPr(prs[i], repoInfo, branchPrefix));
-    return items;
+    var out = [];
+    for (var i = 0; i < prs.length; i++) out.push(_prItemFromPr(prs[i], repoInfo, branchPrefix));
+    return out;
 }
 
 function _mutexMaxOf(q) {

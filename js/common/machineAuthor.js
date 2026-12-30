@@ -187,16 +187,41 @@ function isMachineReleaseBump(item, owner) {
 // enrollment is the enroll action's job (the trusted-actor timeline
 // event + the machine-authored marker) — this predicate is the cheap
 // query-time recognition, not the audit.
+// A payload value that is present AND non-empty (the picker's guard —
+// a present-but-empty field never wins over the nested spelling).
+function _hasLength(v) { return !!(v && v.length); }
+
+// Array-guard tail: a payload field of the wrong type reads as [].
+function _arrayOf(v) { return Array.isArray(v) ? v : []; }
+
+// The direct-then-nested picker (autopilotAssignees/autopilotLabels):
+// the item carries the field directly, or nested under `.pr`; a value
+// present-but-empty never wins over the nested spelling.
+function _itemArrayField(item, field) {
+    if (_hasLength(item && item[field])) return _arrayOf(item[field]);
+    return _arrayOf(_hasLength(item && item.pr && item.pr[field]) ? item.pr[field] : []);
+}
+
 function autopilotAssignees(item) {
-    var a = (item && item.assignees && item.assignees.length) ? item.assignees
-        : (item && item.pr && item.pr.assignees && item.pr.assignees.length) ? item.pr.assignees : [];
-    return Array.isArray(a) ? a : [];
+    return _itemArrayField(item, 'assignees');
 }
 
 function autopilotLabels(item) {
-    var l = (item && item.labels && item.labels.length) ? item.labels
-        : (item && item.pr && item.pr.labels && item.pr.labels.length) ? item.pr.labels : [];
-    return Array.isArray(l) ? l : [];
+    return _itemArrayField(item, 'labels');
+}
+
+// gh-1636: an assignees payload → the login strings (objects with a
+// `.login` or bare strings pass through as-is — the ONE normalization
+// the PR-list producer (githubSource._prItemFromPr) uses, so the
+// query-time carrier and the recognition predicate never drift).
+function prAssigneeLogins(raw) {
+    var list = Array.isArray(raw) ? raw : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var e = list[i];
+        out.push((e && e.login) ? e.login : e);
+    }
+    return out;
 }
 
 function isAutopilotManaged(item, machineAuthor) {
@@ -274,6 +299,7 @@ module.exports = {
     isMachineReleaseBump: isMachineReleaseBump,
     isMachineAuthored: isMachineAuthored,
     isAutopilotManaged: isAutopilotManaged,
+    prAssigneeLogins: prAssigneeLogins,
     AUTOPILOT_LABEL: AUTOPILOT_LABEL,
     stripBotSuffix: stripBotSuffix,
     loginMatchesList: loginMatchesList,
