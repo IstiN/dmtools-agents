@@ -378,9 +378,23 @@ function _gateRefuse(notice) { return { proceed: false, notice: notice }; }
 
 // The machine/agent acceptance: a configured machineAuthor login or the
 // agent handle itself (the assignment TO the machine by the machine).
-function _machineOrAgentActor(input, actor, agentHandle) {
+function _machineOrAgentActor(input, actor) {
     if (machineAuthorModule.isMachineLogin(actor, String(input.machineIdentitiesRaw || ''))) return true;
+    var agentHandle = normalizeLogin(input.agentHandle || '');
     return !!agentHandle && actor === agentHandle;
+}
+
+// The audit notices, verbatim (the workflows print them as-is).
+function _malformedConfigNotice(input) {
+    return 'untrusted actor "' + String(input.actor || '') +
+        '" — ignored (trusted-actor config malformed; fail closed)';
+}
+function _noActorNotice() {
+    return 'untrusted actor — ignored (no readable event actor; fail closed)';
+}
+function _untrustedActorNotice(input) {
+    return 'untrusted actor "' + String(input.actor) +
+        '" — ignored (not in TRUSTED_ACTORS ∪ machineAuthor; gh-1636)';
 }
 
 // The gate's trusted-actor resolution over the raw workflow var + the
@@ -418,19 +432,17 @@ function decideTrustedActorGate(input) {
     var trusted = _trustedActorsForGate(i);
     if (trusted.malformed) {
         // A SET but malformed knob already resolved to [] above.
-        return _gateRefuse('untrusted actor "' + String(i.actor || '') +
-            '" — ignored (trusted-actor config malformed; fail closed)');
+        return _gateRefuse(_malformedConfigNotice(i));
     }
     var actor = normalizeLogin(i.actor);
     if (!actor) {
-        return _gateRefuse('untrusted actor — ignored (no readable event actor; fail closed)');
+        return _gateRefuse(_noActorNotice());
     }
-    if (_machineOrAgentActor(i, actor, normalizeLogin(i.agentHandle || ''))) {
+    if (_machineOrAgentActor(i, actor)) {
         return _gateProceed();
     }
     if (!isTrustedActor(actor, trusted.actors)) {
-        return _gateRefuse('untrusted actor "' + String(i.actor) +
-            '" — ignored (not in TRUSTED_ACTORS ∪ machineAuthor; gh-1636)');
+        return _gateRefuse(_untrustedActorNotice(i));
     }
     return _gateProceed();
 }
