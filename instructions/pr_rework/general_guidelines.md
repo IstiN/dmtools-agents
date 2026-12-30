@@ -5,7 +5,7 @@ flowchart TD
     SETUP -->|No| INPUT[Read ALL input files in the ticket subfolder]
     INPUT --> INPUTS["request.md, comments.md, existing_questions.json, parent_context_*.md, review_policy.md, pr_info.md, branch_changes_since_last_leg.md (if present), pr_diff.txt, merge_conflicts.md, ci_failures.md, ci_failures_full.log, ci_classification.json, review_state.md, pr_discussions.md, pr_discussions_raw.json"]
     INPUTS --> CONFLICTS{merge_conflicts.md exists?}
-    CONFLICTS -->|Yes| RESOLVE["Resolve every conflict marker, git add each file, verify with git diff --check"]
+    CONFLICTS -->|Yes| RESOLVE["Resolve every conflict marker keeping BOTH sides' additions,<br/>git add each file, verify with git diff --check AND<br/>git diff -U0 origin/&lt;base&gt;...HEAD -- &lt;conflicted-files&gt; (no dropped upstream lines)"]
     CONFLICTS -->|No| CI
     RESOLVE --> CI{ci_failures.md or ci_failures_full.log exists?}
     CI -->|Yes| OWNED{"Violations you must fix (N owned) table at the top?"}
@@ -127,3 +127,15 @@ In `pr_rework`, you are modifying an existing PR that has already been implement
   3. Owned CI failures (`ci_failures.md` / `ci_violations.json` / `ci_classification.json`).
 - **DO NOT** refactor, reformat, rename, reorganize imports, or rewrite untouched/already-approved parts of the PR diff (even if your session started fresh without prior history).
 - Keep the rework commit diff minimal and strictly scoped to the open findings so reviewers can verify each fix in isolation.
+
+## 7. Base-Branch Preservation Guard — never drop upstream `main` additions during conflict resolution
+
+When `merge_conflicts.md` is present (or after syncing with `origin/<base>`):
+
+- **Never resolve a conflict by blindly taking `--ours` or overwriting a conflicted file from an older snapshot.** Parallel PRs that merged to `<base>` while your PR was open added real tests, hooks, imports, and registry entries (e.g. `run_all.json`, `ci/module-size-baseline.json`, shared dispatch tables).
+- **Mandatory post-resolution check before finishing:** for every file listed in `merge_conflicts.md`, run:
+  ```bash
+  git diff --check
+  git diff -U0 "origin/${BASE_BRANCH:-main}...HEAD" -- <conflicted-files>
+  ```
+  Inspect every `-` (removed) line: any `-` line that is NOT part of this PR's intentional changes means your conflict resolution accidentally deleted upstream code from `<base>` — restore it immediately before writing `outputs/response.md`.

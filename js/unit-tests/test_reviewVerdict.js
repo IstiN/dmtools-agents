@@ -320,6 +320,24 @@ suite('setup/review-verdict.sh: verdict fallback chain (gh-305)', function () {
         assert.equal(r.source, 'pr_review_json');
     });
 
+    test('CSV MACHINE_AUTHOR + GitHub App login without [bot] suffix + dmtools:review-verdict HTML marker (live #1632)', function () {
+        var r = rvDecide({
+            prComments: '[' +
+                '{"author":"dmtools-factory-bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"4b11977\\",\\"verdict\\":\\"REQUEST_CHANGES\\",\\"blocking\\":1} -->\\n🤖 Automated review record."}]',
+            machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot[bot]'
+        });
+        assert.equal(r.decision, 'rework');
+        assert.equal(r.source, 'pr_comments');
+
+        var r2 = rvDecide({
+            prComments: '[' +
+                '{"author":"dmtools-factory-bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"111\\",\\"verdict\\":\\"REQUEST_CHANGES\\"} -->"},' +
+                '{"author":"dmtools-factory-bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"222\\",\\"verdict\\":\\"APPROVE\\"} -->"}]',
+            machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot'
+        });
+        assert.equal(r2.decision, 'approve', 'latest dmtools:review-verdict marker wins over older round REQUEST_CHANGES');
+    });
+
     // Cleanup (suite body runs synchronously after the last test()).
     try {
         cli_execute_command({ command: 'bash -c "rm -rf .dmtools/test-tmp"' });

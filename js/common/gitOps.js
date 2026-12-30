@@ -337,9 +337,9 @@ function _buildMergeConflictsMarkdown(baseBranch, conflictFiles) {
     md += conflictFiles.length + ' file(s) contain conflict markers:\n\n';
     conflictFiles.forEach(function(f) { md += '- `' + f + '`\n'; });
     md += '\n## Resolution Steps\n\n';
-    md += '1. Open each conflicting file and resolve the `<<<<<<<` / `=======` / `>>>>>>>` markers\n';
-    md += '2. Stage each resolved file: `git add <file>`\n';
-    md += '3. Once all conflicts are resolved, proceed with fixes from `pr_discussions.md`\n\n';
+    md += '1. Open each conflicting file and resolve the `<<<<<<<` / `=======` / `>>>>>>>` markers — **preserve BOTH sides\' intentional additions** (especially newly added test entries in `run_all.json`, exports, hooks, and config entries that landed on `origin/' + baseBranch + '`)\n';
+    md += '2. Stage each resolved file (`git add <file>`), run `git diff --check`, and inspect `git diff -U0 origin/' + baseBranch + '...HEAD -- <file>` to confirm zero upstream lines from `' + baseBranch + '` were accidentally deleted\n';
+    md += '3. Once all conflicts are resolved and upstream additions preserved, proceed with fixes from `pr_discussions.md`\n\n';
     md += '**Do NOT run `git commit` or `git merge --abort`** — the commit and push are handled automatically.\n';
     return md;
 }

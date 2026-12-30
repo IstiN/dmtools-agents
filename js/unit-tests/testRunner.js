@@ -185,20 +185,32 @@ var assert = {
  */
 var _moduleFactoryCache_ = {};
 
-// Compiled factories are cached per (path, mock-name set): re-evaluating the whole
-// module source on every loadModule call kept every parsed Source alive in GraalJS
-// (tens of thousands of compilations, multi-GB heap). Mock values are passed in per
-// call, so every call still gets fresh module state.
+function _codeFingerprint_(s) {
+    var n = s.length;
+    var h = 2166136261;
+    var step = n > 256 ? Math.floor(n / 64) : 1;
+    for (var i = 0; i < n; i += step) {
+        h ^= s.charCodeAt(i);
+        h = Math.imul(h, 16777619);
+    }
+    return (h >>> 0).toString(36) + ':' + n;
+}
+
+// Compiled factories are cached per (normalized path, sorted mock-name set) with a
+// lightweight code fingerprint (never retaining raw multi-hundred-KB source strings).
 function compiledModuleFactory_(modulePath, code, keys) {
-    var sig = modulePath + '|' + keys.join(',');
+    var sorted = keys.slice().sort();
+    var normPath = String(modulePath).replace(/^\.\//, '').replace(/^agents\//, '');
+    var sig = normPath + '|' + sorted.join(',');
+    var tag = _codeFingerprint_(code);
     var cached = _moduleFactoryCache_[sig];
-    if (cached && cached.code === code) return cached.factory;
-    var preamble = keys.indexOf('__dirname') === -1 ? 'var __dirname = undefined;\n' : '';
-    for (var i = 0; i < keys.length; i++) {
-        preamble += 'var ' + keys[i] + ' = _testMocks_["' + keys[i] + '"];\n';
+    if (cached && cached.tag === tag) return cached.factory;
+    var preamble = sorted.indexOf('__dirname') === -1 ? 'var __dirname = undefined;\n' : '';
+    for (var i = 0; i < sorted.length; i++) {
+        preamble += 'var ' + sorted[i] + ' = _testMocks_["' + sorted[i] + '"];\n';
     }
     var factory = eval('(function(module, exports, require, _testMocks_) {\n' + preamble + code + '\n})');
-    _moduleFactoryCache_[sig] = { code: code, factory: factory };
+    _moduleFactoryCache_[sig] = { tag: tag, factory: factory };
     return factory;
 }
 
@@ -277,6 +289,7 @@ var REAL_COMMON_MODULES = {
     reviewPoolAggregate: 'js/common/reviewPoolAggregate.js',
     reviewPoolLegSetup: 'js/common/reviewPoolLegSetup.js',
     reviewPoolPost: 'js/common/reviewPoolPost.js',
+    reworkBasePreservation: 'js/common/reworkBasePreservation.js',
     // gh-1585: nakedPrReconcile hoisted a sibling require on reworkLoopGuard
     // (the lap-record read for the rework-arm evidence gate). The chain is
     // pure end-to-end: reworkLoopGuard → machineAuthor + reviewVerdicts —

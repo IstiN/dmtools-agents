@@ -48,6 +48,7 @@ var prTerminalStateModule = require('./common/prTerminalState.js');
 var wipSquash = require('./common/wipSquash.js');
 var interLegGitDelta = null;
 try { interLegGitDelta = require('./common/interLegGitDelta.js'); } catch (e) { interLegGitDelta = null; }
+var reworkBasePreservation = null; try { reworkBasePreservation = require('./common/reworkBasePreservation.js'); } catch (e) { reworkBasePreservation = null; }
 
 // ── gh-957: lap audit (loop guard) + audit-resolve support ──────────────────
 //
@@ -616,9 +617,12 @@ function pushReworkBranch(cmd, branchName, pushPlan) {
  * The sync gate: a rework push never proceeds on a branch that failed to
  * synchronize with origin/<baseBranch>.
  */
-function assertReworkBranchSynced(syncResult, baseBranch) {
+function assertReworkBranchSynced(syncResult, baseBranch, ticketKey, customParams, cmd) {
     if (!syncResult.success) {
         throw new Error('Could not sync PR branch with origin/' + baseBranch + ' before rework push: ' + syncResult.error);
+    }
+    if (reworkBasePreservation && cmd) {
+        reworkBasePreservation.enforceFromReworkPush(inputFolderFor(ticketKey), baseBranch, customParams, function(p) { return file_read({ path: p }); }, cmd);
     }
 }
 
@@ -704,7 +708,7 @@ function commitAndPush(ticketKey, config, customParams) {
         workingDir: workingDir,
         runCommand: function(command, dir) { return cli_execute_command(Object.assign(reworkCmdOpts(dir), { command: command })); }
     });
-    assertReworkBranchSynced(syncResult, baseBranch);
+    assertReworkBranchSynced(syncResult, baseBranch, ticketKey, customParams, cmd);
 
     // gh-1096: a fork PR head is pushed back to the FORK's token URL
     // (gh-1070 maintainer-edit contract); same-repo commands unchanged.

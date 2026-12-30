@@ -16,6 +16,10 @@
 // bar fails — rework laps/PR ↓ AND precision ↑ AND wrongly-dropped ≈ 0
 // (gh-1403 §Trial).
 module.exports = {
+  repository: {
+    owner: 'IstiN',
+    repo: 'dmtools-agents'
+  },
   // #687: whose login is "the machine" — auto rework (prMachineAuthor)
   // and pr_approved arming fire only on PRs authored by this login.
   machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot',

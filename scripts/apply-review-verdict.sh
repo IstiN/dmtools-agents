@@ -49,7 +49,7 @@ fi
   # not the workflow input. Best-effort — empty on miss (then only
   # *[bot] comment authors are trusted).
   if [ -z "${MACHINE_AUTHOR:-}" ] && [ -r .dmtools/config.js ]; then
-    MACHINE_AUTHOR="$(sed -nE 's/.*machineAuthor["'\'']?[[:space:]]*:[[:space:]]*["'\'']([A-Za-z0-9._-]+)["'\''].*/\1/p' .dmtools/config.js | head -1)"
+    MACHINE_AUTHOR="$(sed -nE 's/.*machineAuthor["'\'']?[[:space:]]*:[[:space:]]*["'\'']([A-Za-z0-9._,\[\] -]+)["'\''].*/\1/p' .dmtools/config.js | head -1)"
   fi
   # Wave 2 (owner 2026-10-01): the verdict logic versions WITH the
   # reviewed pack — the unpacked pack's loop/verdict.sh WINS; the
