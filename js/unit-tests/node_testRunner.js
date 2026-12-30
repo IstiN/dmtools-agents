@@ -218,6 +218,21 @@ var REAL_COMMON_MODULES = {
     // the mapping was testRunner.js-only, so the node mirror failed ~725
     // tests with 'module not found: ../common/probeCache.js').
     probeCache: 'js/common/probeCache.js',
+    // gh-1632 owner review finding 6: the merge-train settlement split —
+    // mergeTrain re-exports it, so suites shimming mergeTrain resolve the
+    // sibling for real (pure chain: naming/guestTransplant/checkRunStamp/mcpParse).
+    mergeTrainSetlement: 'js/sm/mergeTrainSetlement.js',
+    mergeTrainNaming: 'js/sm/mergeTrainNaming.js',
+    mergeTrain: 'js/sm/mergeTrain.js',
+    // post-merge (gh-1632): guestTransplant + its trustedActors sibling are
+    // pure (machineAuthor/reviewVerdicts chain) — the settlement split needs
+    // them resolvable from the empty fallback map.
+    guestTransplant: 'js/common/guestTransplant.js',
+    trustedActors: 'js/common/trustedActors.js',
+    // checkRunStamp (shellQuote source) — pure; its one require is token_usage.
+    checkRunStamp: 'js/common/checkRunStamp.js',
+    mcpParse: 'js/common/mcpParse.js',
+    token_usage: 'js/factory/token_usage.js',
     reviewPolicy: 'js/common/reviewPolicy.js',
     findingRegistry: 'js/common/findingRegistry.js',
     reviewSpecClaims: 'js/common/reviewSpecClaims.js',

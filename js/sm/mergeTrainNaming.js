@@ -11,6 +11,13 @@ var COLDOWN_MARKER = '🚂 train-cooldown:';
 var DEFAULT_COOLDOWN_MIN = 360;
 var TRAIN_BODY_MARKER_RE = /<!--\s*dmtools-merge-train:\s*(\{[\s\S]*?\})\s*-->/;
 
+// The merge-train label vocabulary (gh-1632 owner review: the settlement
+// module splits out of mergeTrain.js and shares ONE constants home).
+var MEMBER_LABEL = 'in_merge_train';
+var TRAIN_LABEL = 'merge_train';
+var TRAIN_BRANCH_PREFIX = 'ai/train-';
+var TRAIN_PR_LABELS = ['pr_approved', 'ai_pr_reviewed', TRAIN_LABEL];
+
 // gh-1632 security (CWE-78): member branches reach shell commands — every
 // branch that crosses the manifest/assembly/delete boundary must sit in the
 // machine-owned train family with a metacharacter-free charset.
@@ -19,7 +26,8 @@ var MANIFEST_SHA_RE = /^[0-9a-f]{7,40}$/;
 
 /** A branch name allowed into manifests, settlement deletes and train PRs. */
 function isSafeTrainBranch(branch) {
-    return TRAIN_BRANCH_RE.test(String(branch || ''));
+    var b = String(branch || '');
+    return TRAIN_BRANCH_RE.test(b) && b.indexOf('..') === -1;
 }
 
 function isInt(n) {
@@ -101,6 +109,32 @@ function fenceSafe(text, maxLen) {
     return out;
 }
 
+// ── detection primitives (gh-1632 owner review: shared by mergeTrain core
+// and mergeTrainSetlement — the ONE label/branch/head reads) ──
+
+function isTrainBranch(branch) {
+    return String(branch || '').indexOf(TRAIN_BRANCH_PREFIX) === 0;
+}
+
+function labelNamesOf(prLike) {
+    return ((prLike && prLike.labels) || []).map(function (l) {
+        return (l && l.name) || l;
+    });
+}
+
+function branchOf(prLike) {
+    return (prLike && prLike.branch) || (prLike && prLike.head && prLike.head.ref) || '';
+}
+
+function headShaOf(prLike) {
+    return (prLike && prLike.headSha) || (prLike && prLike.head && prLike.head.sha) || null;
+}
+
+function isTrainPr(prLike) {
+    if (!prLike) return false;
+    return labelNamesOf(prLike).indexOf(TRAIN_LABEL) !== -1 || isTrainBranch(branchOf(prLike));
+}
+
 function trainPrTitle(members) {
     return '[train] ' + (members || []).map(function (m) {
         return '#' + m.pr;
@@ -122,6 +156,15 @@ if (typeof module !== 'undefined' && module.exports) {
         issueFromBody: issueFromBody,
         issueFromBranch: issueFromBranch,
         machineCommenterOf: machineCommenterOf,
-        fenceSafe: fenceSafe
+        fenceSafe: fenceSafe,
+        isTrainBranch: isTrainBranch,
+        labelNamesOf: labelNamesOf,
+        branchOf: branchOf,
+        headShaOf: headShaOf,
+        isTrainPr: isTrainPr,
+        MEMBER_LABEL: MEMBER_LABEL,
+        TRAIN_LABEL: TRAIN_LABEL,
+        TRAIN_BRANCH_PREFIX: TRAIN_BRANCH_PREFIX,
+        TRAIN_PR_LABELS: TRAIN_PR_LABELS
     };
 }

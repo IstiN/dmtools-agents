@@ -159,7 +159,22 @@ function loadMergeBot(mods) {
             '../common/mergeBackstop.js': backstop,
             '../common/mergeVerdictGate.js': mergeVerdictGateModuleFor(mods, backstop),
             '../common/mergeGate.js': mergeGateModuleFor(mods, backstop),
-            '../common/mergeNote.js': mergeNoteModuleFor(mods, backstop)
+            '../common/mergeNote.js': mergeNoteModuleFor(mods, backstop),
+            // gh-1632 owner review finding 4: the merged-TRAIN settlement hook.
+            './mergeTrainActions.js': loadModule('js/sm/mergeTrainActions.js', makeRequire({
+                './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({}), {}),
+                './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
+                '../common/mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
+                '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+                '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {}),
+                '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                    './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                        './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                    }), {})
+                }), {})
+            }), mods)
         }), mods);
 }
 
@@ -223,7 +238,8 @@ function fixtureHead(opts) {
 function fixture(opts) {
     opts = opts || {};
     var calls = { merges: [], adds: [], removes: [], comments: [], cli: [],
-        threads: [], threadResolves: [], threadReplies: [], debtIssues: [], debtSearches: [] };
+        threads: [], threadResolves: [], threadReplies: [], debtIssues: [], debtSearches: [],
+        closes: [] };
     var checkRuns = opts.checkRuns || [
         { status: 'COMPLETED', conclusion: 'SUCCESS' }
     ];
@@ -274,6 +290,9 @@ function fixture(opts) {
         github_add_labels: function (a) { calls.adds.push(a); return '{}'; },
         github_remove_label: function (r) { calls.removes.push(r); return '{}'; },
         github_create_comment: function (c) { calls.comments.push(c); return '{}'; },
+        // gh-1632 owner review finding 4: settlement closes member PRs (PRs are
+        // issues on GitHub) + their linked issues through this one tool.
+        github_close_issue: function (a) { calls.closes.push(a); return '{}'; },
         // gh-1418: the ack path reads its ledger base (one comments read per run).
         // NO github_get_pr_comments entry here on purpose: backstopBridgeMocks
         // (Object.assign below) owns the slot — opts.prCommentsByNumber — and
@@ -310,6 +329,42 @@ suite('mergeBot', function () {
         assert.equal(fx.crCalls[0].workspace, 'a', 'workspace is required by the Dart tool (merge leg crashed live 2026-09-29 without it)');
         assert.equal(fx.crCalls[0].repository, 'b', 'repository is required by the Dart tool');
         assert.equal(fx.crCalls[0].commitSha, 'deadbeef');
+    });
+
+    test('merging a merge_train PR settles every member immediately (gh-1632 owner finding 4)', function () {
+        var members = {
+            10: { number: 10, state: 'OPEN', head: { ref: 'ai/gh-10', sha: 'aaa1111111' },
+                labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }] },
+            11: { number: 11, state: 'OPEN', head: { ref: 'ai/gh-11', sha: 'bbb2222222' },
+                labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }] }
+        };
+        members[42] = { number: 42, state: 'OPEN', merged: true,
+            mergeable: true, mergeable_state: 'clean',
+            merge_commit_sha: 'feedc0defeedc0de',
+            head: { ref: 'ai/train-10-1c700c7', sha: '1c700c714016dc7775d265dbbc84e317f8096ce8' },
+            labels: [{ name: 'merge_train' }, { name: 'pr_approved' }, { name: 'ai_pr_reviewed' }, { name: 'ai_validating' }],
+            body: '<!-- dmtools-merge-train: ' + JSON.stringify({ members: [
+                { pr: 10, issue: 5, sha: 'aaa1111111', branch: 'ai/gh-10' },
+                { pr: 11, issue: 6, sha: 'bbb2222222', branch: 'ai/gh-11' }
+            ] }) + ' -->' };
+        var fx = fixture({
+            labels: ['merge_train', 'pr_approved', 'ai_pr_reviewed', 'ai_validating'],
+            prByNumber: members
+        });
+        var result = fx.bot.action({ jobParams: { repo: 'a/b' } });
+        assert.equal(result.success, true);
+        assert.equal(fx.calls.merges.length, 1, 'the train PR squash-merged');
+        var closed = fx.calls.closes.map(function (a) { return a.number; }).sort(function (a, b) { return a - b; });
+        assert.deepEqual(closed, [5, 6, 10, 11],
+            'both member PRs AND their linked issues closed at merge time (never stranded)');
+        var unlabeled = fx.calls.removes.filter(function (r) { return r.label === 'in_merge_train'; })
+            .map(function (r) { return r.number; }).sort();
+        assert.deepEqual(unlabeled, [10, 11], 'the freeze is stripped from both members');
+        var closeComments = fx.calls.comments.filter(function (c) {
+            return c.pullRequestId === 10 || c.pullRequestId === 11;
+        });
+        assert.equal(closeComments.length, 2, 'each member got the train close comment');
+        assert.ok(closeComments[0].text.indexOf('Merged via train PR #42') !== -1);
     });
 
     test('blocked label: bot ignores the PR even when approved + green (fa #939)', function () {

@@ -6,7 +6,8 @@ function buildVps() {
         '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
     }), {});
     var mt = loadModule('js/sm/mergeTrain.js', makeRequire({
-        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': ma }), {}),
+        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': ma,
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({ './machineAuthor.js': ma }), {}) }), {}),
     './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/machineAuthor.js': ma,
         '../common/checkRunStamp.js': crs

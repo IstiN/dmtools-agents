@@ -64,8 +64,8 @@
       "functions": 68
     },
     "js/common/smProvider.js": {
-      "lines": 1636,
-      "functions": 106
+      "lines": 1656,
+      "functions": 108
     },
     "js/common/trackers.js": {
       "lines": 1670,
@@ -148,12 +148,12 @@
       "functions": 174
     },
     "js/sm/mergeBot.js": {
-      "lines": 1013,
+      "lines": 1019,
       "functions": 55
     },
     "js/sm/sources/githubSource.js": {
-      "lines": 1500,
-      "functions": 115
+      "lines": 1503,
+      "functions": 114
     },
     "js/tcDifferentialDispatcher.js": {
       "lines": 780,

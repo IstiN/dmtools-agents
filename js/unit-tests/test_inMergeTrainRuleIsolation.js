@@ -34,7 +34,10 @@ function isoLoadSourceMod(tools) {
         '../../common/smAsync.js': smAsyncMod,
         '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
         '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-            './machineAuthor.js': isoMachineAuthor
+            './machineAuthor.js': isoMachineAuthor,
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                './machineAuthor.js': isoMachineAuthor
+            }), {})
         }), {})
     }), tools);
 }
@@ -170,7 +173,8 @@ suite('in_merge_train rule isolation: mergeBot + ciDispatchPriority subsystems',
     // ── mergeBot: the FIFO skips frozen members ──────────────────────────
     var isoMergeBotLoader = loadModule('js/unit-tests/_fixtures/mergeBotTestLoader.js', makeRequire({}, {}), {});
     var isoMergeTrainForBot = loadModule('js/sm/mergeTrain.js', makeRequire({
-        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': isoMachineAuthor }), {}),
+        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': isoMachineAuthor,
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({ './machineAuthor.js': isoMachineAuthor }), {}) }), {}),
     './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/machineAuthor.js': isoMachineAuthor,
         '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
@@ -329,5 +333,115 @@ suite('in_merge_train rule isolation: conflict-rework linkage (gh-1632)', functi
             head: { ref: 'ai/gh-500' }
         }), { owner: 'o', repo: 'r' }, { prNumber: 500, branch: 'ai/gh-500' }, true);
         assert.equal(res.cLinked, 503);
+    });
+});
+
+
+suite('in_merge_train rule isolation: emptyCapped → dissolve-stuck-train reachability (gh-1632 owner)', function () {
+
+    test('the deployed dissolve rule requires the triple redVerdict emptyCapped now stamps', function () {
+        var rule = isoDeployedRules().filter(function (r) {
+            return r.id === 'dissolve-stuck-train';
+        })[0];
+        var q = rule.query || {};
+        ['merge_train', 'validation_failed', 'rework-loop-escalated'].forEach(function (l) {
+            assert.ok((q.labels || []).indexOf(l) !== -1, 'dissolve-stuck-train requires ' + l);
+        });
+        // The transition: redVerdict.escalateEmptyCap stamps the third label on a
+        // train PR (test_redVerdict.js 'emptyCapped on a TRAIN PR stamps
+        // rework-loop-escalated'), so merge_train + validation_failed +
+        // rework-loop-escalated is REACHABLE and the stuck train dissolves
+        // instead of deadlocking without a rework arm.
+    });
+});
+
+suite('in_merge_train rule isolation: the train PR never pairs to member issues (gh-1632 owner review)', function () {
+
+    // The REAL issue→PR pairing (smProvider._ghFindOpenPr) over a preseeded
+    // open-PR list, with member labels served by prStatus — the rule layer
+    // then must exclude BOTH frozen issues in ANY PR list order.
+    function realPairingSource(prList, searchIssues) {
+        var smProviderMod = loadModule('js/common/smProvider.js', makeRequire({
+            './reviewVerdicts.js': loadModule('js/common/reviewVerdicts.js', makeRequire({
+                './machineAuthor.js': isoMachineAuthor
+            }), {}),
+            './validationLiveness.js': loadModule('js/common/validationLiveness.js', makeRequire({}), {}),
+            './mergeStateReconcile.js': loadModule('js/common/mergeStateReconcile.js', makeRequire({}), {})
+        }), {});
+        var real = smProviderMod.createSmProvider({
+            scm: { provider: 'github' },
+            repository: { owner: 'o', repo: 'r' },
+            preseed: { openPrs: prList, mergedPrs: [] }
+        });
+        var memberLabels = ['ai_validated', 'in_merge_train', 'pr_approved']; // prStatus payload dialect: string labels
+        var providerStub = {
+            findPr: function (n, prefix) { return real.findPr(n, prefix); },
+            prStatus: function (n) {
+                return { state: 'OPEN', checks: 'green', mergeState: 'CLEAN', mergeable: true,
+                    headSha: 'aaa', branch: 'ai/gh-' + n, labels: labelsByPr(n) };
+            },
+            lastReview: function () { return null; },
+            reviewThreads: function () { return null; },
+            latestVerdictRecord: function () { return null; },
+            memoPrStatus: function () {},
+            listOpenPrs: function () { return prList; },
+            // the smAsync worker re-hydrates its own provider from this snapshot
+            snapshot: function () { return { openPrs: prList, mergedPrs: [] }; }
+        };
+        function labelsByPr(n) { return memberLabels; }
+        return loadModule('js/sm/sources/githubSource.js', makeRequire({
+            '../../common/machineAuthor.js': isoMachineAuthor,
+            '../../common/smProvider.js': {
+                createSmProvider: function () { return providerStub; },
+                ghPrHeadRepoFull: smProviderMod.ghPrHeadRepoFull,
+                ghPrMaintainerCanModify: smProviderMod.ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderMod.ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderMod.ghPrIsMergeTrainCarrier
+            },
+            '../../common/smAsync.js': loadModule('js/common/smAsync.js', makeRequire({
+                './common/smProvider.js': { createSmProvider: function () { return providerStub; } }
+            }), {}),
+            '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
+            '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                './machineAuthor.js': isoMachineAuthor,
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': isoMachineAuthor
+                }), {})
+            }), {})
+        }), {
+            github_search_issues: function () {
+                return JSON.stringify([
+                    { number: 10, state: 'OPEN', labels: [{ name: 'ai_planned' }] },
+                    { number: 11, state: 'OPEN', labels: [{ name: 'ai_planned' }] }
+                ]);
+            }
+        });
+    }
+
+    function trainCarrierPr() {
+        return { number: 50, state: 'OPEN',
+            head: { label: 'o:ai/train-10-1c700c7', ref: 'ai/train-10-1c700c7' },
+            labels: [{ name: 'merge_train' }, { name: 'pr_approved' }],
+            body: 'Closes #10\nCloses #11' };
+    }
+    function memberPr(n) {
+        return { number: n, state: 'OPEN', head: { label: 'o:ai/gh-' + n, ref: 'ai/gh-' + n },
+            labels: [{ name: 'ai_validated' }, { name: 'in_merge_train' }], body: 'Closes #' + n };
+    }
+
+    ['train-first', 'members-first'].forEach(function (order) {
+        test('plan-advance excludes BOTH frozen members when the train PR is open too — ' + order, function () {
+            var prList = order === 'train-first'
+                ? [trainCarrierPr(), memberPr(10), memberPr(11)]
+                : [memberPr(11), memberPr(10), trainCarrierPr()];
+            var src = realPairingSource(prList);
+            var rule = isoDeployedRules().filter(function (r) { return r.id === 'plan-advance'; })[0];
+            var items = src.query(rule, {
+                repoInfo: { owner: 'o', repo: 'r' },
+                priorityLabels: { blocker: 'priority_blocker', medium: 'priority_medium', low: 'priority_low' }
+            });
+            assert.deepEqual((items || []).map(function (i) { return i.issueNumber; }), [],
+                'issues #10 and #11 stay excluded via their own frozen PR labels — the train PR pairs to neither');
+        });
     });
 });

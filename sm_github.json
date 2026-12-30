@@ -607,7 +607,8 @@
               "autopilot"
             ],
             "notLabels": [
-              "agent:skip",
+              "in_merge_train",
+        "agent:skip",
               "blocked"
             ],
             "sameRepo": true

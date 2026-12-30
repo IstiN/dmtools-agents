@@ -284,6 +284,16 @@ function escalateEmptyCap(ctx, deps, s) {
     } catch (e) {
         deps.warn('  \u26a0\ufe0f  empty-lap escalation post failed: ' + (e.message || e));
     }
+    // gh-1632 owner review: on a TRAIN PR the withheld arm must still stamp
+    // `rework-loop-escalated` — dissolve-stuck-train requires it, and this
+    // was the only escalation path that never did (a red train left with
+    // merge_train + validation_failed and NO rework arm deadlocked forever).
+    // Solo PRs keep the plain human-escalation contract (no label).
+    if (mergeTrain.isTrainBranch(ctx.branch) ||
+        (ctx.pr && mergeTrain.isTrainPr(ctx.pr))) {
+        safeAddLabel(deps, ctx.prNumber, 'rework-loop-escalated',
+            'empty-lap cap on a train PR — dissolve-stuck-train stays reachable');
+    }
 }
 
 function armRework(ctx, deps, link, latched) {

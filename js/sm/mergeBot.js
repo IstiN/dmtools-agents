@@ -68,6 +68,10 @@ var mergeVerdictGate = require('../common/mergeVerdictGate.js');
 // dmtools:merge-note residue marker posted after a squash-merge the
 // backstop counted anything on (pure-clean merges stay silent).
 var mergeNote = require('../common/mergeNote.js');
+// gh-1632 owner review finding 4: the event-driven merge path settles a
+// merged TRAIN PR (members close, never re-queue solo) — smAgent's
+// handleMergePrAction stays the idempotent fallback.
+var mergeTrainActionsModule = require('./mergeTrainActions.js');
 
 // Thin wrapper keeps every call site unchanged.
 function parseMcp(raw) { return mcpParse.parseMcp(raw); }
@@ -668,6 +672,8 @@ function mergedExit(run, pr, gate, verdictGate, mergedLine) {
         verdict: verdictGate && verdictGate.verdict
     });
     run.say(mergedLine);
+    // gh-1632 owner review finding 4: a squash-merged TRAIN PR settles its members here.
+    mergeTrainActionsModule.settleMergedTrainForMergeBot(run, pr);
     return 1;
 }
 

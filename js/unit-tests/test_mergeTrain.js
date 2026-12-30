@@ -2,7 +2,10 @@
 /* global loadModule, assert, test, suite, makeRequire */
 
 var mtGuestTransplant = loadModule('js/common/guestTransplant.js', makeRequire({
-    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+    './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+        './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+    }), {})
 }), {});
 
 function mtLoadMergeTrain() {

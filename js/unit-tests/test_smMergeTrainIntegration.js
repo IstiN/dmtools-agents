@@ -7,7 +7,8 @@
  */
 
 var itMachineAuthorMod = loadModule('js/common/machineAuthor.js', makeRequire({}), {});
-var itGuestTransplantMod = loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': itMachineAuthorMod }), {});
+var itTrustedActorsMod = loadModule('js/common/trustedActors.js', makeRequire({ './machineAuthor.js': itMachineAuthorMod }), {});
+var itGuestTransplantMod = loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': itMachineAuthorMod, './trustedActors.js': itTrustedActorsMod }), {});
 var itCrs = loadModule('js/common/checkRunStamp.js', makeRequire({
     '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
 }), {});
@@ -21,7 +22,8 @@ var itMta = loadModule('js/sm/mergeTrainActions.js', makeRequire({
     './mergeTrain.js': itMergeTrainMod,
     '../common/mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
     '../common/machineAuthor.js': itMachineAuthorMod,
-    '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {})
+    '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+    '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
 }), {});
 
 var IT_REPO = { owner: 'o', repo: 'r' };
@@ -116,7 +118,7 @@ suite('IT-1 (gh-1632): assemble → merge → settle (green train landing)', fun
                 13: { number: 13, state: 'OPEN', head: { ref: 'ai/gh-13', sha: 'ccc3333333' }, base: { ref: 'main' }, body: 'Closes #8' }
             },
             execResponses: [
-                { match: '/branches/main --jq', out: '1c700c714016dc7775d265dbbc84e317f8096ce8' },
+                { match: "/branches/'main' --jq", out: '1c700c714016dc7775d265dbbc84e317f8096ce8' },
                 { match: '/git/refs -X POST', out: '{"ref":"refs/heads/ai/train-10-1c700c7"}' },
                 { match: '/merges -X POST', out: '{"sha":"folded"}' },
                 { match: '/pulls -X POST', out: '{"number":50}' }
@@ -142,7 +144,7 @@ suite('IT-1 (gh-1632): assemble → merge → settle (green train landing)', fun
         var f = itFixture({
             prList: [itPrItem(10, ['pr_approved'], { branch: 'ai/gh-10' })],
             prByNumber: { 10: { number: 10, state: 'OPEN', head: { ref: 'ai/gh-10', sha: 'aaa1111111' }, base: { ref: 'main' } } },
-            execResponses: [{ match: '/branches/main --jq', out: 'abc' }]
+            execResponses: [{ match: "/branches/'main' --jq", out: 'abc' }]
         });
         var processed = [];
         itMta.handleAssembleMergeTrainAction(f.deps, itRule('assemble-merge-train'), {}, IT_REPO, { key: 'pr-10' }, 'pr-10', processed);
@@ -337,7 +339,7 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
             commentsByPr: {
                 10: [{ body: itMergeTrainMod.cooldownMarkerLine('10,11', new Date().toISOString()), user: { login: 'machine' } }]
             },
-            execResponses: [{ match: '/branches/main --jq', out: '1c700c7' }],
+            execResponses: [{ match: "/branches/'main' --jq", out: '1c700c7' }],
             jobParams: { machineAuthor: 'machine' }
         });
         var processed = [];
@@ -361,7 +363,7 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
             },
             jobParams: { machineAuthor: 'machine' },
             execResponses: [
-                { match: '/branches/main --jq', out: '1c700c7' },
+                { match: "/branches/'main' --jq", out: '1c700c7' },
                 { match: '/git/refs -X POST', out: '{"ref":"refs/heads/ai/train-10-1c700c7"}' },
                 { match: '/merges -X POST', out: '{"sha":"folded"}' },
                 { match: '/pulls -X POST', out: '{"number":51}' }
@@ -372,5 +374,65 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
         assert.deepEqual(processed, ['pr-10'], 'a different member set re-trains immediately');
         assert.ok(f.labels.indexOf('10:in_merge_train') !== -1);
         assert.ok(f.labels.indexOf('12:in_merge_train') !== -1);
+    });
+});
+
+
+suite('IT-6 (gh-1632 owner): the mergeBot settlement adapter', function () {
+
+    test('settleMergedTrainForMergeBot: non-train PRs are a no-op', function () {
+        assert.equal(itMta.settleMergedTrainForMergeBot(
+            { owner: 'o', name: 'r', jobParams: {} },
+            { number: 1, labels: [{ name: 'pr_approved' }] }), false,
+            'a non-train merged PR never triggers settlement');
+        assert.equal(itMta.settleMergedTrainForMergeBot(
+            { owner: 'o', name: 'r', jobParams: {} }, null), false,
+            'no PR payload → no settlement');
+        // a run without say: the fault warn degrades silently, never throws
+        var r = itMta.settleMergedTrainForMergeBot(
+            { owner: 'o', name: 'r', jobParams: {} },
+            { number: 50, labels: [{ name: 'merge_train' }], body: 'x' });
+        assert.equal(r, true);
+    });
+
+    test('settleMergedTrainForMergeBot: a globals fault is surfaced via say, never thrown', function () {
+        var mtaThrowing = loadModule('js/sm/mergeTrainActions.js', makeRequire({
+            './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({}), {}),
+            './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
+            '../common/mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
+            '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+            '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+            '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {}),
+            '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {})
+            }), {})
+        }), {
+            github_get_pr: function () { throw new Error('api down'); }
+        });
+        var said = [];
+        var r = mtaThrowing.settleMergedTrainForMergeBot(
+            { owner: 'o', name: 'r', jobParams: {}, say: function (m) { said.push(m); } },
+            { number: 50, labels: [{ name: 'merge_train' }], body: 'x' });
+        assert.equal(r, true, 'the carrier PR enters settlement');
+        assert.ok(said.some(function (m) {
+            return m.indexOf('merge-train settlement failed') !== -1 ||
+                m.indexOf('settlement (merge bot) fault') !== -1;
+        }), 'the fault surfaces through run.say — never thrown into the merge flow');
+    });
+
+    test('githubGlobalsIo: the shape settlement consumes (log fallback + passthrough)', function () {
+        var io = itMta.githubGlobalsIo({ machineAuthor: 'm' }, undefined);
+        assert.equal(io.dry, false);
+        assert.deepEqual(io.jobParams, { machineAuthor: 'm' });
+        assert.equal(typeof io.log, 'function');
+        io.log('quiet fallback'); // no say → silent no-op
+        assert.deepEqual(io.fetchPrCommentList(), []);
+        var heard = [];
+        var io2 = itMta.githubGlobalsIo({}, function (m) { heard.push(m); });
+        io2.log('heard');
+        assert.deepEqual(heard, ['heard']);
     });
 });

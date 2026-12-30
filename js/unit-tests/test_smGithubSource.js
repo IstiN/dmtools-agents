@@ -70,7 +70,8 @@ suite('sm github source', function () {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -1773,7 +1774,8 @@ suite('sm github source — runAsync batching', function () {
                 createSmProvider: function () { return seqStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -1861,7 +1863,8 @@ suite('sm github source — runAsync batching', function () {
                 createSmProvider: function () { return batchStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -2031,6 +2034,7 @@ function maskedGreenHarness() {
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': { createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify, ghPrAuthor: smProviderReal().ghPrAuthor },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -2672,7 +2676,8 @@ suite('sm github source: trigger fail-open overfetch (gh-922)', function () {
                 createSmProvider: function () { return localProvider; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -2996,7 +3001,8 @@ suite('sm github source: dev-on-assignment re-derive (gh-944)', function () {
                 createSmProvider: function () { return devStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -3207,7 +3213,8 @@ suite('sm github source — gh-1009 CRAP characterization (paths touched by the 
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
@@ -3337,6 +3344,7 @@ suite('sm github source: gh-1000 phantom-heal helpers', function () {
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': { createSmProvider: function () { return null; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify, ghPrAuthor: smProviderReal().ghPrAuthor },
             '../../common/smAsync.js': {},
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -3475,7 +3483,8 @@ suite('sm github source: gh-1000 phantom-heal probe edges', function () {
                 ioCacheDrop: dropSpy,
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': {},
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -3531,7 +3540,8 @@ suite('sm github source: gh-1000 IT-1 phantom self-heal through queryPrs (AC2)',
                 ioCacheDrop: ioCacheDrop,
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': {},
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -3704,7 +3714,8 @@ suite('githubSource — gh-1070 maintainer-edits probe on the PR item', function
                 },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': loadModule('js/common/smAsync.js', makeRequire({
                 './common/smProvider.js': { createSmProvider: function () {
@@ -3776,7 +3787,8 @@ suite('sm github source — guest-transplant guards (gh-1140)', function () {
                 createSmProvider: function () { return null; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -3932,7 +3944,8 @@ suite('sm github source — gh-1194 query split helpers', function () {
             '../../common/smProvider.js': Object.assign({ createSmProvider: function () { return {}; } }, {
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             }),
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {})
@@ -4037,6 +4050,26 @@ suite('sm github source — gh-1194 query split helpers', function () {
               _raw: { number: 8, labels: [] } },
             { key: 'gh-9', labels: [], pr: null, issueNumber: 9, prNumber: null }
         ]);
+    });
+
+    test('_prIssueNumber: a merge-train carrier anchors NO member issue (gh-1632 owner)', function () {
+        var gt = srcLoad();
+        assert.equal(gt._prIssueNumber(
+            { number: 50, head: { ref: 'ai/train-10-1c700c7' }, body: 'Closes #10\nCloses #11' },
+            { owner: 'o', repo: 'r' }, 'ai/gh-'), null,
+            'the train PR body never anchors a member issue in PR-carrier scans');
+        assert.equal(gt._prIssueNumber(
+            { number: 51, labels: [{ name: 'merge_train' }], head: { ref: 'ai/other' }, body: 'Closes #10' },
+            { owner: 'o', repo: 'r' }, 'ai/gh-'), null,
+            'the merge_train label alone is carrier enough');
+        assert.equal(gt._prIssueNumber(
+            { number: 10, head: { ref: 'ai/gh-10' }, body: 'Closes #10' },
+            { owner: 'o', repo: 'r' }, 'ai/gh-'), 10,
+            'a member PR still anchors its own issue');
+        assert.equal(gt._prIssueNumber(
+            { number: 12, head: { ref: 'ai/gh-12' }, body: '' },
+            { owner: 'o', repo: 'r' }, 'ai/gh-'), 12,
+            'the branch fallback still resolves a body-less member PR');
     });
 
     test('_applyIssuePrRef: OPEN item carries the live status; other state gets the closed stub', function () {
@@ -4192,7 +4225,8 @@ suite('sm github source — gh-1194 parallel issue enrichment', function () {
             '../../common/smProvider.js': Object.assign({ createSmProvider: function () { return {}; } }, {
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             }),
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {})
@@ -4404,7 +4438,8 @@ suite('sm github source: review in-progress carrier skips (gh-1540)', function (
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
@@ -4567,7 +4602,8 @@ suite('sm github source: sweep-stale-reviewing deployed query (gh-1558)', functi
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderReal().ghPrHeadRepoFull,
                 ghPrMaintainerCanModify: smProviderReal().ghPrMaintainerCanModify,
-                ghPrAuthor: smProviderReal().ghPrAuthor
+                ghPrAuthor: smProviderReal().ghPrAuthor,
+                ghPrIsMergeTrainCarrier: smProviderReal().ghPrIsMergeTrainCarrier
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),

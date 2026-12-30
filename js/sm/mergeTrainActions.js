@@ -21,6 +21,8 @@
 var mergeTrain = require('./mergeTrain.js');
 var mcpParse = require('../common/mcpParse.js').parseMcp;
 var machineAuthorModule = require('../common/machineAuthor.js');
+// gh-1632 owner review: every interpolated ref/branch in a shell command is quoted.
+var shellQuote = require('../factory/token_usage.js').shellQuote;
 var prTerminalStateModule = require('../common/prTerminalState.js');
 
 var DEFAULT_PRIORITY_LABELS = { blocker: 'priority_blocker', medium: 'priority_medium', low: 'priority_low' };
@@ -145,7 +147,7 @@ function mergeTrainIoDeps(deps) {
         },
         baseHeadSha: function (r, baseBranch) {
             var out = String(deps.exec({ command: 'gh api repos/' + r.owner + '/' + r.repo + '/branches/' +
-                baseBranch + ' --jq .commit.sha' }) || '').trim();
+                shellQuote(baseBranch) + ' --jq .commit.sha' }) || '').trim();
             return out || null;
         }
     };
@@ -316,6 +318,62 @@ function settleMergedTrainForOutcome(deps, repoInfo, ticket, outcome) {
     return outcome;
 }
 
+// ── event-driven merge path (gh-1632 owner review finding 4) ────────────
+// machine-merge squashes the TRAIN PR through mergeBot — not only smAgent's
+// handleMergePrAction — so settlement must run there too, or member PRs stay
+// frozen until the orphan sweep unfreezes shipped code back into solo lanes.
+// One idempotent entry: settle cross-checks every manifest member against the
+// live PR set (verifiedMembersOf), so a member the smAgent path already
+// settled is skipped here untouched. Idempotent fallback contract preserved:
+// smAgent's handleMergePrAction keeps settleMergedTrainForOutcome.
+
+/** Settlement io-deps built from the merge runtime's MCP tool globals (the machine-merge runtime always carries them). */
+function githubGlobalsIo(jobParams, say) {
+    var log = say || function () {};
+    return {
+        dry: false,
+        jobParams: jobParams || {},
+        log: log,
+        warn: log,
+        getPr: function (r, n) {
+            return github_get_pr({ workspace: r.owner, repository: r.repo, pullRequestId: n });
+        },
+        exec: function (o) {
+            return exec(o && o.command ? o.command : o);
+        },
+        closeIssue: function (r, n) {
+            github_close_issue({ workspace: r.owner, repository: r.repo, number: n });
+        },
+        githubTracker: function (r) {
+            return {
+                addLabel: function (n, l) {
+                    github_add_labels({ workspace: r.owner, repository: r.repo, number: n, labels: [l] });
+                },
+                removeLabel: function (n, l) {
+                    github_remove_label({ workspace: r.owner, repository: r.repo, number: n, label: l });
+                },
+                postComment: function (n, b) {
+                    github_create_comment({ workspace: r.owner, repository: r.repo, pullRequestId: n, text: b });
+                }
+            };
+        },
+        fetchPrCommentList: function () { return []; }
+    };
+}
+
+/**
+ * mergeBot's post-merge hook: settle a squash-merged TRAIN PR (non-train
+ * PRs are a no-op). settleMergedTrainForOutcome never throws (its own
+ * catch warns through run.say), so the merge flow itself cannot fail here.
+ */
+function settleMergedTrainForMergeBot(run, pr) {
+    if (!pr || namesOf(pr).indexOf(mergeTrain.TRAIN_LABEL) === -1) return false;
+    settleMergedTrainForOutcome(githubGlobalsIo(run && run.jobParams, run && run.say),
+        { owner: run.owner, repo: run.name },
+        { prNumber: pr.number, labels: namesOf(pr) }, 'merged');
+    return true;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         handleAssembleMergeTrainAction: handleAssembleMergeTrainAction,
@@ -326,6 +384,8 @@ if (typeof module !== 'undefined' && module.exports) {
         trainContext: trainContext,
         findOpenTrainPr: findOpenTrainPr,
         frozenPrs: frozenPrs,
-        openTrainMembers: openTrainMembers
+        openTrainMembers: openTrainMembers,
+        githubGlobalsIo: githubGlobalsIo,
+        settleMergedTrainForMergeBot: settleMergedTrainForMergeBot
     };
 }

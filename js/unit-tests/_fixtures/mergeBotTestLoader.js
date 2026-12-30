@@ -128,9 +128,26 @@ function loadMergeBotWith(m, extraRequire) {
             './mergeVerdictGate.js': mergeVerdictGateFor(bridge, backstop)
         }), {})
     };
+    // gh-1632 owner review finding 4: mergeBot settles a merged TRAIN PR —
+    // the real actions module, loaded against the SAME merged mock bag so its
+    // githubGlobalsIo() sees the bridge tools.
     Object.keys(extraRequire || {}).forEach(function (k) { reqMap[k] = extraRequire[k]; });
     var baseMocks = loadModule('js/unit-tests/_fixtures/backstopBridgeMocks.js', makeRequire({}, {}), {}).backstopBridgeMocks;
     var all = Object.assign({}, baseMocks, bridge || {});
+    reqMap['./mergeTrainActions.js'] = loadModule('js/sm/mergeTrainActions.js', makeRequire({
+        './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({}), {}),
+        './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
+        '../common/mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
+        '../common/machineAuthor.js': machineAuthorMod(),
+        '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+        '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {}),
+        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+            './machineAuthor.js': machineAuthorMod(),
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                './machineAuthor.js': machineAuthorMod()
+            }), {})
+        }), {})
+    }), all);
     return loadModule('js/sm/mergeBot.js', makeRequire(reqMap), all);
 }
 

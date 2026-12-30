@@ -99,6 +99,13 @@ function smLocalHelperRequireMap(trackersForSm, freshConfigLoader, mockScmModule
     var shapes = loadModule('js/common/ticketKeyShapes.js', makeRequire({}), {});
     return {
         './common/ticketKeyShapes.js': shapes,
+        // gh-748 (post-merge): the trusted-actor whitelist is required by the
+        // extracted sm modules (autopilotRunner / mergeAndParkProbes /
+        // guestTransplantRunner / prLifecycleActions) — remapped to
+        // '../common/trustedActors.js' by attachSmExtractedModules.
+        './common/trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+            './machineAuthor.js': machineAuthorReal()
+        }), {}),
         './common/linkedIssuesReport.js': loadModule('js/common/linkedIssuesReport.js', makeRequire({}), {}),
         './common/tokenUsageComment.js': loadModule('js/common/tokenUsageComment.js', makeRequire({
             './trackers.js': trackersForSm,
@@ -280,6 +287,7 @@ function makeSmAgent(opts) {
         },
         reviewThreadNodesOf: smProviderRealForGh1249().reviewThreadNodesOf,
         ghPrMaintainerCanModify: smProviderRealForGh1249().ghPrMaintainerCanModify,
+        ghPrIsMergeTrainCarrier: smProviderRealForGh1249().ghPrIsMergeTrainCarrier,
         BOOKKEEPING_CHECK_PREFIXES: smProviderRealForGh1249().BOOKKEEPING_CHECK_PREFIXES
     };
 
@@ -665,6 +673,7 @@ function makeSmAgent(opts) {
             ghPrHeadRepoFull: smProviderRealMod.ghPrHeadRepoFull,
             ghPrMaintainerCanModify: smProviderRealMod.ghPrMaintainerCanModify,
             ghPrAuthor: smProviderRealMod.ghPrAuthor,
+            ghPrIsMergeTrainCarrier: smProviderRealMod.ghPrIsMergeTrainCarrier,
             // gh-1249: the shared GraphQL reviewThreads envelope nav
             // (smAgent.fetchPrReviewThreadNodes delegates to it).
             reviewThreadNodesOf: smProviderRealMod.reviewThreadNodesOf };
@@ -798,7 +807,10 @@ function makeSmAgent(opts) {
                 '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
                 './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
                     '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                        './machineAuthor.js': machineAuthorReal()
+                        './machineAuthor.js': machineAuthorReal(),
+                        './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                            './machineAuthor.js': machineAuthorReal()
+                        }), {})
                     }), {}),
                     // gh-1632: mergeTrain delegates its naming builders to this sibling module.
                     './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),

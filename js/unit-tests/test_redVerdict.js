@@ -13,7 +13,10 @@ var rv = loadModule('js/sm/redVerdict.js', makeRequire({
     '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
     './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
         '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+            }), {}),
         }), {}),
         // gh-1632: mergeTrain delegates its naming builders to this sibling module.
         './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
@@ -226,6 +229,18 @@ suite('redVerdict: handle', function () {
         rv.handle(ctx(), h.deps);
         assert.deepEqual(h.adds, []);
         assert.ok(h.comments[0].body.indexOf('MERGED/CLOSED') !== -1);
+    });
+
+    test('emptyCapped on a TRAIN PR stamps rework-loop-escalated — dissolve-stuck-train stays reachable (gh-1632 owner)', function () {
+        var marks = { redHeads: {}, emptyLaps: {} };
+        marks.redHeads[HEAD] = 2; marks.emptyLaps[HEAD] = 1;
+        var h = harness({ runs: [RED], marks: marks });
+        rv.handle(ctx({ branch: 'ai/train-10-abc1234' }), h.deps);
+        assert.ok(h.adds.indexOf('2148:rework-loop-escalated') !== -1,
+            'a withheld train arm must still stamp the dissolve-stuck-train precondition');
+        var h2 = harness({ runs: [RED], marks: marks });
+        rv.handle(ctx({ branch: 'ai/gh-10' }), h2.deps);
+        assert.deepEqual(h2.adds, [], 'a SOLO PR keeps the plain human-escalation contract (no label)');
     });
 
     test('empty-lap cap → withheld + escalation (post failure tolerated)', function () {

@@ -34,7 +34,10 @@ var NOOP_MODULE = {};
 var mergeTrainForReworkSetup = loadModule('js/sm/mergeTrain.js', makeRequire({
     './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
     '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-        './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+        './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+        './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+        }), {}),
     }), {}),
     '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
     '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
@@ -78,7 +81,10 @@ function loadPreCliReworkSetup(configLoaderStub, mocks) {
     var mergeTrainStub = loadModule('js/sm/mergeTrain.js', makeRequire({
         './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+            './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+            }), {}),
         }), {}),
         '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
         '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
@@ -519,7 +525,10 @@ function makeActionHarness(overides) {
             './restoreFromReleases.js': NOOP_MODULE,
             './sm/mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
                 '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                    './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                        './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                    }), {}),
                 }), {}),
                 // gh-1632: mergeTrain delegates its naming builders to this sibling module.
                 './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
@@ -601,7 +610,10 @@ function makeContractHarness(opts) {
             './restoreFromReleases.js': NOOP_MODULE,
             './sm/mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
                 '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                    './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                        './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                    }), {}),
                 }), {}),
                 // gh-1632: mergeTrain delegates its naming builders to this sibling module.
                 './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
