@@ -5,9 +5,13 @@
 
 var guestTransplantModule = require('../common/guestTransplant.js');
 var trustedActorsModule = require('../common/trustedActors.js');
-function cliText(res) {
-  return String(res && (res.output || res.stdout) || res || '');
-}
+// gh-1636 rework: the ONE shared probe-text shims (cliText /
+// parseCommentsArray / firstMachineLogin) — the transport spellings the
+// sibling sm runners share, never a second implementation here.
+var probeTextModule = require('./probeText.js');
+var cliText = probeTextModule.cliText;
+var parseCommentsArray = probeTextModule.parseCommentsArray;
+var firstMachineLogin = probeTextModule.firstMachineLogin;
 function guestExec(deps, repoInfo, command) {
   return {
     out: cliText(deps.exec({
@@ -24,16 +28,6 @@ function guestBranchExists(deps, repoInfo, branch) {
   } catch (e) {
     return false;
   }
-}
-function parseCommentsArray(raw) {
-  if (!raw) {
-    return [];
-  }
-  var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (Array.isArray(parsed)) {
-    return parsed;
-  }
-  return parsed.comments || parsed.items || [];
 }
 function guestMarker(deps, repoInfo, prNumber, machineLogins) {
   try {
@@ -347,9 +341,6 @@ function buildTransplantSourceInput(prNumber, ticket) {
     draft: !!ticket.draft,
     state: ticket.pr && ticket.pr.state || 'OPEN'
   };
-}
-function firstMachineLogin(machineLogins) {
-  return Array.isArray(machineLogins) && machineLogins.length ? machineLogins[0] : null;
 }
 // The transplant decision's pure input bundle (the transport probes
 // ride in; the decision itself is unit-tested and pure).

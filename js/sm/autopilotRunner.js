@@ -11,21 +11,13 @@
 
 var autopilotModule = require('../common/autopilot.js');
 var trustedActorsModule = require('../common/trustedActors.js');
-
-function cliText(res) {
-  return String(res && (res.output || res.stdout) || res || '');
-}
-
-function parseCommentsArray(raw) {
-  if (!raw) {
-    return [];
-  }
-  var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (Array.isArray(parsed)) {
-    return parsed;
-  }
-  return parsed.comments || parsed.items || [];
-}
+// gh-1636 rework: the ONE shared probe-text shims (cliText /
+// parseCommentsArray / firstMachineLogin) — the transport spellings the
+// sibling sm runners share, never a second implementation here.
+var probeTextModule = require('./probeText.js');
+var cliText = probeTextModule.cliText;
+var parseCommentsArray = probeTextModule.parseCommentsArray;
+var firstMachineLogin = probeTextModule.firstMachineLogin;
 
 function autopilotMarker(deps, repoInfo, prNumber, machineLogins) {
   try {
@@ -116,11 +108,6 @@ function autopilotSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trus
 // state when present, else the ticket's own.
 function ticketStateOf(ticket) {
   return (ticket.pr && ticket.pr.state) ? ticket.pr.state : ticket.state;
-}
-
-// The first configured machine login, or null (no machine identity).
-function firstMachineLogin(machineLogins) {
-  return (Array.isArray(machineLogins) && machineLogins.length) ? machineLogins[0] : null;
 }
 
 // A decision with no steps consumes nothing (only the noop counts).

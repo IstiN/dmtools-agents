@@ -274,20 +274,23 @@ function handleCompleteValidationAction(deps, repoInfo, ticket, key, processedKe
     deps.error('  ❌ complete_validation failed for ' + key + ': ' + (e.message || e));
   }
 }
+// gh-1636: the arm gate keys on the deployment's trustedActors
+// whitelist (env > jobParams/config > [owner]); the pure core keeps
+// legacy semantics only when the list is absent, and the wiring always
+// passes it. The ONE resolution the human-armed lane handlers share.
+function armGateTrustedActors(deps, effectiveConfig, repoInfo) {
+  return trustedActorsModule.resolveTrustedActors({
+    jobParams: deps.jobParams, config: effectiveConfig, owner: repoInfo.owner,
+    error: function (msg) { deps.warn('  ⚠️  ' + msg); }
+  });
+}
 function handleTransplantGuestPrAction(deps, guestCfg, effectiveConfig, repoInfo, ticket, key, processedKeys) {
   try {
     if (!guestCfg) {
       deps.log('  ⏸️  ' + key + ' guest-transplant inert (no smGuestTransplant) — skipped');
       return;
     }
-    // gh-1636: the arm gate keys on the deployment's trustedActors
-    // whitelist (env > jobParams/config > [owner]); the pure core keeps
-    // legacy semantics only when the list is absent, and the wiring
-    // always passes it.
-    var trustedActors = trustedActorsModule.resolveTrustedActors({
-      jobParams: deps.jobParams, config: effectiveConfig, owner: repoInfo.owner,
-      error: function (msg) { deps.warn('  ⚠️  ' + msg); }
-    });
+    var trustedActors = armGateTrustedActors(deps, effectiveConfig, repoInfo);
     if (deps.transplantGuestPrAction(repoInfo, ticket, guestCfg, deps.verdictMachineLogins(effectiveConfig), trustedActors)) {
       processedKeys.push(key);
     }
@@ -344,14 +347,7 @@ function handleEnrollAutopilotPrAction(deps, autoCfg, effectiveConfig, repoInfo,
       deps.log('  ⏸️  ' + key + ' autopilot inert (no smAutopilot) — skipped');
       return;
     }
-    // gh-1636: the arm gate keys on the deployment's trustedActors
-    // whitelist (env > jobParams/config > [owner]); the pure core keeps
-    // legacy semantics only when the list is absent, and the wiring
-    // always passes it.
-    var trustedActors = trustedActorsModule.resolveTrustedActors({
-      jobParams: deps.jobParams, config: effectiveConfig, owner: repoInfo.owner,
-      error: function (msg) { deps.warn('  ⚠️  ' + msg); }
-    });
+    var trustedActors = armGateTrustedActors(deps, effectiveConfig, repoInfo);
     if (deps.enrollAutopilotPrAction(repoInfo, ticket, autoCfg, deps.verdictMachineLogins(effectiveConfig), trustedActors)) {
       processedKeys.push(key);
     }
