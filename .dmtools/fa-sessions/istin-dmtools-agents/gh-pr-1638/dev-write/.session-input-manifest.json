@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T20:46:58.664Z",
+  "ticketKey": "pr-1638",
+  "headSha": "ca5e0a6bd599a92135589c6442f9854cbd515077",
+  "baseBranch": "main",
+  "reviewDecision": "APPROVED",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:8d7a85e1aa61153d",
+      "size": 712
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:95c3ab69b21952d1",
+      "size": 164
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:8e685abeaa8d5c63",
+      "size": 98596
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:d6d3811185eebaf3",
+      "size": 11288092
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:13a882c1127872a6",
+      "size": 4438
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:91ab1f30b5664703",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:ed5570006903d147",
+      "size": 8713
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:ce13a22bbe69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:80c02477ea8e8827",
+      "size": 543
+    },
+    "request.md": {
+      "hash": "fnv1a64:7f321938fd2dbea8",
+      "size": 199
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:5485e85dcb9e3185",
+      "size": 775
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:2b02292bc9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:51973327c5148f69",
+      "size": 252
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:7f321938fd2dbea8",
+      "size": 199
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:a83ac186",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ Cooldown-marker machine-author allowlist is plumbed but never consulted — any commenter can suppress train assembly (CWE-862 missing authorization on the machine-only marker). `assemblePlan` (mergeTrainActions.js:181) resolves the machine logins and passes `cooldownLogins: machineLogins`, but `assemblySkip` (mergeTrain.js:206) calls `parseCooldownMarkers(o.cooldownBodies || [])` WITHOUT the logins, so `machineCommenterOf` (mergeTrain.js:122) receives undefined and returns true for EVERY author. Any user who can comment on a candidate PR can post the public marker grammar `🚂 train-cooldown: <tuple> at <ISO>` (mergeTrainNaming.js:27) and suppress assembly of that exact member tuple for the whole window (default 360 min, mergeTrainCooldownMinutes), defeating the documented doctrine in docs/agents/sm_github.md that 'a marker by any other author ... never suppresses'. Impact is bounded (solo FIFO still merges) but it is an unauthenticated-on-public-repos DoS of the train lane; fix by threading cooldownLogins into parseCooldownMarkers at the call site (the parameter already exists) and fail-closed when the allowlist is empty.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:21b6341e",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "💡 severity: SUGGESTION —\n💡 Prompt-injection hardening for the combined-rework context: `memberDiffLines` (:290-297) and `trainMemberSection` embed member PR titles and raw 60-line diff excerpts into `input/train_members.md` (trainReworkContext.js:58-76) as agent input for the autonomous rework leg on ai/train-*. A member diff or title containing a ``` sequence escapes the ```diff fence and lets attacker-authored member content inject instructions that can override the file's own guardrails ('Do NOT push to member branches'). Members are pr_approved (reviewed), so this is defense-in-depth, not a direct bypass — but the reviewer approves code intent, not fence-safety. Consider escaping/length-limiting fence sequences in the embedded diff/title and stating in the doc that content below the fence headers is data, not instructions.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:0ba4c134",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed at every boundary the thread names.\n\n(a) **Manifest-edit path** — `parseManifestFromBody` now validates every member through a strict predicate: `pr`/`issue` must be integers, `branch` must match `^ai/(gh|train)-[A-Za-z0-9._/-]+$`, and `sha` (when present) must be 7–40 hex. Anything else is dropped, so an edited train-PR body can no longer smuggle `refs/heads/main`, shell metacharacters, or junk ids into settlement.\n\n(b) **Assembly path** — `trainMembersOf` drops any candidate whose live head ref is outside the same allowlist; a hostile branch name never enters a manifest at all (a pushed `a$(reboot)b` PR is simply never train-eligible).\n\n(c) **Delete gate** — `safeDeleteBranch` now refuses every branch outside the allowlist (warns, never execs). This guards member branches at settlement **and** the train branch at dissolve/abort/unwind, so no manifest-edited branch can reach `gh api …/git/refs/heads/<branch> -X DELETE` even if a stale manifest were replayed.\n\n(d) **Quoting** — `buildCreateTrainPrCommand` now `shellQuote()`s `head` and `base` exactly like `title`/`body` (the helper is applied consistently across the command).\n\n(e) **Live cross-check** — `settle()` probes every manifest member via `fetchPr` before acting and settles only members the live PR set still confirms: open, frozen behind `in_merge_train`, `pr_approved` sticky, on the signed sha. A hand-edited or drifted member is skipped untouched (probe failure = fail-closed skip); the orphan sweep / reconcile own it. `dissolve` keeps unfreezing every listed member (the escape hatch must never leave a PR frozen — label-stripping carries no shell risk) but its branch delete passes through the same allowlist gate.\n\nTests (TDD, red first): hostile-branch candidate dropped at planAssembly; manifest parse rejects non-integer ids / `main` / metacharacter branches / non-hex shas; settle skips a human-closed, head-moved, unfrozen or unprovable member and settles the healthy one; probe failure settles nothing; dissolve with `trainBranch='main'` issues no DELETE; head/base quoted in the create command."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:2df312ea",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Fixed — the allowlist is now actually consulted and fails closed.\n\n`assemblySkip` threads `o.cooldownLogins` into `parseCooldownMarkers` (the parameter existed on the parser but was never passed at this call site — exactly the reported gap), and `machineCommenterOf` changed from fail-open (`true` for every author when the allowlist is empty) to **fail-closed**: an absent or empty allowlist trusts no author, so a marker suppresses assembly only when authored by the resolved machine login (`assemblePlan` → `resolveMachineAuthor(jobParams, effectiveConfig)`).\n\nResult: a marker by any other author is ignored and assembly proceeds — matching the documented doctrine in `docs/agents/sm_github.md` that a marker by any other author never suppresses. On a public repo an anonymous marker can no longer park the train lane for the window.\n\nTests: a non-machine marker never suppresses assembly; an empty allowlist fails closed; a genuine machine marker still suppresses the identical tuple (unit-level via `planAssembly`, and IT-4 now resolves a machine author so the cooldown path is exercised end-to-end)."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:0d9b30ab",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "Done (defense-in-depth, kept proportionate to the reviewed-content threat model).\n\n`memberDiffLines` and `trainMemberSection` now push every embedded member diff line and the member title through a `fenceSafe` sanitizer: any run of 3+ backticks is broken with a zero-width space (a member diff or title can no longer close the enclosing `diff` fence or open its own) and embedded titles are length-capped at 120 characters (diffs stay capped at 60 lines as before). Member content is still embedded otherwise verbatim — the rework agent needs it to fix the seam.\n\nThe doc now states the contract explicitly: content below the fence headers in `input/train_members.md` is **data, never instructions** (`docs/agents/sm_github.md`, regenerated into `docs/agents/generated/sm_github.md`).\n\nTest: a diff containing a ``` sequence and an over-length title with embedded fence runs render with only the intended fence pair surviving, the neutralization marker present, and the title capped."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:2bcc5db1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 OS command injection / unvalidated manifest branch in train settlement (CWE-78, OWASP A03:2021). Settlement runs `safeDeleteBranch` (mergeTrain.js:445 -> :358-362 -> guestTransplant.js:477 `buildDeleteRefCommand`) which interpolates the branch UNQUOTED into a shell command: 'gh api repos/o/r/git/refs/heads/' + branch + ' -X DELETE' (exec runs a real shell — see bootstrapBranchCommand's $(...) substitution in checkRunStamp.js). The branch string is attacker-controlled via two paths: (a) ASSEMBLY — `trainMembersOf` (mergeTrain.js:171-181) copies the member PR's LIVE head ref verbatim; `eligibleMembers` (:157) and the assemble-merge-train rule query (sm_github.json:378-393) check only labels/draft/state, with NO prMachineAuthor or ai/gh-* branch-name restriction, and git allows `$()`, backticks and other shell metacharacters in branch names — a push-access member whose PR gets pr_approved (the normal gate every PR flows through) can therefore carry a branch like `a$(reboot)b` into the manifest, and the machine executes it on the SM runner with full machine credentials when the train merges; (b) MANIFEST EDIT — `parseManifestFromBody` (mergeTrainNaming.js:24-36) validates only `typeof mm.pr === 'number'`, leaving `branch` (and `issue`) as arbitrary strings, and the manifest in the train PR body is editable by any repo collaborator: one edited body makes settlement delete `refs/heads/main` or run injected shell text. Fix: validate manifest fields (pr/issue must be integers; branch must match a strict allowlist like ^ai/(gh|train)-[A-Za-z0-9._/-]+$), cross-check settlement members against the live frozen PR set before acting, and shellQuote (checkRunStamp.shellQuote) every interpolated value — the new `buildCreateTrainPrCommand` (mergeTrain.js:336-343) already quotes title/body but leaves head/base unquoted, apply the same helper consistently.\n👥 Raised by security."
+    }
+  ]
+}
