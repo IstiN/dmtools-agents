@@ -160,7 +160,13 @@ suite('IT-1 (gh-1632): assemble → merge → settle (green train landing)', fun
                     merge_commit_sha: 'feedc0defeedc0de',
                     head: { ref: 'ai/train-10-1c700c7' },
                     body: itManifestBody(IT_MEMBERS)
-                }
+                },
+                10: { number: 10, state: 'OPEN', head: { ref: 'ai/gh-10', sha: 'aaa1111111' },
+                    labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }] },
+                11: { number: 11, state: 'OPEN', head: { ref: 'ai/gh-11', sha: 'bbb2222222' },
+                    labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }] },
+                13: { number: 13, state: 'OPEN', head: { ref: 'ai/gh-13', sha: 'ccc3333333' },
+                    labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }] }
             }
         });
         var ticket = { prNumber: 50, labels: [{ name: 'merge_train' }, { name: 'pr_approved' }] };
@@ -205,7 +211,7 @@ suite('IT-3 (gh-1632): orphan freeze recovery mid-flight', function () {
                 itPrItem(50, ['merge_train', 'pr_approved', 'ai_pr_reviewed'], { branch: 'ai/train-10-x' })
             ],
             prByNumber: {
-                50: { number: 50, state: 'OPEN', head: { ref: 'ai/train-10-x' }, body: itManifestBody([{ pr: 10, issue: 5, sha: 'a', branch: 'ai/gh-10' }]) }
+                50: { number: 50, state: 'OPEN', head: { ref: 'ai/train-10-x' }, body: itManifestBody([{ pr: 10, issue: 5, sha: 'aaa1111111', branch: 'ai/gh-10' }]) }
             }
         });
         var processed = [];
@@ -222,7 +228,7 @@ suite('IT-3 (gh-1632): orphan freeze recovery mid-flight', function () {
                 itPrItem(10, ['in_merge_train'], { branch: 'ai/gh-10' }),
                 itPrItem(50, ['merge_train', 'pr_approved', 'ai_pr_reviewed'], { branch: 'ai/train-10-x' })
             ],
-            prByNumber: { 50: { number: 50, state: 'OPEN', head: { ref: 'ai/train-10-x' }, body: itManifestBody([{ pr: 10, issue: 5, sha: 'a', branch: 'ai/gh-10' }]) } }
+            prByNumber: { 50: { number: 50, state: 'OPEN', head: { ref: 'ai/train-10-x' }, body: itManifestBody([{ pr: 10, issue: 5, sha: 'aaa1111111', branch: 'ai/gh-10' }]) } }
         });
         var processed = [];
         itMta.handleSweepOrphanInMergeTrainAction(f.deps, itRule('sweep-orphan-in-merge-train'), {}, IT_REPO, { key: 'pr-10' }, 'pr-10', processed);
@@ -331,7 +337,8 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
             commentsByPr: {
                 10: [{ body: itMergeTrainMod.cooldownMarkerLine('10,11', new Date().toISOString()), user: { login: 'machine' } }]
             },
-            execResponses: [{ match: '/branches/main --jq', out: '1c700c7' }]
+            execResponses: [{ match: '/branches/main --jq', out: '1c700c7' }],
+            jobParams: { machineAuthor: 'machine' }
         });
         var processed = [];
         itMta.handleAssembleMergeTrainAction(f.deps, itRule('assemble-merge-train'), {}, IT_REPO, { key: 'pr-10' }, 'pr-10', processed);
@@ -352,6 +359,7 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
             commentsByPr: {
                 10: [{ body: itMergeTrainMod.cooldownMarkerLine('10,11', new Date().toISOString()), user: { login: 'machine' } }]
             },
+            jobParams: { machineAuthor: 'machine' },
             execResponses: [
                 { match: '/branches/main --jq', out: '1c700c7' },
                 { match: '/git/refs -X POST', out: '{"ref":"refs/heads/ai/train-10-1c700c7"}' },

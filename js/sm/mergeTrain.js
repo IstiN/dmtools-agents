@@ -80,19 +80,8 @@ function isTrainPr(prLike) {
  * (The same linkage the SM rules read from the query items — expressed
  * here so the train actions resolve it from RAW PR payloads.)
  */
-function issueFromBody(prObj) {
-    var m = /(?:closes|fixes|resolves)\s+#(\d+)/i.exec(String((prObj && prObj.body) || ''));
-    return m ? parseInt(m[1], 10) : null;
-}
-
-function issueFromBranch(prObj) {
-    var ref = (prObj && prObj.head && prObj.head.ref) || (prObj && prObj.branch) || '';
-    var bm = /(?:^|\/)gh-(\d+)$/i.exec(String(ref));
-    return bm ? parseInt(bm[1], 10) : null;
-}
-
 function linkedIssueOf(prObj) {
-    return issueFromBody(prObj) || issueFromBranch(prObj);
+    return naming.issueFromBody(prObj) || naming.issueFromBranch(prObj);
 }
 
 function buildTrainPrBody(members) {
@@ -110,18 +99,12 @@ function buildTrainPrBody(members) {
 
 // ── cooldown tuple markers (pure) ────────────────────────────────────────
 
-/** A comment authored by one of the machine logins (any author when no allowlist). */
-function machineCommenterOf(comment, machineLogins) {
-    if (!machineLogins || !machineLogins.length) return true;
-    return machineLogins.indexOf(String((comment && comment.user && comment.user.login) || '')) !== -1;
-}
-
 /** One comment's cooldown marker, or null (wrong author / no parseable marker). */
 function cooldownMarkerOf(comment, machineLogins) {
     var body = String((comment && comment.body) || '');
     var idx = body.indexOf(naming.COLDOWN_MARKER);
     if (idx === -1) return null;
-    if (!machineCommenterOf(comment, machineLogins)) return null;
+    if (!naming.machineCommenterOf(comment, machineLogins)) return null;
     var m = /^(\S+) at (\S+)$/.exec(body.substring(idx + naming.COLDOWN_MARKER.length).trim());
     return m ? { tuple: m[1], at: m[2] } : null;
 }
@@ -191,7 +174,9 @@ function trainMembersOf(candidates) {
             branch: branchOf(prLike)
         };
     }).filter(function (m) {
-        return m.pr && m.sha;
+        // gh-1632 security: the manifest branch feeds shell commands —
+        // only machine-owned train-family branch names are ever accepted.
+        return m.pr && m.sha && naming.isSafeTrainBranch(m.branch);
     });
 }
 
@@ -203,7 +188,7 @@ function assemblySkip(o, members, tuple, nowMs) {
     if (members.length < 2) {
         return { action: 'skip', reason: 'fewer-than-two' };
     }
-    if (cooldownActive(parseCooldownMarkers(o.cooldownBodies || []), tuple, nowMs, o.cooldownMin)) {
+    if (cooldownActive(parseCooldownMarkers(o.cooldownBodies || [], o.cooldownLogins), tuple, nowMs, o.cooldownMin)) {
         return { action: 'skip', reason: 'cooldown', tuple: tuple };
     }
     return null;
@@ -238,6 +223,8 @@ function memberFrozenState(live, m) {
     return {
         blocked: labels.indexOf('blocked') !== -1 || labels.indexOf('agent:skip') !== -1,
         approved: labels.indexOf('pr_approved') !== -1,
+        frozen: labels.indexOf(MEMBER_LABEL) !== -1,
+        open: String(live.state || 'OPEN').toUpperCase() === 'OPEN',
         headMoved: !!(liveSha && m.sha && liveSha !== m.sha)
     };
 }
@@ -291,7 +278,9 @@ function memberDiffLines(o, m) {
     var diff = o.diffByPr && o.diffByPr[m.pr];
     if (!diff) return [];
     return ['Member diff (truncated context):', '```diff']
-        .concat(String(diff).split('\n').slice(0, 60))
+        .concat(String(diff).split('\n').slice(0, 60).map(function (line) {
+            return naming.fenceSafe(line);
+        }))
         .concat(['```', '']);
 }
 
@@ -300,7 +289,7 @@ function trainMemberSection(m, o) {
     return ['## Member PR #' + m.pr + (m.issue ? ' (issue #' + m.issue + ')' : ''),
         '- Branch: `' + (m.branch || '?') + '`',
         '- Head: `' + (m.sha || '?') + '`']
-        .concat(o.titleByPr && o.titleByPr[m.pr] ? ['- Title: ' + o.titleByPr[m.pr]] : [])
+        .concat(o.titleByPr && o.titleByPr[m.pr] ? ['- Title: ' + naming.fenceSafe(o.titleByPr[m.pr], 120)] : [])
         .concat([''])
         .concat(memberDiffLines(o, m));
 }
@@ -337,8 +326,8 @@ function buildCreateTrainPrCommand(owner, repo, title, head, base, body) {
     var q = checkRunStampModule.shellQuote;
     return 'gh api repos/' + owner + '/' + repo + '/pulls -X POST' +
         ' -f title=' + q(title) +
-        ' -f head=' + head +
-        ' -f base=' + base +
+        ' -f head=' + q(head) +
+        ' -f base=' + q(base) +
         ' -f body=' + q(body);
 }
 
@@ -357,6 +346,12 @@ function safeIo(deps, warnText, op) {
 
 function safeDeleteBranch(deps, repoInfo, branch) {
     if (!branch) return false;
+    // gh-1632 security (CWE-78): the branch reaches the shell — only the
+    // machine-owned train family may ever be deleted.
+    if (!naming.isSafeTrainBranch(branch)) {
+        deps.warn('  ⚠️  branch delete refused (outside the train-branch allowlist): ' + branch);
+        return false;
+    }
     return safeIo(deps, 'branch delete ' + branch, function () {
         deps.exec({ command: guestTransplant.buildDeleteRefCommand(repoInfo.owner, repoInfo.repo, branch) });
     });
@@ -463,9 +458,38 @@ function settleMember(deps, repoInfo, p) {
     }
 }
 
+/**
+ * gh-1632 security: settlement acts ONLY on manifest members the live PR set
+ * still confirms — open, frozen behind in_merge_train, pr_approved sticky and
+ * on the signed sha. A member edited into the manifest by hand (or drifted
+ * from it) is skipped untouched; the orphan sweep / reconcile own it.
+ */
+function verifiedMembersOf(deps, repoInfo, members) {
+    return (members || []).filter(function (m) {
+        var live = null;
+        try {
+            live = deps.fetchPr(repoInfo, m.pr);
+        } catch (eProbe) {
+            live = null;
+        }
+        if (!live) {
+            deps.warn('  ⚠️  settlement skipped member #' + m.pr + ' — live probe failed (fail-closed)');
+            return false;
+        }
+        var f = memberFrozenState(live, m);
+        if (!f.open || !f.frozen || !f.approved || f.headMoved) {
+            deps.warn('  ⚠️  settlement skipped member #' + m.pr +
+                ' — live: open=' + f.open + ' frozen=' + f.frozen + ' approved=' + f.approved + ' headMoved=' + f.headMoved);
+            return false;
+        }
+        return true;
+    });
+}
+
 /** Post-merge settlement: close members, strip the freeze, close issues, delete branches. */
 function settle(deps, repoInfo, trainPr, members, mergeCommitSha, trainBranch) {
-    var plan = settlementPlan(members, trainPr, mergeCommitSha);
+    var verified = deps.dry ? (members || []) : verifiedMembersOf(deps, repoInfo, members);
+    var plan = settlementPlan(verified, trainPr, mergeCommitSha);
     plan.forEach(function (p) {
         if (deps.dry) {
             deps.log('  🧪 [dry] would close member PR #' + p.pr + ' ("' + p.closeComment + '")' +
@@ -476,7 +500,7 @@ function settle(deps, repoInfo, trainPr, members, mergeCommitSha, trainBranch) {
     });
     if (trainBranch) safeDeleteBranch(deps, repoInfo, trainBranch);
     deps.log('  🚂 train settled: PR #' + trainPr + ' merged at ' + naming.shortSha(mergeCommitSha) +
-        ' — members closed ' + naming.memberTuple(members));
+        ' — members closed ' + naming.memberTuple(verified));
 }
 
 function unfreezeMembers(deps, repoInfo, members) {
@@ -580,6 +604,7 @@ if (typeof module !== 'undefined' && module.exports) {
         branchOf: branchOf,
         headShaOf: headShaOf,
         linkedIssueOf: linkedIssueOf,
+        isSafeTrainBranch: naming.isSafeTrainBranch,
         manifestMarker: naming.manifestMarker,
         parseManifestFromBody: naming.parseManifestFromBody,
         trainPrTitle: naming.trainPrTitle,

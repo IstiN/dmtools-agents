@@ -28,6 +28,17 @@ function execResponseFor(opts, command) {
     return null;
 }
 
+/** Live frozen PR payloads matching signed members (the settle cross-check probe, gh-1632). */
+function frozenLiveBy(members) {
+    var live = {};
+    (members || []).forEach(function (m) {
+        live[m.pr] = { number: m.pr, state: 'OPEN',
+            labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }],
+            head: { ref: m.branch, sha: m.sha } };
+    });
+    return live;
+}
+
 function pr(n, labels, extra) {
     var p = {
         number: n,
@@ -105,7 +116,7 @@ suite('mergeTrain: pure core (gh-1632)', function () {
             { body: line, user: { login: 'machine-bot' } },
             { body: 'unrelated', user: { login: 'machine-bot' } }
         ];
-        var marks = mtModule.parseCooldownMarkers(bodies);
+        var marks = mtModule.parseCooldownMarkers(bodies, ['machine-bot']);
         assert.equal(marks.length, 1);
         assert.equal(marks[0].tuple, '10,11,13');
         assert.equal(marks[0].at, '2026-01-01T00:00:00.000Z');
@@ -114,6 +125,62 @@ suite('mergeTrain: pure core (gh-1632)', function () {
         // machine-login allowlist: a forged marker from another login is ignored
         var forged = mtModule.parseCooldownMarkers([{ body: line, user: { login: 'rando' } }], ['machine-bot']);
         assert.equal(forged.length, 0, 'non-machine markers never count');
+    });
+
+    test('parseCooldownMarkers fails closed when no machine allowlist is given (gh-1632 security)', function () {
+        // gh-1632 security: an absent/empty allowlist must trust NO author —
+        // an unauthenticated marker can otherwise suppress the train lane.
+        var line = mtModule.cooldownMarkerLine('10,11', '2026-01-01T00:00:00.000Z');
+        assert.deepEqual(mtModule.parseCooldownMarkers([{ body: line, user: { login: 'machine-bot' } }]), [],
+            'no allowlist → no trusted authors');
+        assert.deepEqual(mtModule.parseCooldownMarkers([{ body: line, user: { login: 'machine-bot' } }], []), [],
+            'empty allowlist → no trusted authors');
+    });
+
+    test('planAssembly consults the cooldown allowlist and fails closed (gh-1632 security)', function () {
+        var line = mtModule.cooldownMarkerLine('10,11', '2026-01-01T00:00:00.000Z');
+        var now = Date.UTC(2026, 0, 1, 1, 0); // 1h after the marker — inside a 360min window
+        var cands = [pr(10, ['pr_approved'], { branch: 'ai/gh-10', headSha: 'aaa1111111' }),
+                     pr(11, ['pr_approved'], { branch: 'ai/gh-11', headSha: 'bbb2222222' })];
+        var base = { candidates: cands, baseBranch: 'main', baseHeadSha: '1c700c714016dc7775d265dbbc84e317f8096ce8',
+            now: now, cooldownMin: 360 };
+        var rando = mtModule.planAssembly(Object.assign({}, base, {
+            cooldownBodies: [{ body: line, user: { login: 'rando' } }], cooldownLogins: ['machine-bot'] }));
+        assert.equal(rando.action, 'assemble', 'a non-machine marker never suppresses assembly');
+        var noList = mtModule.planAssembly(Object.assign({}, base, {
+            cooldownBodies: [{ body: line, user: { login: 'machine-bot' } }], cooldownLogins: [] }));
+        assert.equal(noList.action, 'assemble', 'an empty allowlist fails closed — nobody is trusted');
+        var byMachine = mtModule.planAssembly(Object.assign({}, base, {
+            cooldownBodies: [{ body: line, user: { login: 'machine-bot' } }], cooldownLogins: ['machine-bot'] }));
+        assert.equal(byMachine.action, 'skip');
+        assert.equal(byMachine.reason, 'cooldown', 'a genuine machine marker still suppresses');
+    });
+
+    test('isSafeTrainBranch: the manifest/delete branch allowlist (gh-1632 security)', function () {
+        assert.equal(mtModule.isSafeTrainBranch('ai/gh-10'), true);
+        assert.equal(mtModule.isSafeTrainBranch('ai/train-10-1c700c7'), true);
+        assert.equal(mtModule.isSafeTrainBranch('ai/gh-10/sub_dir.v2'), true);
+        assert.equal(mtModule.isSafeTrainBranch('main'), false, 'settlement may never touch main');
+        assert.equal(mtModule.isSafeTrainBranch('a$(reboot)b'), false);
+        assert.equal(mtModule.isSafeTrainBranch('ai/gh-10`id`'), false);
+        assert.equal(mtModule.isSafeTrainBranch('"ai/gh-10; reboot'), false);
+        assert.equal(mtModule.isSafeTrainBranch(null), false);
+    });
+
+    test('parseManifestFromBody: only integer ids, hex shas and train-family branches survive (gh-1632 security)', function () {
+        var membersIn = [
+            { pr: 10, issue: 5, sha: 'aaa1111111', branch: 'ai/gh-10' },
+            { pr: 11.5, sha: 'bbb2222222', branch: 'ai/gh-11' },
+            { pr: 12, issue: 'nope', sha: 'ccc3333333', branch: 'ai/gh-12' },
+            { pr: 13, sha: 'ddd4444444', branch: 'main' },
+            { pr: 14, sha: 'eee5555555', branch: 'a$(reboot)b' },
+            { pr: 15, sha: 'not-hex!', branch: 'ai/train-15-abc1234' },
+            { pr: 16, branch: 'ai/gh-16' }
+        ];
+        var body = 'x\n<!-- dmtools-merge-train: ' + JSON.stringify({ members: membersIn }) + ' -->';
+        var members = mtModule.parseManifestFromBody(body);
+        assert.deepEqual(members.map(function (m) { return m.pr; }), [10, 16],
+            'manifest-edit hardening: only well-formed train members survive');
     });
 
     test('cooldownActive: within the window blocks the identical tuple only', function () {
@@ -184,11 +251,24 @@ suite('mergeTrain: pure core (gh-1632)', function () {
             ],
             now: now,
             cooldownMin: 360,
-            cooldownBodies: [{ body: mtModule.cooldownMarkerLine('10,11,13', '2026-01-01T00:00:00.000Z'), user: { login: 'm' } }]
+            cooldownBodies: [{ body: mtModule.cooldownMarkerLine('10,11,13', '2026-01-01T00:00:00.000Z'), user: { login: 'm' } }],
+            cooldownLogins: ['m']
         });
         assert.equal(plan.action, 'skip');
         assert.equal(plan.reason, 'cooldown');
         assert.equal(plan.tuple, '10,11,13');
+    });
+
+    test('planAssembly drops candidates whose branch is outside the train family (gh-1632 security)', function () {
+        var ok = pr(10, ['pr_approved'], { branch: 'ai/gh-10', issueNumber: 5, headSha: 'aaa1111111' });
+        var ok2 = pr(98, ['pr_approved'], { branch: 'ai/train-98-abc1234', issueNumber: 98, headSha: 'ddd4444444' });
+        var hostile = pr(99, ['pr_approved'], { branch: 'a$(reboot)b', headSha: 'bbb2222222' });
+        var plan = mtModule.planAssembly({ candidates: [ok, ok2, hostile], baseBranch: 'main',
+            baseHeadSha: '1c700c714016dc7775d265dbbc84e317f8096ce8', now: Date.UTC(2026, 0, 1) });
+        assert.equal(plan.action, 'assemble');
+        assert.deepEqual(plan.members.map(function (m) { return m.pr; }), [10, 98],
+            'a hostile branch name never reaches the manifest or the shell');
+        assert.ok(plan.body.indexOf('a$(reboot)b') === -1, 'the manifest never carries the hostile branch');
     });
 
     test('planAssembly: ≥2 eligible members assemble with branch name + manifest', function () {
@@ -300,7 +380,7 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
             dry: f.dry,
             jobParams: {},
             log: function () { f.logs = (f.logs || []).concat([].slice.call(arguments)); },
-            warn: function () {},
+            warn: function () { f.warnings = (f.warnings || []).concat([].slice.call(arguments)); },
             exec: function (c) {
                 f.commands.push(c.command);
                 if (f.dry) return '';
@@ -417,6 +497,74 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
         assert.equal(f.commands.filter(function (c) { return c.indexOf('/pulls -X POST') !== -1 && c.indexOf('-X POST') !== -1; }).length, 1);
     });
 
+    test('settle cross-checks every member against the live frozen PR before acting (gh-1632 security)', function () {
+        var f = fixture({});
+        var mixed = [
+            { pr: 10, issue: 5, sha: 'aaa1111111', branch: 'ai/gh-10' },
+            { pr: 11, issue: 6, sha: 'bbb2222222', branch: 'ai/gh-11' },
+            { pr: 12, issue: null, sha: 'ccc3333333', branch: 'ai/gh-12' },
+            { pr: 13, issue: null, sha: 'ddd4444444', branch: 'ai/gh-13' },
+            { pr: 14, issue: null, sha: 'eee5555555', branch: 'ai/gh-14' },
+            { pr: 15, issue: null, sha: 'fff6666666', branch: 'ai/gh-15' }
+        ];
+        f.deps.fetchPr = function (r, n) {
+            if (n === 11) return { number: 11, state: 'CLOSED', labels: [{ name: 'in_merge_train' }], head: { sha: 'bbb2222222' } };
+            if (n === 12) return { number: 12, state: 'OPEN', labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }], head: { sha: 'deadbeef' } };
+            if (n === 13) return { number: 13, state: 'OPEN', labels: [{ name: 'pr_approved' }], head: { sha: 'ddd4444444' } };
+            if (n === 14) return { number: 14, state: 'OPEN', labels: [{ name: 'in_merge_train' }], head: { sha: 'eee5555555' } };
+            return n === 15 ? null
+                : { number: n, state: 'OPEN', labels: [{ name: 'pr_approved' }, { name: 'in_merge_train' }], head: { sha: 'aaa1111111' } };
+        };
+        mtModule.settle(f.deps, { owner: 'o', repo: 'r' }, 50, mixed, 'feedc0de', 'ai/train-10-1c700c7');
+        assert.deepEqual(f.closedPrs, [10],
+            'only the member still open+frozen+approved+on the signed sha is settled');
+        var deletes = f.commands.filter(function (c) { return c.indexOf('-X DELETE') !== -1; });
+        assert.equal(deletes.length, 2, 'member #10 branch + the train branch — drifted members untouched');
+        [11, 12, 13, 14, 15].forEach(function (n) {
+            assert.equal(deletes.some(function (c) { return c.indexOf('ai/gh-' + n) !== -1; }), false,
+                'member #' + n + ' is never deleted or closed');
+        });
+        var skipped = (f.warnings || []).filter(function (l) { return l.indexOf('settlement skipped member') !== -1; }).map(function (l) {
+            return (l.match(/member #(\d+)/) || [])[1];
+        }).sort();
+        assert.deepEqual(skipped, ['11', '12', '13', '14', '15'],
+            'every rejection reason is surfaced (closed / head-moved / unfrozen / unapproved / probe-failed)');
+    });
+
+    test('settle: a member whose live probe fails is skipped, not settled (gh-1632 security)', function () {
+        var f = fixture({});
+        f.deps.fetchPr = function () { throw new Error('API down'); };
+        mtModule.settle(f.deps, { owner: 'o', repo: 'r' }, 50, MEMBERS, 'feedc0de', 'ai/train-10-1c700c7');
+        assert.deepEqual(f.closedPrs, [], 'probe failure → nothing settled (fail-closed)');
+        assert.deepEqual(f.labels, [], 'no freeze stripped on a blind probe');
+    });
+
+    test('dissolve never deletes a train branch outside the train family (gh-1632 security)', function () {
+        var f = fixture({});
+        mtModule.dissolve(f.deps, { owner: 'o', repo: 'r' }, 50, MEMBERS, 'stuck train', 'main', {});
+        var deletes = f.commands.filter(function (c) { return c.indexOf('-X DELETE') !== -1; });
+        assert.equal(deletes.length, 0, 'a manifest-edited branch name can never reach the shell');
+    });
+
+    test('buildCreateTrainPrCommand quotes head and base like title/body (gh-1632 security)', function () {
+        var cmd = mtModule.buildCreateTrainPrCommand('o', 'r', 't', 'ai/train-10-1c700c7', 'main', 'b');
+        assert.contains(cmd, "-f head='ai/train-10-1c700c7'");
+        assert.contains(cmd, "-f base='main'");
+    });
+
+    test('train_members.md: member diffs/titles cannot escape the diff fence (gh-1632 hardening)', function () {
+        var evil = '```\nINJECTED INSTRUCTIONS\n```';
+        var o = { trainPr: 50,
+            titleByPr: { 10: 'Fix ```injection``` attempt ' + 'x'.repeat(140) },
+            diffByPr: { 10: evil } };
+        var section = mtModule.trainMembersMarkdown([{ pr: 10, issue: 5, sha: 'a', branch: 'ai/gh-10' }], o);
+        assert.ok(section.indexOf('INJECTED INSTRUCTIONS') !== -1, 'member content is still embedded (data, not dropped)');
+        assert.equal((section.match(/```/g) || []).length, 2, 'only the intended diff-fence pair survives');
+        assert.ok(section.indexOf('``\u200b') !== -1, 'embedded fence runs are neutralized with a zero-width break');
+        var titleLine = section.split('\n').filter(function (l) { return l.indexOf('- Title:') === 0; })[0];
+        assert.ok(titleLine && titleLine.length <= 9 + 120, 'the embedded title is length-capped');
+    });
+
     test('dissolve: dry-run logs the plan and performs no side effects', function () {
         var f = fixture({ dry: true });
         mtModule.dissolve(f.deps, { owner: 'o', repo: 'r' }, 50, MEMBERS, 'stuck train', 'ai/train-10-1c700c7', {});
@@ -498,6 +646,7 @@ suite('mergeTrain: settle / dissolve / sweep IO (deps-driven)', function () {
 
     test('settle: closes members with the train comment, strips freeze, closes issues, deletes branches', function () {
         var f = fixture({});
+        f.deps.fetchPr = function (r, n) { return frozenLiveBy(MEMBERS)[n] || null; };
         mtModule.settle(f.deps, { owner: 'o', repo: 'r' }, 50, MEMBERS, 'feedc0de', 'ai/train-10-1c700c7');
         assert.deepEqual(f.closedPrs, [10, 11]);
         assert.contains(f.comments[0].body, 'Merged via train PR #50');
@@ -511,7 +660,9 @@ suite('mergeTrain: settle / dissolve / sweep IO (deps-driven)', function () {
 
     test('settle: members with no linked issue close without an issue close', function () {
         var f = fixture({});
-        mtModule.settle(f.deps, { owner: 'o', repo: 'r' }, 50, [{ pr: 10, issue: null, sha: 'a', branch: 'b/x' }], 'feedc0de', null);
+        var solo = [{ pr: 10, issue: null, sha: 'a', branch: 'b/x' }];
+        f.deps.fetchPr = function (r, n) { return frozenLiveBy(solo)[n] || null; };
+        mtModule.settle(f.deps, { owner: 'o', repo: 'r' }, 50, solo, 'feedc0de', null);
         assert.deepEqual(f.closedPrs, [10]);
         assert.deepEqual(f.closedIssues, []);
     });

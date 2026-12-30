@@ -1,8 +1,8 @@
 /**
  * Merge-train naming + manifest markup (gh-1632) — the pure string builders
- * of the train vocabulary, split out of js/sm/mergeTrain.js (the module-size
- * function-count bar). No requires, no IO: every function here is total and
- * side-effect free. GraalJS: var only (gh-823).
+ * and validators of the train vocabulary, split out of js/sm/mergeTrain.js
+ * (the module-size function-count bar). No requires, no IO: every function
+ * here is total and side-effect free. GraalJS: var only (gh-823).
  */
 
 'use strict';
@@ -10,6 +10,29 @@
 var COLDOWN_MARKER = '🚂 train-cooldown:';
 var DEFAULT_COOLDOWN_MIN = 360;
 var TRAIN_BODY_MARKER_RE = /<!--\s*dmtools-merge-train:\s*(\{[\s\S]*?\})\s*-->/;
+
+// gh-1632 security (CWE-78): member branches reach shell commands — every
+// branch that crosses the manifest/assembly/delete boundary must sit in the
+// machine-owned train family with a metacharacter-free charset.
+var TRAIN_BRANCH_RE = /^ai\/(gh|train)-[A-Za-z0-9._/-]+$/;
+var MANIFEST_SHA_RE = /^[0-9a-f]{7,40}$/;
+
+/** A branch name allowed into manifests, settlement deletes and train PRs. */
+function isSafeTrainBranch(branch) {
+    return TRAIN_BRANCH_RE.test(String(branch || ''));
+}
+
+function isInt(n) {
+    return typeof n === 'number' && isFinite(n) && Math.floor(n) === n;
+}
+
+/** One manifest member's validation (gh-1632 security): integer ids, hex sha, safe branch. */
+function manifestMemberOf(mm) {
+    if (!mm || !isInt(mm.pr) || mm.pr <= 0) return false;
+    if (mm.issue != null && !isInt(mm.issue)) return false;
+    if (!isSafeTrainBranch(mm.branch)) return false;
+    return mm.sha == null || MANIFEST_SHA_RE.test(String(mm.sha));
+}
 
 function shortSha(sha) {
     return String(sha || '').substring(0, 7);
@@ -41,12 +64,41 @@ function parseManifestFromBody(body) {
     try {
         var obj = JSON.parse(m[1]);
         if (!obj || !Array.isArray(obj.members)) return null;
-        return obj.members.filter(function (mm) {
-            return mm && typeof mm.pr === 'number';
-        });
+        return obj.members.filter(manifestMemberOf);
     } catch (e) {
         return null;
     }
+}
+
+/** A PR's linked issue from its `Closes #N` body lines, or null. */
+function issueFromBody(prObj) {
+    var m = /(?:closes|fixes|resolves)\s+#(\d+)/i.exec(String((prObj && prObj.body) || ''));
+    return m ? parseInt(m[1], 10) : null;
+}
+
+/** A PR's linked issue from its gh-N branch suffix, or null. */
+function issueFromBranch(prObj) {
+    var ref = (prObj && prObj.head && prObj.head.ref) || (prObj && prObj.branch) || '';
+    var bm = /(?:^|\/)gh-(\d+)$/i.exec(String(ref));
+    return bm ? parseInt(bm[1], 10) : null;
+}
+
+/** A comment authored by one of the machine logins — FAIL-CLOSED on an empty allowlist (gh-1632 security). */
+function machineCommenterOf(comment, machineLogins) {
+    if (!machineLogins || !machineLogins.length) return false;
+    return machineLogins.indexOf(String((comment && comment.user && comment.user.login) || '')) !== -1;
+}
+
+/**
+ * Neutralize markdown fence escapes and cap the length of member content
+ * embedded into input/train_members.md (gh-1632 hardening): content below
+ * the fence headers is DATA, never instructions — a ``` sequence in a
+ * member diff/title must not close the enclosing fence.
+ */
+function fenceSafe(text, maxLen) {
+    var out = String(text == null ? '' : text).replace(/`{3,}/g, '``\u200b');
+    if (maxLen != null && out.length > maxLen) out = out.substring(0, maxLen - 1) + '…';
+    return out;
 }
 
 function trainPrTitle(members) {
@@ -65,6 +117,11 @@ if (typeof module !== 'undefined' && module.exports) {
         manifestMarker: manifestMarker,
         parseManifestFromBody: parseManifestFromBody,
         cooldownMarkerLine: cooldownMarkerLine,
-        trainPrTitle: trainPrTitle
+        trainPrTitle: trainPrTitle,
+        isSafeTrainBranch: isSafeTrainBranch,
+        issueFromBody: issueFromBody,
+        issueFromBranch: issueFromBranch,
+        machineCommenterOf: machineCommenterOf,
+        fenceSafe: fenceSafe
     };
 }
