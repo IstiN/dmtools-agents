@@ -351,22 +351,20 @@ function buildTransplantSourceInput(prNumber, ticket) {
 function firstMachineLogin(machineLogins) {
   return Array.isArray(machineLogins) && machineLogins.length ? machineLogins[0] : null;
 }
-function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins, trustedActors) {
-  var prNumber = ticket.prNumber;
-  var branch = guestTransplantModule.transplantBranchName(cfg.branchPrefix, prNumber);
-  var marker = guestMarker(deps, repoInfo, prNumber, machineLogins);
-  var headSha = deps.resolveHeadSha(repoInfo, ticket);
-  var actorLogin = firstMachineLogin(machineLogins);
-  var seq = guestTransplantModule.transplantSequence({
+// The transplant decision's pure input bundle (the transport probes
+// ride in; the decision itself is unit-tested and pure).
+function transplantSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trustedActors,
+                                 marker, branch, headSha, actorLogin) {
+  return {
     cfg: cfg,
     base: {
       owner: repoInfo.owner,
       repo: repoInfo.repo,
       baseBranch: cfg.baseBranch
     },
-    source: buildTransplantSourceInput(prNumber, ticket),
+    source: buildTransplantSourceInput(ticket.prNumber, ticket),
     headSha: headSha,
-    armEvent: guestArmEvent(deps, repoInfo, prNumber, cfg.labels || cfg.label),
+    armEvent: guestArmEvent(deps, repoInfo, ticket.prNumber, cfg.labels || cfg.label),
     machineLogins: machineLogins,
     // gh-1636: the resolved trustedActors whitelist (absent = legacy).
     trustedActors: Array.isArray(trustedActors) ? trustedActors : undefined,
@@ -375,18 +373,34 @@ function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins, tru
     branchExists: guestBranchExists(deps, repoInfo, branch),
     openTransplantPr: guestOpenPrOnBranch(deps, repoInfo, branch),
     completionRentry: ticket.completionRentry === true
-  });
-  deps.log('  🧬 ' + seq.audit);
-  if (!seq.steps || !seq.steps.length) {
-    return false;
-  }
-  var ctx = {
+  };
+}
+
+// The step-execution context handed to guestRunSteps / the live path.
+function transplantStepContext(prNumber, ticket, seq, actorLogin) {
+  return {
     sourcePrNumber: prNumber,
     sourceLabels: ticket.labels || [],
     usedSha: null,
     newPrNumber: seq.resumePrNumber || null,
     actorLogin: actorLogin
   };
+}
+
+function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins, trustedActors) {
+  var prNumber = ticket.prNumber;
+  var branch = guestTransplantModule.transplantBranchName(cfg.branchPrefix, prNumber);
+  var marker = guestMarker(deps, repoInfo, prNumber, machineLogins);
+  var headSha = deps.resolveHeadSha(repoInfo, ticket);
+  var actorLogin = firstMachineLogin(machineLogins);
+  var seq = guestTransplantModule.transplantSequence(
+      transplantSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trustedActors,
+                              marker, branch, headSha, actorLogin));
+  deps.log('  🧬 ' + seq.audit);
+  if (!seq.steps || !seq.steps.length) {
+    return false;
+  }
+  var ctx = transplantStepContext(prNumber, ticket, seq, actorLogin);
   if (deps.dry === true) {
     guestRunSteps(deps, repoInfo, cfg, seq.steps, ctx, true);
     return true;

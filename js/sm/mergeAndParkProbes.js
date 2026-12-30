@@ -57,29 +57,46 @@ function verifyGuestNoActiveHeadRuns(deps, repoInfo, gHead, key) {
   }
   return true;
 }
-function guestZeroFailingMergeGate(deps, repoInfo, rule, ticket, key, effectiveConfig) {
-  var gHead = ticket.pr && ticket.pr.headSha || ticket.headSha;
+// The ticket's head sha: the PR payload's, else the ticket's own.
+function guestHeadShaOf(ticket) {
+  return (ticket.pr && ticket.pr.headSha) || ticket.headSha;
+}
+
+// The zero-failing head proof: the real-check tally AND no in-flight
+// runs on that head — null when either fails (fail closed).
+function guestHeadProof(deps, repoInfo, ticket, key) {
+  var gHead = guestHeadShaOf(ticket);
   var gTally = verifyGuestCheckTally(deps, repoInfo, gHead, key);
   if (!gTally) {
-    return false;
+    return null;
   }
   if (!verifyGuestNoActiveHeadRuns(deps, repoInfo, gHead, key)) {
-    return false;
+    return null;
   }
+  return { head: gHead, tally: gTally };
+}
+
+// The external-arm proof: the ai_validating label event must be
+// readable AND human-armed (a machine identity rides the normal CI
+// path) — null otherwise.
+function externalArmActor(deps, repoInfo, ticket, gMachineAuthor, key) {
   var gArm = armEventActor(deps, repoInfo, ticket.prNumber);
   if (!gArm) {
     deps.log('  ⏭️  ' + key + ' guest zero-failing gate: no readable ai_validating' + ' label event — no external-arm proof (fail closed)');
-    return false;
+    return null;
   }
-  var gMachineAuthor = machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig);
   if (!guestValidationPathModule.isManualArm(gArm, gMachineAuthor)) {
     deps.log('  ⏭️  ' + key + ' guest zero-failing gate: ai_validating was added by `' + gArm.login + '` (a machine identity) — the machine arms ride the normal CI path');
-    return false;
+    return null;
   }
-  // gh-1636: the manual arm is a HUMAN voucher only from a CONFIGURED
-  // trustedActors whitelist (CONFIGURED-ONLY resolution: an unconfigured
-  // deployment keeps the legacy any-write-capable-human behavior; any
-  // configured knob — even a fail-closed [] — is enforced strictly).
+  return gArm;
+}
+
+// gh-1636: the manual arm is a HUMAN voucher only from a CONFIGURED
+// trustedActors whitelist (CONFIGURED-ONLY resolution: an unconfigured
+// deployment keeps the legacy any-write-capable-human behavior; any
+// configured knob — even a fail-closed [] — is enforced strictly).
+function manualArmTrusted(deps, repoInfo, gArm, gMachineAuthor, key, effectiveConfig) {
   var gTrusted = trustedActorsModule.resolveConfiguredTrustedActors({
     jobParams: deps.jobParams, config: effectiveConfig, owner: repoInfo.owner,
     error: function (msg) { deps.warn('  ⚠️  ' + msg); }
@@ -88,7 +105,23 @@ function guestZeroFailingMergeGate(deps, repoInfo, rule, ticket, key, effectiveC
     deps.log('  ⏭️  ' + key + ' guest zero-failing gate: manual arm by `' + gArm.login + '` refused — not on the configured trustedActors whitelist (gh-1636, fail closed)');
     return false;
   }
-  deps.log('  🤝 ' + key + ' external validation arm — ai_validating added by `' + gArm.login + '` at ' + (gArm.createdAt || 'unknown time') + ', head carries ' + gTally.real + ' real check(s), none red, none in flight' + ' (gh-113: the stub-only rollup never reads green — the manual arm is the verdict)');
+  return true;
+}
+
+function guestZeroFailingMergeGate(deps, repoInfo, rule, ticket, key, effectiveConfig) {
+  var proof = guestHeadProof(deps, repoInfo, ticket, key);
+  if (!proof) {
+    return false;
+  }
+  var gMachineAuthor = machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig);
+  var gArm = externalArmActor(deps, repoInfo, ticket, gMachineAuthor, key);
+  if (!gArm) {
+    return false;
+  }
+  if (!manualArmTrusted(deps, repoInfo, gArm, gMachineAuthor, key, effectiveConfig)) {
+    return false;
+  }
+  deps.log('  🤝 ' + key + ' external validation arm — ai_validating added by `' + gArm.login + '` at ' + (gArm.createdAt || 'unknown time') + ', head carries ' + proof.tally.real + ' real check(s), none red, none in flight' + ' (gh-113: the stub-only rollup never reads green — the manual arm is the verdict)');
   return true;
 }
 function clearPostMergeLabels(tr, prNumber) {

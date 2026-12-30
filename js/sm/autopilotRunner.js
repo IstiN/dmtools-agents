@@ -93,28 +93,44 @@ function applyStep(deps, repoInfo, s, dry) {
   deps.warn('  ⚠️  unknown autopilot step: ' + s.op);
 }
 
-// Returns true when the tick consumed the item (steps ran, or a
-// decision consumed the enrollment slot); false = no action.
-function enrollAutopilotPrAction(deps, repoInfo, ticket, cfg, machineLogins, trustedActors) {
+// The enroll decision's pure input bundle (the transport probes ride
+// in; the decision itself is unit-tested and pure).
+function autopilotSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trustedActors, marker) {
   var prNumber = ticket.prNumber;
-  var marker = autopilotMarker(deps, repoInfo, prNumber, machineLogins);
-  var seq = autopilotModule.autopilotEnrollSequence({
+  return {
     cfg: cfg,
     source: {
       prNumber: prNumber,
       labels: ticket.labels || [],
-      state: ticket.pr && ticket.pr.state ? ticket.pr.state : ticket.state
+      state: ticketStateOf(ticket)
     },
     armEvent: autopilotArmEvent(deps, repoInfo, prNumber, cfg.label),
     trustedActors: Array.isArray(trustedActors) ? trustedActors : undefined,
     machineLogins: machineLogins,
-    assignee: Array.isArray(machineLogins) && machineLogins.length ? machineLogins[0] : null,
+    assignee: firstMachineLogin(machineLogins),
     marker: marker
-  });
-  deps.log('  🤖 ' + seq.audit);
-  if (!seq.steps || !seq.steps.length) {
-    return seq.decision === 'noop';
-  }
+  };
+}
+
+// The source state spelling the decision core reads: the PR object's
+// state when present, else the ticket's own.
+function ticketStateOf(ticket) {
+  return (ticket.pr && ticket.pr.state) ? ticket.pr.state : ticket.state;
+}
+
+// The first configured machine login, or null (no machine identity).
+function firstMachineLogin(machineLogins) {
+  return (Array.isArray(machineLogins) && machineLogins.length) ? machineLogins[0] : null;
+}
+
+// A decision with no steps consumes nothing (only the noop counts).
+function hasNoSteps(seq) {
+  return !seq.steps || !seq.steps.length;
+}
+
+// The step executor: true when every step ran, false on the first
+// failure (the tick re-evaluates on the next query).
+function applySteps(deps, repoInfo, seq, prNumber) {
   for (var i = 0; i < seq.steps.length; i++) {
     try {
       applyStep(deps, repoInfo, seq.steps[i], deps.dry === true);
@@ -124,6 +140,20 @@ function enrollAutopilotPrAction(deps, repoInfo, ticket, cfg, machineLogins, tru
     }
   }
   return true;
+}
+
+// Returns true when the tick consumed the item (steps ran, or a
+// decision consumed the enrollment slot); false = no action.
+function enrollAutopilotPrAction(deps, repoInfo, ticket, cfg, machineLogins, trustedActors) {
+  var prNumber = ticket.prNumber;
+  var marker = autopilotMarker(deps, repoInfo, prNumber, machineLogins);
+  var seq = autopilotModule.autopilotEnrollSequence(
+      autopilotSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trustedActors, marker));
+  deps.log('  🤖 ' + seq.audit);
+  if (hasNoSteps(seq)) {
+    return seq.decision === 'noop';
+  }
+  return applySteps(deps, repoInfo, seq, prNumber);
 }
 
 module.exports = {

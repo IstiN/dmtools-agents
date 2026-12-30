@@ -65,12 +65,19 @@ var MARKER_KEYS = ['state', 'actor', 'armedAt', 'pr'];
 function resolveAutopilotConfig(jobParams, projectConfig) {
     var section = (projectConfig && projectConfig.smAutopilot) ||
         (jobParams && jobParams.smAutopilot) || null;
-    if (!section || typeof section !== 'object') return null;
-    if (section.enabled === false) return null;
-    return {
-        label: (typeof section.label === 'string' && section.label) ?
-            section.label : DEFAULTS.label
-    };
+    if (!_sectionUsable(section)) return null;
+    return { label: _sectionLabel(section) };
+}
+
+// The section is usable when it is an object and not switched off.
+function _sectionUsable(section) {
+    return !!section && typeof section === 'object' && section.enabled !== false;
+}
+
+// The configured label, or the DEFAULTS label when unset.
+function _sectionLabel(section) {
+    return (typeof section.label === 'string' && section.label) ?
+        section.label : DEFAULTS.label;
 }
 
 // ── The machine marker (snapshot semantics) ──────────────────────────────
@@ -90,21 +97,56 @@ function autopilotMarkerComment(fields) {
     return '<!-- ' + MARKER_TAG + ': ' + JSON.stringify(payload) + ' -->\n' + human;
 }
 
-// ONE comment body → the marker object, or null when the body carries no
-// complete payload (fail closed — a half-written marker never reads as
-// an enrollment).
-function _markerObject(body) {
+// ONE comment body → the raw marker payload (JSON between the tag and
+// the `-->`), or null when the body carries no complete payload.
+function _markerPayload(body) {
     var prefix = '<!-- ' + MARKER_TAG + ': ';
     var start = body.indexOf(prefix);
     if (start === -1) return null;
     var end = body.indexOf('-->', start + prefix.length);
     if (end === -1) return null;
-    var obj = null;
-    try { obj = JSON.parse(body.substring(start + prefix.length, end)); }
+    try { return JSON.parse(body.substring(start + prefix.length, end)); }
     catch (e) { return null; }
+}
+
+// ONE comment body → the marker object, or null when the body carries no
+// complete payload (fail closed — a half-written marker never reads as
+// an enrollment).
+function _markerObject(body) {
+    var obj = _markerPayload(body);
     if (!obj || typeof obj !== 'object' || !obj.state) return null;
     if (obj.pr !== undefined && obj.pr !== null) obj.pr = parseInt(obj.pr, 10);
     return obj;
+}
+
+// The normalized machineAuthor logins a marker author may match.
+function _normalizedAllow(trustedLogins) {
+    var allow = Array.isArray(trustedLogins) ? trustedLogins : [];
+    var norm = [];
+    for (var a = 0; a < allow.length; a++) norm.push(machineAuthorModule.trustedLogin(allow[a]));
+    return norm;
+}
+
+// The comment body when the comment carries a marker authored by one of
+// the allowlisted machine logins; null otherwise (never trusted).
+function _trustedMarkerBody(comment, normAllow) {
+    var who = machineAuthorModule.commentAuthorLogin(comment);
+    if (!who) return null;
+    if (!_loginInList(machineAuthorModule.trustedLogin(who), normAllow)) return null;
+    return _commentBody(comment);
+}
+
+function _loginInList(login, normAllow) {
+    for (var a = 0; a < normAllow.length; a++) {
+        if (normAllow[a] === login) return true;
+    }
+    return false;
+}
+
+// A comment's body text — the plain-string spelling or the object one.
+function _commentBody(comment) {
+    if (typeof comment === 'string') return comment;
+    return (comment && comment.body) ? String(comment.body) : '';
 }
 
 // The newest TRUSTED marker across a comment feed (chronological — the
@@ -113,20 +155,13 @@ function _markerObject(body) {
 // marker reads as NO marker (fail closed — the enrollment re-arms from
 // the human label event instead).
 function parseAutopilotMarker(comments, trustedLogins) {
-    var allow = Array.isArray(trustedLogins) ? trustedLogins : null;
-    if (!comments || !comments.length || !allow || !allow.length) return null;
+    if (!comments || !comments.length) return null;
+    var normAllow = _normalizedAllow(trustedLogins);
+    if (!normAllow.length) return null;
     var found = null;
     for (var i = 0; i < comments.length; i++) {
-        var who = machineAuthorModule.commentAuthorLogin(comments[i]);
-        if (!who) continue;
-        var norm = machineAuthorModule.trustedLogin(who);
-        var ok = false;
-        for (var a = 0; a < allow.length; a++) {
-            if (machineAuthorModule.trustedLogin(allow[a]) === norm) { ok = true; break; }
-        }
-        if (!ok) continue;
-        var body = (typeof comments[i] === 'string') ? comments[i] :
-            (comments[i] && comments[i].body ? String(comments[i].body) : '');
+        var body = _trustedMarkerBody(comments[i], normAllow);
+        if (!body) continue;
         var hit = _markerObject(body);
         if (hit) found = hit;
     }
@@ -150,6 +185,20 @@ function _step(op, fields) {
     return s;
 }
 
+// The machineAuthor logins in the resolver's accepted spellings.
+function _machineLoginList(machineLogins) {
+    return machineAuthorModule.machineAuthorLogins(
+        Array.isArray(machineLogins) ? machineLogins.join(',') : machineLogins);
+}
+
+// The trustedActors tail: with a list the human must be ON it; the
+// legacy absent-list call keeps the old any-human-passes semantics
+// (pure-core back-compat).
+function _trustedActorClass(login, trustedActors) {
+    if (!Array.isArray(trustedActors)) return 'human';
+    return trustedActorsModule.isTrustedActor(login, trustedActors) ? 'human' : 'untrusted';
+}
+
 // The arm actor class: 'machine' | 'unverified' | 'untrusted' | 'human'.
 // Mirrors guestTransplant.classifyArmActor (gh-1636): with a trustedActors
 // list the human must be ON it; the legacy absent-list call keeps the
@@ -157,13 +206,11 @@ function _step(op, fields) {
 function _armActorClass(armEvent, machineLogins, trustedActors) {
     var login = armEvent && armEvent.login;
     if (!login) return 'unverified';
-    var logins = machineAuthorModule.machineAuthorLogins(
-        Array.isArray(machineLogins) ? machineLogins.join(',') : machineLogins);
+    var logins = _machineLoginList(machineLogins);
     if (logins.length && machineAuthorModule.loginMatchesList(login, logins)) {
         return 'machine';
     }
-    if (!Array.isArray(trustedActors)) return 'human';
-    return trustedActorsModule.isTrustedActor(login, trustedActors) ? 'human' : 'untrusted';
+    return _trustedActorClass(login, trustedActors);
 }
 
 // The refusal — audit only when nothing is enrolled; with an EXISTING
@@ -187,6 +234,33 @@ function _refusal(actorClass, source, cfg, marker, assignee, audit) {
                  (steps.length ? ' (disenrolling the stale enrollment)' : ' (audit only, no action)') };
 }
 
+// The two early skips: a closed source and a PR without the trigger
+// label. Returns the skip decision or null (the decision continues).
+function _skipGuard(source, cfg, audit) {
+    if (source.state && source.state !== 'OPEN') {
+        return { decision: 'skip', reason: 'source-closed', steps: [],
+                 audit: audit + 'skipped — source is ' + source.state };
+    }
+    if ((source.labels || []).indexOf(cfg.label) === -1) {
+        return { decision: 'skip', reason: 'not-armed', steps: [],
+                 audit: audit + 'skipped — no ' + cfg.label + ' label' };
+    }
+    return null;
+}
+
+// The assignee the enrollment rides: the explicit input wins, then the
+// first configured machine login; null when none (deployment gap).
+function _enrollAssignee(input) {
+    if (input.assignee) return input.assignee;
+    return (Array.isArray(input.machineLogins) && input.machineLogins.length) ?
+        input.machineLogins[0] : null;
+}
+
+// An ACTIVE marker reads as already enrolled (the noop outcome).
+function _alreadyEnrolled(marker) {
+    return !!(marker && marker.state === 'active');
+}
+
 // The one decision core. Input: {cfg, source {prNumber, labels, state},
 // armEvent {login, createdAt, label}|null, trustedActors, machineLogins,
 // assignee, marker}. Output: {decision, reason, steps, audit}.
@@ -195,29 +269,20 @@ function autopilotEnrollSequence(input) {
     var source = input.source || {};
     var audit = 'autopilot: #' + String(source.prNumber) + ' ';
 
-    var labels = source.labels || [];
-    if (source.state && source.state !== 'OPEN') {
-        return { decision: 'skip', reason: 'source-closed', steps: [],
-                 audit: audit + 'skipped — source is ' + source.state };
-    }
-    if (labels.indexOf(cfg.label) === -1) {
-        return { decision: 'skip', reason: 'not-armed', steps: [],
-                 audit: audit + 'skipped — no ' + cfg.label + ' label' };
-    }
+    var skip = _skipGuard(source, cfg, audit);
+    if (skip) return skip;
 
     var actorClass = _armActorClass(input.armEvent, input.machineLogins, input.trustedActors);
     if (actorClass !== 'human') {
         return _refusal(actorClass, source, cfg, input.marker, input.assignee, audit);
     }
 
-    if (input.marker && input.marker.state === 'active') {
+    if (_alreadyEnrolled(input.marker)) {
         return { decision: 'noop', reason: 'already-enrolled', steps: [],
                  audit: audit + 'no-op — the PR is already enrolled (machine marker)' };
     }
 
-    var assignee = input.assignee ||
-        (Array.isArray(input.machineLogins) && input.machineLogins.length ?
-            input.machineLogins[0] : null);
+    var assignee = _enrollAssignee(input);
     if (!assignee) {
         return { decision: 'skip', reason: 'no-machine-identity', steps: [],
                  audit: audit + 'skipped — no machine identity configured (deployment gap)' };

@@ -666,7 +666,8 @@ suite('gh-140 — githubSource trackedChecks guard', function () {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: spReal().ghPrHeadRepoFull,
                 ghPrHeadRepoFullAlias: undefined,
-                ghPrMaintainerCanModify: spReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: spReal().ghPrMaintainerCanModify,
+                ghPrAuthor: spReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {})
