@@ -19,5 +19,5 @@ it is included in the leg's prompt list right after `tdd_approach.md`.
 - While iterating, re-run only the reproducing test plus any tests you already know cover the change. Knowing none is normal.
 - Run the repo's configured unit-test command (check `AGENTS.md` / `CLAUDE.md` — e.g. exclude slow/credentialed `integration` tests when CI shards run unit tests separately) once, before finishing. It is not part of the iteration loop.
 - A run counts only on the final revision: any change after it requires a re-run.
-- When running a long suite via `bash background: true`, NEVER pipe its stdout through `| tail -N` (which buffers all output until exit so progress looks frozen) and NEVER poll `bash_job` in a loop — redirect to a log file if needed and end your turn so the headless drain wakes you on completion.
+- Do NOT pipe a long test run through `| tail -N` (pipe buffering hides all live output until exit, making an active run look frozen) — redirect to a log file if needed (`> /tmp/test.log 2>&1`) and inspect the summary/failures when it completes.
 - The run must complete and pass. Fix failures your change caused, then re-run. Report failures you did not cause.

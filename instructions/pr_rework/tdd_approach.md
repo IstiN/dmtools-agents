@@ -18,7 +18,7 @@ flowchart TD
         R3["✅ Returned findings: your fix must differ from the previous attempt and the new/updated test must prove it"]
         R4["✅ Run the FULL test suite before finishing — no regressions allowed<br/>a run counts only on the final revision"]
         R5["✅ Verification order: finalize ALL fixes BEFORE launching the full test-suite/coverage run — a run over a tree you are still editing is wasted"]
-        R6["✅ Long runs (full suite, coverage) start with bash background: true: do other work while they run, then END YOUR TURN when only the job remains so the headless drain wakes you on completion — NEVER poll bash_job status/output or tail logs in a loop"]
+        R6["✅ Wait for long test/coverage runs to complete and inspect their exit status before finishing — NEVER sleep-poll in a tight loop"]
         R7["❌ NEVER kill a running verification because files changed after it started — let it finish, treat the result as stale, re-run deliberately"]
     end
 

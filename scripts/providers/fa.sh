@@ -475,6 +475,18 @@ _fa_resolve_env() {
   fi
 }
 
+# Conditional Fa-only prompt appendix (injected ONLY when AI_AGENT_PROVIDER=fa,
+# keeping shared instructions/* provider-neutral for claude-code/copilot/cursor/kimi).
+_fa_conditional_prompt_appendix() {
+  cat <<'FA_PROMPT_EOF'
+
+## Fa Harness Runtime Rules (`AI_AGENT_PROVIDER=fa`)
+- **Passive background-job waiting (ZERO-token drain):** When you start a long command via `bash` with `background: true` (or a foreground command auto-backgrounds after 60s), finish any remaining local edits/files and, once ONLY the background job remains, **END YOUR TURN IMMEDIATELY**. `fa`'s headless background-job drain keeps the process alive at **zero token cost** and wakes you automatically with the settle notice when the job exits.
+- **NEVER poll `bash_job` or log files in a loop:** Do NOT call `bash_job` (`status`/`output`) or `tail` in repeated turns to wait on a running job — use `bash_job` only for a one-off purposeful check or `stop` on a genuinely hung command.
+- **No `schedule_message` across CI legs & runner-local `outputs/`:** `schedule_message` timers never fire after `fa` exits on an ephemeral CI runner, and `outputs/*` is never persisted in `fa-sess/*` — even when your restored `working_set` says `outputs/response.md` was written in an earlier leg, verify on disk and write `outputs/response.md` again on this runner.
+FA_PROMPT_EOF
+}
+
 run_fa() {
   _fa_resolve_env || return 1
 
@@ -520,6 +532,9 @@ run_fa() {
       fa_cleanup_prompt_file=true
     fi
     fa_prompt_message="$(resumed_session_reread_pointer_notice "${fa_prompt_file}")"
+  fi
+  if [ "${fa_has_explicit_resume_flag}" = "false" ]; then
+    fa_prompt_message="${fa_prompt_message}"$'\n'"$(_fa_conditional_prompt_appendix)"
   fi
 
   # Provider selection is driven entirely by the FA_PROVIDER_* env

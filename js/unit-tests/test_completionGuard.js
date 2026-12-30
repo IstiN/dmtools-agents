@@ -107,12 +107,18 @@ suite('completion guard — story_development pack (gh-712, gh-1297)', function 
             'no_closing_keywords.md must not instruct running git log');
     });
 
-    test('session_ephemerality.md and pr_rework/tdd_approach.md instruct ending turn for headless drain instead of polling bash_job', function () {
+    test('shared instructions stay provider-neutral (no fa-specific bash background:true or bash_job), while scripts/providers/fa.sh injects the fa conditional rules', function () {
         var ephem = readPackFile('instructions/common/session_ephemerality.md');
         var reworkTdd = readPackFile('instructions/pr_rework/tdd_approach.md');
-        assert.ok(ephem.indexOf('END YOUR TURN') !== -1 && ephem.indexOf('NEVER poll bash_job') !== -1,
-            'session_ephemerality.md must instruct ending the turn instead of polling bash_job');
-        assert.ok(reworkTdd.indexOf('END YOUR TURN') !== -1 && reworkTdd.indexOf('NEVER poll bash_job') !== -1,
-            'pr_rework/tdd_approach.md must instruct ending the turn instead of polling bash_job');
+        var sharedTdd = readPackFile('instructions/common/tdd_shared_rules.md');
+        [ephem, reworkTdd, sharedTdd].forEach(function (doc) {
+            assert.equal(doc.indexOf('bash_job'), -1, 'shared instructions must not reference fa-only bash_job');
+            assert.equal(doc.indexOf('background: true'), -1, 'shared instructions must not reference fa-only background: true');
+            assert.equal(doc.indexOf('background:true'), -1, 'shared instructions must not reference fa-only background:true');
+        });
+        var faProvider = readPackFile('scripts/providers/fa.sh');
+        assert.contains(faProvider, '_fa_conditional_prompt_appendix', 'fa.sh must define the conditional prompt appendix');
+        assert.contains(faProvider, 'END YOUR TURN IMMEDIATELY', 'fa.sh conditional prompt must instruct passive headless drain');
+        assert.contains(faProvider, 'NEVER poll `bash_job`', 'fa.sh conditional prompt must forbid bash_job polling loops');
     });
 });
