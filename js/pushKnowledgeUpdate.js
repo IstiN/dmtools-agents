@@ -1,24 +1,11 @@
 /**
- * Push Knowledge Update Post-Action (postJSAction for pr_knowledge_update agent)
+ * Push Knowledge Update Post-Action (postJSAction for pr_knowledge_update & memory_revisit)
  *
- * Commits and pushes whatever the CLI agent changed under customParams.knowledgeDir
- * — the ONLY repo-specific piece of config this action reads, same as its
- * preCliJSAction counterpart (preCliKnowledgeUpdateSetup.js). Fully generic
- * otherwise: no knowledge of any particular repo's directory layout or content,
- * and no dependency on a ticket/tracker — this job is driven purely by
- * customParams (see preCliKnowledgeUpdateSetup.js), so the branch name is
- * derived from customParams.prNumber (or a timestamp when no PR number is
- * available, e.g. a direct-content-only run) instead of a ticket key.
- *
- * Behavior:
- * - If knowledgeDir isn't configured, or the CLI agent made no changes under it
- *   (e.g. it correctly no-op'd per knowledge_task.md), this is a silent no-op.
- * - Otherwise: commits the changes under knowledgeDir only (nothing else in the
- *   working tree is touched/staged) on a new branch, pushes it, and logs the
- *   compare URL so a human can open a merge/pull request from it. Opening the
- *   MR/PR itself is intentionally left to a human for now — see the write
- *   protocol docs (agents/instructions/knowledge_update/) for why review stays
- *   human-in-the-loop at this stage.
+ * Commits and pushes whatever the CLI agent changed under knowledgeDir:
+ *   - Supports `customParams.knowledgeRepoDir` (#348) via `git -C "<repoDir>"`.
+ *   - Supports two commit modes (`customParams.commitMode` / `config.memory.commitMode`):
+ *       1. `'rolling'` — pushes deltas onto `ai/memory-sync` with rebase retry.
+ *       2. `'branch'` — legacy per-PR branch `knowledge/<slug>-review-lessons`.
  */
 
 var configLoader = require('./configLoader.js');
@@ -33,56 +20,138 @@ function branchSlugFor(customParams) {
     if (customParams.prNumber) {
         return 'pr-' + String(customParams.prNumber).toLowerCase();
     }
-    // No PR reference available (e.g. a direct-content-only run) — fall back to
-    // a timestamp so concurrent/repeated runs don't collide on the same branch name.
     var ts = new Date().toISOString().replace(/[^0-9]/g, '').slice(0, 14);
     return 'update-' + ts;
 }
 
-function configureKnowledgeGitAuthor(config) {
+function gitCommand(customParams, args) {
+    var repoDir = customParams && customParams.knowledgeRepoDir;
+    return repoDir ? 'git -C "' + repoDir + '" ' + args : 'git ' + args;
+}
+
+function configureKnowledgeGitAuthor(config, customParams) {
     var author = branchSetup.resolveGitAuthor(config && config.git, GIT_CONFIG);
-    cli_execute_command({ command: 'git config user.name "' + author.authorName + '"' });
-    cli_execute_command({ command: 'git config user.email "' + author.authorEmail + '"' });
+    cli_execute_command({ command: gitCommand(customParams, 'config user.name "' + author.authorName + '"') });
+    cli_execute_command({ command: gitCommand(customParams, 'config user.email "' + author.authorEmail + '"') });
+}
+
+function resolveKnowledgeDirName(memCfg, cp) {
+    if (cp.knowledgeDir) return cp.knowledgeDir;
+    if (memCfg.enabled === true) return memCfg.dir || '.fah/memory';
+    return null;
+}
+
+function resolveCommitMode(knowledgeDir, memCfg, cp) {
+    var explicit = cp.commitMode || memCfg.commitMode || '';
+    if (explicit) return String(explicit).toLowerCase();
+    var isUnifiedDefault = (knowledgeDir === '.fah/memory' || memCfg.enabled === true) && !cp.knowledgeRepoDir;
+    return isUnifiedDefault ? 'rolling' : 'branch';
+}
+
+function resolveKnowledgeTarget(config, customParams) {
+    var memCfg = (config && config.memory) || {};
+    var cp = customParams || {};
+    var knowledgeDir = resolveKnowledgeDirName(memCfg, cp);
+    if (!knowledgeDir) return null;
+    return {
+        knowledgeDir: knowledgeDir,
+        knowledgeRepoDir: cp.knowledgeRepoDir || null,
+        commitMode: resolveCommitMode(knowledgeDir, memCfg, cp),
+        syncBranch: cp.memorySyncBranch || memCfg.syncBranch || 'ai/memory-sync'
+    };
+}
+
+function commitSubjectFor(customParams, skipCi) {
+    var base = customParams.prNumber
+        ? 'knowledge(pr-' + customParams.prNumber + '): distill review lessons from merged PR'
+        : 'knowledge: distill review lessons';
+    return skipCi ? (base + ' [skip ci]') : base;
+}
+
+function rebaseOntoRemoteSyncBranch(syncBranch, customParams) {
+    var fetchArgs = 'fetch --no-tags --depth 50 origin "+refs/heads/' + syncBranch + ':refs/remotes/origin/' + syncBranch + '"';
+    cli_execute_command({ command: gitCommand(customParams, fetchArgs) });
+    cli_execute_command({ command: gitCommand(customParams, 'rebase "refs/remotes/origin/' + syncBranch + '"') });
+}
+
+function tryPushRollingOnce(syncBranch, customParams, attempt) {
+    var out = cleanOutput(cli_execute_command({
+        command: gitCommand(customParams, 'push origin HEAD:refs/heads/' + syncBranch)
+    }));
+    console.log('pushKnowledgeUpdate: synced to rolling branch', syncBranch, '(attempt ' + attempt + ')');
+    if (out) console.log(out);
+    return syncBranch;
+}
+
+function pushRollingMemoryBranch(target, customParams) {
+    cli_execute_command({ command: gitCommand(customParams, 'add -A -- "' + target.knowledgeDir + '"') });
+    cli_execute_command({ command: gitCommand(customParams, 'commit -m "' + commitSubjectFor(customParams, true) + '"') });
+
+    var lastErr = null;
+    for (var attempt = 1; attempt <= 3; attempt++) {
+        try {
+            return tryPushRollingOnce(target.syncBranch, customParams, attempt);
+        } catch (pushErr) {
+            lastErr = pushErr;
+            console.warn('pushKnowledgeUpdate: push race on ' + target.syncBranch + ' (attempt ' + attempt + '/3) — rebasing...');
+            rebaseOntoRemoteSyncBranch(target.syncBranch, customParams);
+        }
+    }
+    throw lastErr;
+}
+
+function pushDedicatedLessonBranch(target, customParams) {
+    var branchName = 'knowledge/' + branchSlugFor(customParams) + '-review-lessons';
+    cli_execute_command({ command: gitCommand(customParams, 'checkout -b "' + branchName + '"') });
+    cli_execute_command({ command: gitCommand(customParams, 'add -- "' + target.knowledgeDir + '"') });
+    cli_execute_command({ command: gitCommand(customParams, 'commit -m "' + commitSubjectFor(customParams, false) + '"') });
+
+    var pushOutput = cleanOutput(cli_execute_command({
+        command: gitCommand(customParams, 'push -u origin "' + branchName + '"')
+    }));
+    console.log('pushKnowledgeUpdate: pushed branch', branchName);
+    console.log(pushOutput);
+    return branchName;
+}
+
+function dispatchTargetPush(target, customParams) {
+    var branchName = target.commitMode === 'rolling'
+        ? pushRollingMemoryBranch(target, customParams)
+        : pushDedicatedLessonBranch(target, customParams);
+    var res = {
+        success: true,
+        branchName: branchName,
+        commitMode: target.commitMode,
+        knowledgeDir: target.knowledgeDir
+    };
+    if (target.knowledgeRepoDir) res.knowledgeRepoDir = target.knowledgeRepoDir;
+    return res;
+}
+
+function extractCustomParams(params) {
+    var actual = params.inputFolderPath ? params : (params.jobParams || params);
+    return (params.jobParams && params.jobParams.customParams) || actual.customParams || {};
 }
 
 function action(params) {
     try {
-        var actualParams = params.inputFolderPath ? params : (params.jobParams || params);
         var config = configLoader.loadProjectConfig(params.jobParams || params);
-        var customParams = (params.jobParams && params.jobParams.customParams) || actualParams.customParams || {};
-
-        var knowledgeDir = customParams.knowledgeDir;
-        if (!knowledgeDir) {
+        var customParams = extractCustomParams(params);
+        var target = resolveKnowledgeTarget(config, customParams);
+        if (!target) {
             console.log('pushKnowledgeUpdate: no customParams.knowledgeDir configured — nothing to push.');
             return { success: true, skipped: true };
         }
-
-        var status = cleanOutput(cli_execute_command({ command: 'git status --porcelain -- "' + knowledgeDir + '"' }));
+        var status = cleanOutput(cli_execute_command({
+            command: gitCommand(customParams, 'status --porcelain -- "' + target.knowledgeDir + '"')
+        }));
         if (!status) {
-            console.log('pushKnowledgeUpdate: no changes under', knowledgeDir, '— nothing to push.');
+            console.log('pushKnowledgeUpdate: no changes under', target.knowledgeDir, '— nothing to push.');
             return { success: true, skipped: true };
         }
-
-        console.log('pushKnowledgeUpdate: detected changes under', knowledgeDir, ':\n' + status);
-
-        configureKnowledgeGitAuthor(config);
-
-        var slug = branchSlugFor(customParams);
-        var branchName = 'knowledge/' + slug + '-review-lessons';
-        var commitSubject = customParams.prNumber
-            ? 'knowledge(pr-' + customParams.prNumber + '): distill review lessons from merged PR'
-            : 'knowledge: distill review lessons';
-
-        cli_execute_command({ command: 'git checkout -b "' + branchName + '"' });
-        cli_execute_command({ command: 'git add -- "' + knowledgeDir + '"' });
-        cli_execute_command({ command: 'git commit -m "' + commitSubject + '"' });
-
-        var pushOutput = cleanOutput(cli_execute_command({ command: 'git push -u origin "' + branchName + '"' }));
-        console.log('pushKnowledgeUpdate: pushed branch', branchName);
-        console.log(pushOutput);
-
-        return { success: true, branchName: branchName, knowledgeDir: knowledgeDir };
-
+        console.log('pushKnowledgeUpdate: detected changes under', target.knowledgeDir, ':\n' + status);
+        configureKnowledgeGitAuthor(config, customParams);
+        return dispatchTargetPush(target, customParams);
     } catch (error) {
         console.error('❌ Error in pushKnowledgeUpdate:', error);
         return { success: false, error: error.toString() };
@@ -90,5 +159,9 @@ function action(params) {
 }
 
 if (typeof module !== 'undefined' && module.exports) {
-    module.exports = { action };
+    module.exports = {
+        action: action,
+        gitCommand: gitCommand,
+        resolveKnowledgeTarget: resolveKnowledgeTarget
+    };
 }

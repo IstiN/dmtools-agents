@@ -40,6 +40,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preCliStoryTestAutomationSetup.js`
 
@@ -58,6 +59,7 @@ _Pre-CLI Story Test Automation Setup Action_
   - `branchCreateFnPath`
   - `dryRun`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
   - `testFilesGlob`
 
@@ -97,6 +99,7 @@ _Post Story Test Automation Results Action_
 - `branchCreateFnPath` _(used by JS action)_
 - `checkOpenPR` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `allowApproveWithSuggestions` _(used by JS action)_
 - `importantBlocksApproval` _(used by JS action)_
 - `maxReviewThreadsBeforeForceApprove` _(used by JS action)_

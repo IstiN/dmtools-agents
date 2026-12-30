@@ -478,6 +478,13 @@ flowchart TD
 
 ---
 
+### [15] `./.dmtools/agent-memory-appendix.md` _(conditional: `agents/js/conditions/isAgentMemoryAvailable.js`)_
+
+<!-- MISSING FILE: ./.dmtools/agent-memory-appendix.md (tried ./.dmtools/agent-memory-appendix.md) -->
+
+
+---
+
 ## cliPromptsByTracker
 
 ### Tracker: `jira`

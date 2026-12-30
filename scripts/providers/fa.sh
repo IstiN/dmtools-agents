@@ -485,6 +485,12 @@ _fa_conditional_prompt_appendix() {
 - **NEVER poll `bash_job` or log files in a loop:** Do NOT call `bash_job` (`status`/`output`) or `tail` in repeated turns to wait on a running job — use `bash_job` only for a one-off purposeful check or `stop` on a genuinely hung command.
 - **No `schedule_message` across CI legs & runner-local `outputs/`:** `schedule_message` timers never fire after `fa` exits on an ephemeral CI runner, and `outputs/*` is never persisted in `fa-sess/*` — even when your restored `working_set` says `outputs/response.md` was written in an earlier leg, verify on disk and write `outputs/response.md` again on this runner.
 FA_PROMPT_EOF
+  local mem_dir="${DMTOOLS_MEMORY_DIR:-.fah/memory}"
+  if [ -d "${mem_dir}" ]; then
+    cat <<'FA_MEMORY_EOF'
+- **Tag-indexed project memory (`memory_search` / `memory_add`):** Proactively call `memory_search` for the subsystem you touch plus role tags (`test-gap` and `dev-self-check` on development/rework legs — turn every matched `test-gap` into an explicit unit/IT test; `review-watch` on `pr_review` legs). When you discover a durable non-obvious defect pattern or invariant, store it via `memory_add` (`scope: "project"`, concrete tags including `dev-self-check`, `test-gap`, or `review-watch` + subsystem tag), and never `git add .fah/memory` onto your feature branch (memory syncs automatically via `ai/memory-sync`).
+FA_MEMORY_EOF
+  fi
 }
 
 run_fa() {

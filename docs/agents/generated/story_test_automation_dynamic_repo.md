@@ -55,6 +55,7 @@ _Pre-CLI Story Test Automation Setup — Dynamic Repository variant_
   - `dependenciesDir`
   - `dryRun`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
   - `repoNameStrategy`
   - `repositoriesFile`
@@ -100,6 +101,7 @@ _Post-Action Story Test Automation — Dynamic Repository variant_
 - `dependenciesDir` _(used by JS action)_
 - `dryRun` _(used by JS action)_
 - `importantBlocksApproval` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `maxReviewThreadsBeforeForceApprove` _(used by JS action)_
 - `repoNameStrategy` _(used by JS action)_
 - `repositoriesFile` _(used by JS action)_
