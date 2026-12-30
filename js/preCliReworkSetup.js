@@ -27,6 +27,7 @@ var restoreFromReleases = require('./restoreFromReleases.js');
 var setupCommands = require('./common/setupCommands.js');
 var baseBranchMarker = require('./common/baseBranchMarker.js');
 var wipSquash = require('./common/wipSquash.js');
+var agentMemorySync = require('./common/agentMemorySync.js');
 // gh-1632: merge-train combined-rework context (input/train_members.md) —
 // extracted to its own module (preCliReworkSetup module-size pin).
 var trainReworkContext = require('./sm/trainReworkContext.js');
@@ -655,6 +656,8 @@ function enrichReworkInputStep(params, actualParams, deltaCtx) {
     try { fetchQuestionsToInput.action(actualParams); } catch (e) { console.warn('Failed to fetch questions (non-fatal):', e); }
     try { fetchParentContextToInput.action(params); } catch (e2) { console.warn('fetchParentContextToInput failed (non-fatal):', e2); }
     if (interLegGitDelta) interLegGitDelta.prepareReworkSessionAndGitDelta(deltaCtx, sessionDelta);
+    var dc = deltaCtx || {};
+    agentMemorySync.prepareLegFromAmbientGlobals('rework', dc.config, dc.customParams, dc.workingDir, dc.inputFolder, dc.diffHint);
 }
 
 /**
@@ -790,7 +793,7 @@ function writeReworkInputContext(inputFolder, config, scm, pr, prDetails, branch
     console.log('Fetching PR discussions...');
     const discussionData = gh.fetchDiscussionsAndRawData(scm, pr.number);
     gitOps.writePRContext(inputFolder, prDetails, diff, discussionData.markdown, discussionData.rawThreads);
-    return { headSha: headSha, failedChecks: failedChecks, discussionData: discussionData };
+    return { headSha: headSha, failedChecks: failedChecks, discussionData: discussionData, diff: diff };
 }
 
 function enforceReworkInputContract(inputFolder, scm, prDetails, discussionData, failedChecks, reviewPolicy) {
@@ -931,7 +934,8 @@ function action(params) {
         // Step 7 & parent context + gh-1064 session delta snapshot/manifest
         enrichReworkInputStep(params, actualParams, {
             inputFolder: inputFolder, ticketKey: ticketKey, repo: repoInfo.owner + '/' + repoInfo.repo,
-            headSha: inputContext.headSha, baseBranch: baseBranch, workingDir: config.workingDir
+            headSha: inputContext.headSha, baseBranch: baseBranch, workingDir: config.workingDir,
+            config: config, customParams: customParams, diffHint: inputContext.diff
         });
 
         // Step 8: tracker comment — skipped for PR-anchored reworks (#544).
