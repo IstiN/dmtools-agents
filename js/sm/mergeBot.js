@@ -916,6 +916,17 @@ function skipFifoEntry(run, pr, labels, headSha) {
         run.deadHeadPassed = true;
         return true;
     }
+    // gh-1632: a PR frozen in a merge train (in_merge_train) is completely
+    // idle while the train PR validates — it never competes for this bot's
+    // merge window, never occupies the FIFO head position (the queue
+    // advances past it to the train PR), and is NEVER solo-merged behind
+    // the train's back. Settlement (or dissolution) closes it explicitly.
+    if (hasLabel(labels, 'in_merge_train')) {
+        run.say('⏭️ pr-' + pr.number + ' skipped: frozen in a merge train (in_merge_train, gh-1632)');
+        run.skippedHeads++;
+        run.deadHeadPassed = true;
+        return true;
+    }
     return false;
 }
 

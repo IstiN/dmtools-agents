@@ -47,6 +47,12 @@ var LAYERS = {
     'reconcile-rework-vs-approval': 'L0',
     'reconcile-issue-rework-vs-approval': 'L0',
     'reconcile-approval-vs-changes': 'L0',
+    // gh-1632 merge-train self-heal sweeps — pure label reconciliation, no
+    // head moves: the orphan freeze sweep + the human-escape reconciliation
+    // run ahead of the whole merge window (the ticket: reconciliation runs
+    // AHEAD of validation every tick).
+    'sweep-orphan-in-merge-train': 'L0',
+    'reconcile-train-members': 'L0',
     // L1 freshness — the only layer allowed to move a head.
     'unarm-stale-validation': 'L1',
     'silent-update-behind': 'L1',
@@ -63,6 +69,9 @@ var LAYERS = {
     // dead ai_reviewing carrier, never moves a head, never dispatches.
     'sweep-stale-reviewing': 'L2',
     // L3 dispatch — CI validation arms + the green latch.
+    // gh-1632: assemble-merge-train sits directly before validate-armed —
+    // the train is cut before the merge window arms the oldest solo PR.
+    'assemble-merge-train': 'L3',
     'validate-armed': 'L3',
     'revalidate-armed': 'L3',
     'revalidate-armed-green': 'L3',
@@ -79,6 +88,10 @@ var LAYERS = {
     'rework-on-red-ci': 'L4',
     'rework-on-label': 'L4',
     'rework-arm-restore': 'L4',
+    // gh-1632: the stuck-train escape hatch — after the rework lanes had
+    // their chance, before the review lanes (it frees members back into
+    // the solo lanes).
+    'dissolve-stuck-train': 'L4',
     'dev-on-assignment': 'L4',
     'develop-done': 'L4',
     'review-after-dev': 'L4',

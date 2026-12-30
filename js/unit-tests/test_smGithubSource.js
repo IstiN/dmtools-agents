@@ -710,10 +710,11 @@ suite('sm github source', function () {
         assert.equal(r.query.mutexExcludeSelf, undefined,
             'global form — the candidate is not yet armed, self never appears');
         assert.deepEqual((r.query.notLabels || []),
-            ['ai_validating', 'validation_failed', 'rework-loop-escalated'],
+            ['ai_validating', 'validation_failed', 'rework-loop-escalated', 'in_merge_train'],
             'un-armed + not validation_failed + not rework-loop-escalated — parked guests (owner 2026-09-27,' +
             ' fa#923) and gh-957 human-handoff PRs (gh-990: an armed human-owned PR would hold the mutex' +
-            ' hostage behind a label only a human clears) stay out of the arm queue');
+            ' hostage behind a label only a human clears) stay out of the arm queue; gh-1632: frozen' +
+            ' in_merge_train members never arm (the train PR validates for the group)');
     });
 
     // ── gh-837: mutexMax — parallel validations in the merge window ──
@@ -2415,8 +2416,9 @@ suite('sm github source: validate-fresh-masked-green CLEAN arm (gh-829)', functi
         assert.equal(r.inputs.issue, '{issueNumber}',
             'issue-carried: the engine resolves the linked PR from the issue');
         assert.equal(r.workflowRef, '{branch}', 'the leg runs on the PR head');
-        assert.deepEqual(r.query.notPrLabels, ['agent:review', 'pr_approved', 'ai_reviewing'],
-            'defers to the PR-carrier rule, skips concluded reviews, and skips a running leg (gh-1540)');
+        assert.deepEqual(r.query.notPrLabels, ['agent:review', 'pr_approved', 'ai_reviewing', 'in_merge_train'],
+            'defers to the PR-carrier rule, skips concluded reviews, and skips a running leg (gh-1540);' +
+            ' gh-1632: a frozen in_merge_train member is never re-reviewed behind the train\'s back');
         assert.deepEqual(r.query.prLabels, ['ai_validated'],
             'CI-first rule: issue-carried agent:review never bypasses pre-review CI (requires ai_validated on the linked PR)');
         assert.deepEqual(r.query.notLabels, ['agent:rework', 'ai_reviewing'],

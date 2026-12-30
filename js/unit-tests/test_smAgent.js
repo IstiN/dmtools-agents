@@ -171,6 +171,11 @@ var SM_EXTRACTED_FILES = [
     'branchRefresh.js',
     'guestTransplantRunner.js',
     'localAndStateRunner.js',
+    // gh-1632: merge-train core + handlers — prLifecycleActions AND
+    // ruleProcessor require mergeTrainActions, so both load BEFORE
+    // prLifecycleActions for the sandbox sibling require to resolve.
+    'mergeTrain.js',
+    'mergeTrainActions.js',
     'prLifecycleActions.js',
     'prVerdictAndSweepActions.js',
     // gh-155: the orphaned ai_reviewing carrier sweep — its own module (the
@@ -751,10 +756,22 @@ function makeSmAgent(opts) {
             './common/machineNotice.js': loadModule('js/common/machineNotice.js'),
             // gh-1369: the terminal-PR guard — pure leaf, loaded real.
             './common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+            // gh-1632: the merge-train action glue reads the MCP payload
+            // parser + the terminal-PR guard through the same leaves.
+            './common/mcpParse.js': loadModule('js/common/mcpParse.js', makeRequire({}), {}),
             './common/redConvergence.js': loadModule('js/common/redConvergence.js', makeRequire({}), {}),
             './sm/redVerdict.js': loadModule('js/sm/redVerdict.js', makeRequire({
                 '../common/redConvergence.js': loadModule('js/common/redConvergence.js', makeRequire({}), {}),
-                '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {})
+                '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+                './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
+                    '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                        './machineAuthor.js': machineAuthorReal()
+                    }), {}),
+                    '../common/machineAuthor.js': machineAuthorReal(),
+                    '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
+                        '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
+                    }), {})
+                }), {})
             }), {}),
             './common/issuePlan.js': loadModule('js/common/issuePlan.js', makeRequire({}), {}),
             './common/planAdvance.js': loadModule('js/common/planAdvance.js', makeRequire({

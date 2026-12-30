@@ -808,6 +808,15 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
             })(),
             './common/githubHelpers.js': { buildOriginFetchCommand: function() { return ''; } },
             './forkCheckout.js': forkCheckoutMod,
+            './sm/mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
+                '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+                }), {}),
+                '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+                '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
+                    '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
+                }), {})
+            }), {}),
             './common/gitOps.js': {},
             './common/commentMarkup.js': loadModule('js/common/commentMarkup.js',
                 makeRequire({ './ticketKeyShapes.js': loadModule('js/common/ticketKeyShapes.js') })),

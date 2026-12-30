@@ -10,7 +10,16 @@ var assert = globalThis.assert;
 
 var rv = loadModule('js/sm/redVerdict.js', makeRequire({
     '../common/redConvergence.js': loadModule('js/common/redConvergence.js', makeRequire({}), {}),
-    '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {})
+    '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
+    './mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
+        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+        }), {}),
+        '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+        '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
+            '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
+        }), {})
+    }), {})
 }), {});
 
 var HEAD = '22b1977d22b1977d22b1977d22b1977d22b1977d';
@@ -304,5 +313,49 @@ suite('redVerdict: moved helpers', function () {
         var noCancelDeps = harness({ runs: [RED, activeSameHead] }).deps;
         delete noCancelDeps.cancelRun;
         assert.equal(rv.handle(ctx(), noCancelDeps), 'failed');
+    });
+});
+
+// ── gh-1632: a red TRAIN PR arms rework PR-anchored — never on a member ──
+// The train PR body carries `Closes #<member issue>` lines; the linked-issue
+// scrape must NOT consume the first one (that issue belongs to a FROZEN
+// member PR — arming it would dispatch a competing rework leg behind the
+// train's back). A train PR is identified by the merge_train label or the
+// ai/train-* branch, and its rework arm lands on the PR itself.
+
+suite('redVerdict: merge-train PRs arm rework PR-anchored (gh-1632)', function () {
+
+    test('merge_train label: linkedFromBody is ignored, agent:rework lands on the PR', function () {
+        var h = harness({
+            runs: [RED],
+            pr: { body: 'Closes #503\nCloses #504', state: 'open',
+                  labels: [{ name: 'pr_approved' }, { name: 'merge_train' }] }
+        });
+        var outcome = rv.handle(ctx({}), h.deps);
+        assert.equal(outcome, 'failed');
+        var reworkAdds = h.adds.filter(function (a) { return a.indexOf('agent:rework') !== -1; });
+        assert.deepEqual(reworkAdds, ['2148:agent:rework'], 'PR-anchored arm on the train PR');
+        assert.equal(h.adds.join(',').indexOf('503:agent:rework'), -1, 'the member issue is NEVER armed');
+    });
+
+    test('ai/train-* branch alone (no label yet): still PR-anchored', function () {
+        var h = harness({
+            runs: [RED],
+            pr: { body: 'Closes #503', state: 'open' }
+        });
+        var c = ctx({ branch: 'ai/train-10-abc1234' });
+        var outcome = rv.handle(c, h.deps);
+        assert.equal(outcome, 'failed');
+        assert.deepEqual(h.adds.filter(function (a) { return a.indexOf('agent:rework') !== -1; }),
+            ['2148:agent:rework']);
+        assert.equal(h.adds.join(',').indexOf('503:'), -1);
+    });
+
+    test('a NON-train PR keeps the linked-issue arm (unchanged behavior)', function () {
+        var h = harness({ runs: [RED], pr: { body: 'Fixes #503', state: 'open' } });
+        var outcome = rv.handle(ctx({}), h.deps);
+        assert.equal(outcome, 'failed');
+        assert.deepEqual(h.adds.filter(function (a) { return a.indexOf('agent:rework') !== -1; }),
+            ['503:agent:rework']);
     });
 });

@@ -27,6 +27,7 @@ var restoreFromReleases = require('./restoreFromReleases.js');
 var setupCommands = require('./common/setupCommands.js');
 var baseBranchMarker = require('./common/baseBranchMarker.js');
 var wipSquash = require('./common/wipSquash.js');
+var mergeTrain = require('./sm/mergeTrain.js');
 var sessionDelta = null;
 try { sessionDelta = require('./common/sessionDelta.js'); } catch (e) { sessionDelta = null; }
 var interLegGitDelta = null;
@@ -778,6 +779,68 @@ function syncBaseAndDetectConflicts(baseBranch, customParams, config, inputFolde
     return gitOps.detectMergeConflicts(baseBranch, inputFolder, config.workingDir);
 }
 
+// ── gh-1632: merge-train combined-rework context ─────────────────────────
+// A rework leg on the TRAIN PR (ai/train-* head or merge_train label) fixes
+// a CROSS-PR seam: the input folder must name every frozen member PR and
+// carry its diff, so the agent never touches member branches blindly.
+// Non-fatal by contract — a missing manifest or a failed member probe skips
+// the file (the standard rework context still runs).
+
+function isTrainReworkPr(prDetails) {
+    return mergeTrain.isTrainBranch(prDetails && prDetails.head && prDetails.head.ref) ||
+        mergeTrain.isTrainPr({ labels: (prDetails && prDetails.labels) || [] });
+}
+
+function collectTrainMembers(repoInfo, members, scm) {
+    var titleByPr = {};
+    var diffByPr = {};
+    (members || []).forEach(function (m) {
+        try {
+            if (scm && typeof scm.getPr === 'function') {
+                var d = scm.getPr(m.pr);
+                if (d && d.title) titleByPr[m.pr] = d.title;
+            }
+        } catch (eT) {
+            console.warn('train member #' + m.pr + ' title probe failed (non-fatal):', eT.message || eT);
+        }
+        try {
+            if (typeof github_get_pr_diff_text === 'function' && repoInfo) {
+                diffByPr[m.pr] = github_get_pr_diff_text({
+                    workspace: repoInfo.owner,
+                    repository: repoInfo.repo,
+                    pullRequestId: String(m.pr)
+                });
+            }
+        } catch (eD) {
+            console.warn('train member #' + m.pr + ' diff probe failed (non-fatal):', eD.message || eD);
+        }
+    });
+    return { titleByPr: titleByPr, diffByPr: diffByPr };
+}
+
+function writeTrainMembersContext(inputFolder, scm, prDetails, failedChecks, repoInfo) {
+    if (!isTrainReworkPr(prDetails)) return null;
+    var members = mergeTrain.parseManifestFromBody(prDetails.body);
+    if (!members || !members.length) {
+        console.warn('⚠️ train PR #' + prDetails.number + ' carries no parseable merge-train manifest — train_members.md skipped');
+        return null;
+    }
+    var collected = collectTrainMembers(repoInfo, members, scm);
+    var md = mergeTrain.trainMembersMarkdown(members, {
+        trainPr: prDetails.number,
+        failingJobs: (failedChecks || []).map(function (c) { return c && c.name; }).filter(function (n) { return !!n; }),
+        diffByPr: collected.diffByPr,
+        titleByPr: collected.titleByPr
+    });
+    gitOps.writeInputFile(
+        inputFolder + '/train_members.md',
+        md,
+        'train_members.md (merge-train member context — gh-1632)'
+    );
+    console.log('✅ train_members.md written — ' + members.length + ' member PR(s) frozen behind in_merge_train');
+    return md;
+}
+
 // Write the rework input context (Steps 4.7-6): diff, failed CI checks, discussions, and head SHA.
 function writeReworkInputContext(inputFolder, config, scm, pr, prDetails, branchName, baseBranch, dryRun, customParams) {
     const headSha = (prDetails.head && prDetails.head.sha) || null;
@@ -920,6 +983,15 @@ function action(params) {
         // reviewPolicy rides the contract (review_policy.md).
         enforceReworkInputContract(inputFolder, scm, prDetails, inputContext.discussionData, inputContext.failedChecks, reviewPolicy);
 
+        // gh-1632: a TRAIN PR's combined rework carries the member manifest —
+        // write input/train_members.md (member PRs + diffs). Non-train PRs
+        // return null here; probe failures are non-fatal by contract.
+        try {
+            writeTrainMembersContext(inputFolder, scm, prDetails, inputContext.failedChecks, repoInfo);
+        } catch (eTrainCtx) {
+            console.warn('⚠️ train_members.md context failed (non-fatal):', eTrainCtx.message || eTrainCtx);
+        }
+
         // Step 7 & parent context + gh-1064 session delta snapshot/manifest
         enrichReworkInputStep(params, actualParams, {
             inputFolder: inputFolder, ticketKey: ticketKey, repo: repoInfo.owner + '/' + repoInfo.repo,
@@ -989,5 +1061,9 @@ if (typeof module !== 'undefined' && module.exports) {
         writeReworkInputContext,
         enforceReworkInputContract,
         postReworkStartedCommentOrSkip,
+        // gh-1632: merge-train combined-rework context (input/train_members.md)
+        isTrainReworkPr,
+        collectTrainMembers,
+        writeTrainMembersContext,
     };
 }

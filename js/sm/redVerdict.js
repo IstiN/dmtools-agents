@@ -25,6 +25,7 @@
 
 var redConvergence = require('../common/redConvergence.js');
 var prTerminalState = require('../common/prTerminalState.js');
+var mergeTrain = require('./mergeTrain.js');
 
 var FLAKE_MARKER_RE = /\uD83C\uDFB2 flake rerun head ([0-9a-f]{7,40})\b/g;
 
@@ -159,8 +160,13 @@ function machineLinkage(ctx, deps) {
     } catch (e) {
         deps.warn('  \u26a0\ufe0f linked-issue lookup failed: ' + (e.message || e));
     }
-    var linked = linkedFromBody(prObj) || (ctx.branch ? linkedFromBranch(ctx.branch) : null);
     var terminal = prObj ? prTerminalState.isTerminalPrState(prObj.state, prObj.merged) : false;
+    // gh-1632: a TRAIN PR's body carries `Closes #<member issue>` lines —
+    // the linked-issue scrape would arm a FROZEN member's issue behind the
+    // train's back. The combined-rework arm is PR-anchored on ai/train-*.
+    if (prObj && mergeTrain.isTrainPr(prObj)) return { linked: null, terminal: terminal };
+    if (mergeTrain.isTrainBranch(ctx.branch)) return { linked: null, terminal: terminal };
+    var linked = linkedFromBody(prObj) || (ctx.branch ? linkedFromBranch(ctx.branch) : null);
     return { linked: linked, terminal: terminal };
 }
 

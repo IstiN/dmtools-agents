@@ -6,6 +6,7 @@
 
 var checkRunStampModule = require('../common/checkRunStamp.js');
 var machineAuthorModule = require('../common/machineAuthor.js');
+var mergeTrainModule = require('./mergeTrain.js');
 var mutexRegistryModule = require('../common/mutexRegistry.js');
 var prTerminalStateModule = require('../common/prTerminalState.js');
 var validationLivenessModule = require('../common/validationLiveness.js');
@@ -220,8 +221,12 @@ function resolveConflictLinkedIssue(deps, repoInfo, ticket, cIsMachinePr) {
   var bodyObj = null;
   try {
     bodyObj = mcpParse(deps.getPr(repoInfo, ticket.prNumber)) || {};
-    var cm = /(?:closes|fixes|resolves)\s+#(\d+)/i.exec(String(bodyObj.body || ''));
-    if (cm) cLinked = parseInt(cm[1], 10);
+    // gh-1632: a TRAIN PR's `Closes #N` lines name FROZEN member issues —
+    // conflict rework on the train is PR-anchored, never issue-anchored.
+    if (!mergeTrainModule.isTrainPr(bodyObj) && !mergeTrainModule.isTrainBranch(ticket.branch)) {
+      var cm = /(?:closes|fixes|resolves)\s+#(\d+)/i.exec(String(bodyObj.body || ''));
+      if (cm) cLinked = parseInt(cm[1], 10);
+    }
   } catch (e8) {
     deps.warn('  ⚠️ linked-issue lookup failed: ' + (e8.message || e8));
   }
