@@ -54,7 +54,8 @@ suite('gh-837 merge cadence simulation (AC1)', function () {
             '../../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
             '../../common/smProvider.js': { createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: smProviderRealMod.ghPrHeadRepoFull,
-            ghPrMaintainerCanModify: smProviderRealMod.ghPrMaintainerCanModify },
+                ghPrMaintainerCanModify: smProviderRealMod.ghPrMaintainerCanModify,
+                ghPrAuthor: smProviderRealMod.ghPrAuthor },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({

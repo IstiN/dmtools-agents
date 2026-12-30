@@ -651,6 +651,7 @@ function makeSmAgent(opts) {
             // consumes it on the PR-list path).
             ghPrHeadRepoFull: smProviderRealMod.ghPrHeadRepoFull,
             ghPrMaintainerCanModify: smProviderRealMod.ghPrMaintainerCanModify,
+            ghPrAuthor: smProviderRealMod.ghPrAuthor,
             // gh-1249: the shared GraphQL reviewThreads envelope nav
             // (smAgent.fetchPrReviewThreadNodes delegates to it).
             reviewThreadNodesOf: smProviderRealMod.reviewThreadNodesOf };
