@@ -34,7 +34,7 @@ var mutexRegistryModule = require('../../common/mutexRegistry.js');
 // cross-repo predicate with the transplant decision core — hoisted,
 // never lazy (gh-823 pack-require rule).
 var guestTransplantModule = require('../../common/guestTransplant.js');
-
+var headRepoModule = require('../../common/headRepo.js');
 // runAsync worker sources — STRING literals of CLOSURE-FREE functions.
 // The Dart runtime serializes them via fn.toString() and runs each on a
 // fresh, fully-wired worker engine; EVERYTHING they need travels via args
@@ -525,21 +525,7 @@ function _machineAuthorGuardFail(q, item, machineAuthor, owner, repoInfo) {
     // machine-authored PRs — the deployment's machine login, or a
     // release-bump PR authored by the repo owner (#1104). Fail-closed.
     if (!q.prMachineAuthor) return false;
-    return !machineAuthorModule.isMachineAuthored(item, machineAuthor, owner,
-        repoInfo && repoInfo.repo);
-}
-
-// gh-1636 rework (BLOCKING): `sameRepo: true` — the mirror of the
-// crossRepo guard. The enroll lane must never even SEE a fork head:
-// a head the payload cannot attribute FAILS CLOSED (the lane never
-// touches a head it cannot attribute, same doctrine as crossRepo),
-// and a foreign head fails the guard.
-function _sameRepoGuardFail(q, item, repoInfo) {
-    if (!q.sameRepo) return false;
-    var headFull = item.headRepo || (item.pr && item.pr.headRepo) || null;
-    if (typeof headFull !== 'string') return true;
-    return guestTransplantModule.isCrossRepoHead(headFull,
-        repoInfo && repoInfo.owner, repoInfo && repoInfo.repo);
+    return !machineAuthorModule.isMachineAuthored(item, machineAuthor, owner, repoInfo && repoInfo.repo);
 }
 
 // gh-1140 guest transplant: `crossRepo: true` matches CROSS-REPO heads
@@ -610,7 +596,8 @@ function _lazyProbeGuardsFail(q, item, provider, machineAuthor, owner, repoInfo)
 function _stateGuardsFail(q, item, machineAuthor, owner, repoInfo) {
     if (_machineAuthorGuardFail(q, item, machineAuthor, owner, repoInfo)) return true;
     if (_crossRepoGuardFail(q, item, repoInfo)) return true;
-    if (_sameRepoGuardFail(q, item, repoInfo)) return true;
+    if (q.sameRepo && !headRepoModule.isSameRepoHead(headRepoModule.headFullOf(item), owner,
+            repoInfo && repoInfo.repo)) return true;
     if (_prStateGuardsFail(q, item)) return true;
     return _prLabelGuardsFail(q, item);
 }

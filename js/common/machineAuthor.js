@@ -224,6 +224,35 @@ function prAssigneeLogins(raw) {
     return out;
 }
 
+// The assignee entry's login (object or plain-string spellings).
+function loginOfAssignee(entry) {
+    return (entry && typeof entry === 'object') ? entry.login : entry;
+}
+
+// gh-1636 rework: one machine login among the assignees?
+function hasMachineAssignee(assignees, machineAuthor) {
+    for (var i = 0; i < assignees.length; i++) {
+        if (isMachineLogin(loginOfAssignee(assignees[i]), machineAuthor)) return true;
+    }
+    return false;
+}
+
+// The PR-list item's head attribution (the gh-1059 resolver shape) with
+// the prStatus twin as fallback; null when the payload cannot attribute.
+function headRepoFull(item) {
+    return (item && item.headRepo) || (item && item.pr && item.pr.headRepo) || null;
+}
+
+// gh-1636 rework (BLOCKING): a well-formed SAME-REPO head full name,
+// case-insensitive; anything else (foreign, malformed, missing) is not.
+function autopilotSameHead(headFull, owner, repo) {
+    if (typeof headFull !== 'string') return false;
+    var parts = headFull.split('/');
+    return parts.length === 2 && !!parts[0] && !!parts[1] &&
+        parts[0].toLowerCase() === String(owner).toLowerCase() &&
+        parts[1].toLowerCase() === String(repo).toLowerCase();
+}
+
 function isAutopilotManaged(item, machineAuthor, owner, repo) {
     if (!machineAuthor) return false;
     if (autopilotLabels(item).indexOf(AUTOPILOT_LABEL) === -1) return false;
@@ -233,23 +262,13 @@ function isAutopilotManaged(item, machineAuthor, owner, repo) {
     // never read as autopilot-managed — the recognition must not
     // resurrect an enrollment the decision core refused. A head the
     // payload cannot attribute keeps the legacy behavior (the sameRepo
-    // query guard owns that wall).
-    if (owner && repo) {
-        var headFull = item.headRepo || (item.pr && item.pr.headRepo) || null;
-        if (typeof headFull === 'string') {
-            var parts = headFull.split('/');
-            var same = parts.length === 2 && parts[0] && parts[1] &&
-                parts[0].toLowerCase() === String(owner).toLowerCase() &&
-                parts[1].toLowerCase() === String(repo).toLowerCase();
-            if (!same) return false;
-        }
+    // query guard owns that wall); a MALFORMED head string disqualifies.
+    var headFull = headRepoFull(item);
+    if (owner && repo && headFull !== null &&
+            !autopilotSameHead(headFull, owner, repo)) {
+        return false;
     }
-    for (var i = 0; i < assignees.length; i++) {
-        var login = assignees[i] && typeof assignees[i] === 'object'
-            ? assignees[i].login : assignees[i];
-        if (isMachineLogin(login, machineAuthor)) return true;
-    }
-    return false;
+    return hasMachineAssignee(assignees, machineAuthor);
 }
 
 /**

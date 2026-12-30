@@ -46,6 +46,9 @@
 
 var machineAuthorModule = require('./machineAuthor.js');
 var trustedActorsModule = require('./trustedActors.js');
+// gh-1636 rework: the repo-head attribution predicates (the same-repo
+// fork exclusion) — a pure leaf shared with the githubSource guard.
+var headRepoModule = require('./headRepo.js');
 
 var DEFAULTS = {
     label: 'autopilot'
@@ -255,18 +258,13 @@ function _skipGuard(source, cfg, audit, base) {
     // well-formed same-repo full name (missing/unattributable included)
     // skips — fail closed; the query guard (sameRepo) is the first wall,
     // this core check is the second. `base` omitted = legacy wiring.
-    if (base) {
-        var head = (typeof source.headRepo === 'string') ? source.headRepo : null;
-        var parts = head ? head.split('/') : [];
-        var same = parts.length === 2 && parts[0] && parts[1] &&
-            parts[0].toLowerCase() === String(base.owner).toLowerCase() &&
-            parts[1].toLowerCase() === String(base.repo).toLowerCase();
-        if (!same) {
-            return { decision: 'skip', reason: 'cross-repo-fork', steps: [],
-                     audit: audit + 'skipped — head ' + (head || '<unattributable>') +
-                         ' is not ' + base.owner + '/' + base.repo +
-                         ' (fork heads ride the guest-transplant Security Gate)' };
-        }
+    if (base && !headRepoModule.isSameRepoHead(source.headRepo,
+            base.owner, base.repo)) {
+        return { decision: 'skip', reason: 'cross-repo-fork', steps: [],
+                 audit: audit + 'skipped — head ' +
+                     (source.headRepo || '<unattributable>') +
+                     ' is not ' + base.owner + '/' + base.repo +
+                     ' (fork heads ride the guest-transplant Security Gate)' };
     }
     if ((source.labels || []).indexOf(cfg.label) === -1) {
         return { decision: 'skip', reason: 'not-armed', steps: [],

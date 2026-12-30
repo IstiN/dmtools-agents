@@ -301,6 +301,12 @@ suite('machineAuthor — isAutopilotManaged (gh-1636)', function () {
               headRepo: 'ACME/Widget' }, 'ai-teammate', 'acme', 'widget'), true);
     });
 
+    test('a MALFORMED headRepo string disqualifies (unattributable head proves nothing)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'justname' }, 'ai-teammate', 'acme', 'widget'), false);
+    });
+
     test('a MISSING headRepo keeps the legacy recognition (payloads without the field)', function () {
         assert.equal(mod.isAutopilotManaged(
             { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] },
