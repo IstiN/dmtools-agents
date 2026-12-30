@@ -38,6 +38,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preCliTestAutomationSetup.js`
 
@@ -89,6 +90,7 @@ _Post Test Automation Results Action (postJSAction for test_case_automation)_
 - `branchCreateFnPath` _(used by JS action)_
 - `checkOpenPR` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `aiRepository` _(used by JS action)_
 - `configPath` _(used by JS action)_
 - `contentOutput` _(used by JS action)_

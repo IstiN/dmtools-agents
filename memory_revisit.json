@@ -1,0 +1,38 @@
+{
+  "name": "CliAgent",
+  "params": {
+    "metadata": {
+      "contextId": "memory_revisit",
+      "usage": "dmtools run agents/memory_revisit.json --customParams '{\"knowledgeDir\":\".fah/memory\",\"staleDays\":30}'",
+      "descriptionPath": "agents/docs/agents/memory_revisit.md"
+    },
+    "cliCommands": [
+      "./agents/scripts/run-agent.sh"
+    ],
+    "outputType": "none",
+    "cleanupInputFolder": false,
+    "envVariables": {
+      "CLI_ALLOWED_COMMANDS": "find,ls,cat,mkdir,bash,run-agent.sh"
+    },
+    "preCliJSAction": "agents/js/preCliMemoryRevisitSetup.js",
+    "postJSAction": "agents/js/pushKnowledgeUpdate.js",
+    "customParams": {
+      "knowledgeDir": ".fah/memory",
+      "commitMode": "rolling",
+      "staleDays": 30
+    },
+    "cliPrompts": [
+      "Senior Knowledge Engineer curating tag-indexed project memory",
+      "./agents/instructions/common/agent_task_preamble.md",
+      "./agents/instructions/memory_revisit/general_guidelines.md",
+      "./agents/instructions/knowledge_update/output_rules.md",
+      "./agents/instructions/common/dmtools_cli.md",
+      "./agents/prompts/bash_tools.md",
+      {
+        "id": "codegraph",
+        "prompt": "./agents/prompts/codegraph_tools.md",
+        "condition": "agents/js/conditions/isCodeGraphAvailable.js"
+      }
+    ]
+  }
+}

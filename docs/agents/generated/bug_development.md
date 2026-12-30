@@ -46,6 +46,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preCliDevelopmentSetup.js`
 
@@ -76,6 +77,7 @@ _Pre-CLI Development Setup Action_
   - `feedbackLoop.qualityGates.gates`
   - `fields`
   - `jql`
+  - `knowledgeRepoDir`
   - `parentContextFetch`
   - `restoreFromReleases`
   - `scmProvider`
@@ -176,6 +178,7 @@ _Timer JS Action — Auto-commit, push, and save session artefacts_
 - `branchCreateFnPath` _(used by JS action)_
 - `checkOpenPR` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `aiRepository` _(used by JS action)_
 - `artefactRepository` _(used by JS action)_
 - `childQuestions` _(used by JS action)_

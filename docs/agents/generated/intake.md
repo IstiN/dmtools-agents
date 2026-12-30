@@ -54,6 +54,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `fetchEpicsToInput.js`
 
@@ -94,6 +95,7 @@ _Create Intake Tickets Post-Action_
 - `branchCreateFnPath` _(used by JS action)_
 - `checkOpenPR` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `trackerProvider` _(used by JS action)_
 
 ---

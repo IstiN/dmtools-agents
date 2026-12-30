@@ -422,7 +422,14 @@ flowchart TD
 
 ---
 
-### [19] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
+### [19] `./.dmtools/agent-memory-appendix.md` _(conditional: `agents/js/conditions/isAgentMemoryAvailable.js`)_
+
+<!-- MISSING FILE: ./.dmtools/agent-memory-appendix.md (tried ./.dmtools/agent-memory-appendix.md) -->
+
+
+---
+
+### [20] `./agents/prompts/codegraph_tools.md` _(conditional: `agents/js/conditions/isCodeGraphAvailable.js`)_
 
 **HARD GATE — read before any tool call:**
 
@@ -482,14 +489,14 @@ flowchart TD
 
 ---
 
-### [20] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
+### [21] `./.dmtools/development-mode-plan-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModePlan.js`)_
 
 <!-- MISSING FILE: ./.dmtools/development-mode-plan-appendix.md (tried ./.dmtools/development-mode-plan-appendix.md) -->
 
 
 ---
 
-### [21] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
+### [22] `./.dmtools/development-mode-adaptive-appendix.md` _(conditional: `agents/js/conditions/isDevelopmentModeAdaptive.js`)_
 
 <!-- MISSING FILE: ./.dmtools/development-mode-adaptive-appendix.md (tried ./.dmtools/development-mode-adaptive-appendix.md) -->
 

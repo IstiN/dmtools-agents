@@ -48,6 +48,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preCliReworkSetup.js`
 
@@ -75,6 +76,7 @@ _Pre-CLI Rework Setup Action (preCliJSAction for pr_rework agent)_
   - `fields`
   - `importantBlocksApproval`
   - `jql`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
   - `parentContextFetch`
   - `restoreFromReleases`
@@ -113,6 +115,7 @@ _Push Rework Changes Post-Action_
   - `developmentModeConfig.plan`
   - `dryRun`
   - `feedbackLoop`
+  - `knowledgeRepoDir`
   - `localTeammate`
   - `managedSubmodules`
   - `projectKey`
@@ -164,6 +167,7 @@ _Timer JS Action — Auto-commit, push, and save session artefacts_
 - `checkOpenPR`: `true`
 - `branchCreateFnPath` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `aiRepository` _(used by JS action)_
 - `allowApproveWithSuggestions` _(used by JS action)_
 - `artefactRepository` _(used by JS action)_

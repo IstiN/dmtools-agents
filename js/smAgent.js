@@ -90,6 +90,7 @@ var verdictAndFailStateModule = require('./sm/verdictAndFailState.js');
 var workflowDispatchModule = require('./sm/workflowDispatch.js');
 var workflowRunTrackingModule = require('./sm/workflowRunTracking.js');
 var ciDispatchPriorityModule = require('./sm/ciDispatchPriority.js');
+var memoryBranchSyncModule = require('./sm/memoryBranchSync.js');
 
 var RUN_JOB_PARAMS = {}, projectConfig = {}, smForge = 'github', _githubTrackers = {};
 var PRIORITY_LABELS = { blocker: 'priority_blocker', medium: 'priority_medium', low: 'priority_low' };
@@ -353,7 +354,8 @@ function buildActionHandlerDeps(ticketHelpers) {
         failMarkerState: failMarkerStateForRepo, resolveHeadSha: resolveHeadShaForRepo,
         freshHeadSha: function (r, n) { return parkAndActorProbesModule.freshHeadSha(buildProbesDeps(), r, n); },
         onZombiesSwept: function (c) { tickZombiesSwept += c; },
-        stampValidationChecks: stampValidationChecksForModule, runRedVerdict: runRedVerdictForTicket
+        stampValidationChecks: stampValidationChecksForModule, runRedVerdict: runRedVerdictForTicket,
+        syncMemoryBranch: function (r, cfg, opts) { return memoryBranchSyncModule.syncMemoryBranchIfEligible(buildIoDeps(), r, cfg, opts); }
     }, ticketHelpers);
 }
 
@@ -439,6 +441,7 @@ function buildTickOrchestratorDeps() {
     d.dropAllSeenReposCache = function () { Object.keys(tickReposSeen).forEach(function (rk) { tickOrchestratorModule.dropOpenPrsCache(tickReposSeen[rk]); }); };
     d.getSmForge = function () { return smForge; };
     d.runNakedPrSweep = function (ri) { return verdictAndFailStateModule.runNakedPrSweep(rvDeps, ri); };
+    d.syncMemoryBranchEndOfTick = function (ri, cfg) { return memoryBranchSyncModule.syncEndOfTickForGitHub(buildIoDeps(), ri, cfg, tickMergeSlotSpent); };
     d.getTickStampsFailed = function () { return tickStampsFailed; };
     d.ensureDeadZoneScan = function (ma) { return localAndStateRunnerModule.ensureDeadZoneScan(lsDeps, ma); };
     d.publishFactoryStateOnce = function (rule, cfg, ri, keys) { localAndStateRunnerModule.maybePublishFactoryState(buildLocalAndStateDeps(cfg), rule, cfg, ri, keys); };

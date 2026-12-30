@@ -156,6 +156,11 @@
         "id": "codegraph",
         "prompt": "./agents/prompts/codegraph_tools.md",
         "condition": "agents/js/conditions/isCodeGraphAvailable.js"
+      },
+      {
+        "id": "agentMemory",
+        "prompt": "./.dmtools/agent-memory-appendix.md",
+        "condition": "agents/js/conditions/isAgentMemoryAvailable.js"
       }
     ],
     "cliPromptsByTracker": {

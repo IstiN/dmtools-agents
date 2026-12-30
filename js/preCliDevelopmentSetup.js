@@ -23,20 +23,12 @@ var trackersModule = require('./common/trackers.js');
 var commentMarkup = require('./common/commentMarkup.js');
 var legFailureReport = require('./common/legFailureReport.js');
 var legStartSignal = require('./common/legStartSignal.js');
-// gh-1436: plan-mode execution path — the plan-protocol prompt appendix is
-// materialized here (preCli, before the agent launches) at the runtime path
-// the dev leg configs' conditional cliPrompts entry points at.
-// gh-1437 routed adaptive legs pre-leg through a signal-driven decision; the
-// appendix carrier was the runtime file's existence. Superseded by gh-1503:
-// adaptive legs now carry the scope-estimate appendix (in-leg adaptive decision,
-// js/common/developmentModeAdaptive.js) and the plan appendix is
-// co-materialized only as an escalation READ target — the plan cliPrompts
-// entry stays gated to explicit plan mode (isDevelopmentModePlan.js).
-// The retired signal routing is deleted outright — the in-leg estimate routing replaced it everywhere.
+// gh-1436 / gh-1503: plan & adaptive appendix materialization before agent launch.
 var developmentMode = require('./common/developmentMode.js');
 var developmentModePlan = require('./common/developmentModePlan.js');
 var developmentModeAdaptive = require('./common/developmentModeAdaptive.js');
 var wipSquash = require('./common/wipSquash.js');
+var agentMemorySync = require('./common/agentMemorySync.js');
 
 // Universal working-directory-aware wrapper for cli_execute_command.
 // When config.workingDir is set (via customParams.targetRepository.workingDir),
@@ -1117,6 +1109,8 @@ function runDevelopmentModeAppendixStep(customParams, ticket) {
  * comment (Plan Mode Setup) and rethrows.
  */
 function runDevelopmentModeAppendixStepOrReport(customParams, config, ticketKey, ticket) {
+    var hint = ticket && ticket.fields ? ticket.fields.summary : '';
+    agentMemorySync.prepareLegFromAmbientGlobals('dev', config, customParams, _workingDir, 'input/' + ticketKey, hint, runCmd);
     try {
         return runDevelopmentModeAppendixStep(customParams, ticket);
     } catch (e) {
@@ -1136,6 +1130,7 @@ function runFetchParentContextStep(actualParams) {
         console.warn('fetchParentContextToInput failed (non-fatal):', e);
     }
 }
+
 
 function action(params) {
     try {

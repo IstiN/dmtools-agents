@@ -25,6 +25,7 @@ var ALL_ARTIFACTS = [
     '.dmtools/fa-sessions',
     // gh-1436: plan-mode appendix materialization — engine-written prompt input.
     '.dmtools/development-mode-plan-appendix.md',
+    '.dmtools/agent-memory-appendix.md',
     '.dmtools-session-output.log',
     '.claude-session-id',
     '.dmtools-target-workingdir',
@@ -235,6 +236,10 @@ suite('gitStaging', function() {
             'untracked dmtools Jira client cache file (gh-1505)');
         assert.ok(gitStaging.isRuntimeArtifactStatusLine('?? cacheTestRail/'),
             'untracked dmtools TestRail client cache folder (gh-1505)');
+        assert.ok(gitStaging.isRuntimeArtifactStatusLine('?? .dmtools/agent-memory-appendix.md'),
+            'engine-materialized agent memory prompt appendix');
+        assert.ok(gitStaging.isRuntimeArtifactStatusLine(' M .fah/memory/MEMORY.md'),
+            'rolling memory branch overlay deltas are synced via ai/memory-sync, never product PRs');
         assert.notOk(gitStaging.isRuntimeArtifactStatusLine('A  src/cacheManager/index.js'),
             'application source files containing cache must not match cache*Client');
         assert.notOk(gitStaging.isRuntimeArtifactStatusLine('A  outputs/rca.md'),
