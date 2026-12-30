@@ -29,8 +29,10 @@ function loadPolicyModule() {
 var NOOP_MODULE = {};
 
 // gh-1632: the merge-train core, shared by every preCliReworkSetup loader
-// in this file (the module now requires './sm/mergeTrain.js').
+// in this file (the module requires './sm/mergeTrain.js', and the extracted
+// './sm/trainReworkContext.js' reuses it in the loader below).
 var mergeTrainForReworkSetup = loadModule('js/sm/mergeTrain.js', makeRequire({
+    './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
     '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
         './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
     }), {}),
@@ -59,26 +61,47 @@ function makeGhStub(fetchCalls) {
     };
 }
 
+// gh-1632: preCliReworkSetup now delegates the train-member context to
+// js/sm/trainReworkContext.js (extracted for the module-size pin). Loaders
+// that don't exercise the train path stub it as a no-op; the loader below
+// loads the real module so the writeTrainMembersContext suite stays honest.
+var trainReworkContextNop = {
+    isTrainReworkPr: function () { return false; },
+    collectTrainMembers: function () { return { titleByPr: {}, diffByPr: {} }; },
+    writeTrainMembersContext: function () { return null; },
+    writeTrainMembersContextSafe: function () { return null; }
+};
+
 function loadPreCliReworkSetup(configLoaderStub, mocks) {
+    var stubs = mocks || {};
+    var gitOpsStub = stubs.__gitOps || NOOP_MODULE;
+    var mergeTrainStub = loadModule('js/sm/mergeTrain.js', makeRequire({
+        './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
+        '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
+            './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
+        }), {}),
+        '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
+        '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
+            '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
+        }), {})
+    }), {});
     return loadModule(
         'js/preCliReworkSetup.js',
         makeRequire({
             './common/reviewPolicy.js': gh1351ReviewPolicy,
             './configLoader.js': configLoaderStub,
-            './common/githubHelpers.js': mocks.__ghStub,
+            './common/githubHelpers.js': stubs.__ghStub,
             './forkCheckout.js': forkCheckoutModule,
             './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
-            './common/gitOps.js': (mocks && mocks.__gitOps) || NOOP_MODULE,
+            './common/gitOps.js': gitOpsStub,
             // gh-1632: the merge-train core (train PR detection + manifest).
-            './sm/mergeTrain.js': loadModule('js/sm/mergeTrain.js', makeRequire({
-                '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                    './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
-                }), {}),
-                '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
-                '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
-                    '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
-                }), {})
-            }), {}),
+            './sm/mergeTrain.js': mergeTrainStub,
+            // gh-1632: the extracted train-member context module shares this
+            // loader's mergeTrain + gitOps stubs (the real one, not the no-op).
+            './sm/trainReworkContext.js': loadModule('js/sm/trainReworkContext.js', makeRequire({
+                './mergeTrain.js': mergeTrainStub,
+                '../common/gitOps.js': gitOpsStub
+            }), stubs),
             './common/commentMarkup.js': reworkCommentMarkupModule,
             './fetchQuestionsToInput.js': NOOP_MODULE,
             './fetchParentContextToInput.js': NOOP_MODULE,
@@ -104,7 +127,7 @@ function loadPreCliReworkSetup(configLoaderStub, mocks) {
             './common/baseBranchMarker.js': { writeBaseBranchMarker: function() {} },
             './config.js': { resolveStatuses: function() { return { IN_DEVELOPMENT: 'In Development' }; } }
         }),
-        mocks || {}
+        stubs
     );
 }
 
@@ -486,6 +509,7 @@ function makeActionHarness(overides) {
             './configLoader.js': configLoaderStub,
             './common/githubHelpers.js': ghStub,
             './sm/mergeTrain.js': mergeTrainForReworkSetup,
+            './sm/trainReworkContext.js': trainReworkContextNop,
             './forkCheckout.js': forkCheckoutModule,
             './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
             './common/gitOps.js': gitOpsStub,
@@ -497,11 +521,14 @@ function makeActionHarness(overides) {
                 '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
                     './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
                 }), {}),
+                // gh-1632: mergeTrain delegates its naming builders to this sibling module.
+                './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
                 '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
                 '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
                     '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
                 }), {})
             }), {}),
+            './sm/trainReworkContext.js': trainReworkContextNop,
             './common/trackers.js': trackersModuleStub,
             './common/setupCommands.js': setupCommandsStub,
             './common/baseBranchMarker.js': { writeBaseBranchMarker: function(base) { calls.writeBaseBranchMarker = base; } },
@@ -576,11 +603,14 @@ function makeContractHarness(opts) {
                 '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
                     './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
                 }), {}),
+                // gh-1632: mergeTrain delegates its naming builders to this sibling module.
+                './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
                 '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
                 '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
                     '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
                 }), {})
             }), {}),
+            './sm/trainReworkContext.js': trainReworkContextNop,
             './common/trackers.js': { createTracker: function() { return {}; } },
             './common/setupCommands.js': loadModule('js/common/setupCommands.js'),
             './common/baseBranchMarker.js': { writeBaseBranchMarker: function() {} },
@@ -748,6 +778,7 @@ suite('preCliReworkSetup.ensureInputContextContract — pinned input trio (gh-79
                 },
                 './common/githubHelpers.js': ghStub,
             './sm/mergeTrain.js': mergeTrainForReworkSetup,
+            './sm/trainReworkContext.js': trainReworkContextNop,
                 './forkCheckout.js': forkCheckoutModule,
                 './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
                 './common/gitOps.js': {
@@ -829,6 +860,7 @@ suite('preCliReworkSetup.action — rework status write reflects the actual tran
                 },
                 './common/githubHelpers.js': ghStub,
             './sm/mergeTrain.js': mergeTrainForReworkSetup,
+            './sm/trainReworkContext.js': trainReworkContextNop,
                 './forkCheckout.js': forkCheckoutModule,
                 './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
                 './common/gitOps.js': {
@@ -909,6 +941,7 @@ suite('preCliReworkSetup.action — rework status write reflects the actual tran
                     },
                     './common/githubHelpers.js': ghStub,
             './sm/mergeTrain.js': mergeTrainForReworkSetup,
+            './sm/trainReworkContext.js': trainReworkContextNop,
                     './forkCheckout.js': forkCheckoutModule,
                     './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
                     './common/gitOps.js': {
@@ -1541,6 +1574,7 @@ suite('preCliReworkSetup.action — diff-before-CI-detection (gh-1119 AC7)', fun
                 },
                 './common/githubHelpers.js': ghStub,
             './sm/mergeTrain.js': mergeTrainForReworkSetup,
+            './sm/trainReworkContext.js': trainReworkContextNop,
                 './forkCheckout.js': forkCheckoutModule,
                 './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
                 './common/gitOps.js': gitOpsStub,
@@ -1796,6 +1830,7 @@ suite('preCliReworkSetup.action — context-assembly branches (gh-1220 character
                 },
                 './common/githubHelpers.js': ghStub,
             './sm/mergeTrain.js': mergeTrainForReworkSetup,
+            './sm/trainReworkContext.js': trainReworkContextNop,
                 './forkCheckout.js': forkCheckoutModule,
                 './common/branchSetup.js': loadModule('js/common/branchSetup.js'),
                 './common/gitOps.js': {
@@ -2066,6 +2101,31 @@ suite('preCliReworkSetup.writeTrainMembersContext — merge-train member context
             number: 500, body: 'Fixes #503', head: { ref: 'ai/gh-500' }, base: { ref: 'main' }
         }, []);
         assert.equal(md, null);
+        assert.equal(capturedWrites.length, 0);
+    });
+
+    test('writeTrainMembersContextSafe: writes through on the happy path', function() {
+        capturedWrites = [];
+        var mod = loadPreCliReworkSetup(makeConfigLoaderStub(null, []), {
+            __ghStub: makeGhStub(),
+            __gitOps: gitOpsStub,
+            github_get_pr_diff_text: function() { return 'diff --git a/z.js'; }
+        });
+        var md = mod.writeTrainMembersContextSafe('input/pr-50', {}, TRAIN_PR_DETAILS, [], { owner: 'o', repo: 'r' });
+        assert.ok(md, 'returns the markdown');
+        assert.equal(capturedWrites.length, 1, 'the context file is written');
+    });
+
+    test('writeTrainMembersContextSafe: a write failure is swallowed (non-fatal by contract)', function() {
+        capturedWrites = [];
+        var failingGitOps = { writeInputFile: function() { throw new Error('disk full'); } };
+        var mod = loadPreCliReworkSetup(makeConfigLoaderStub(null, []), {
+            __ghStub: makeGhStub(),
+            __gitOps: failingGitOps,
+            github_get_pr_diff_text: function() { return ''; }
+        });
+        var md = mod.writeTrainMembersContextSafe('input/pr-50', {}, TRAIN_PR_DETAILS, [], { owner: 'o', repo: 'r' });
+        assert.equal(md, null, 'returns null instead of throwing');
         assert.equal(capturedWrites.length, 0);
     });
 

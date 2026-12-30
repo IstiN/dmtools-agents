@@ -7,6 +7,7 @@ function buildVps() {
     }), {});
     var mt = loadModule('js/sm/mergeTrain.js', makeRequire({
         '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': ma }), {}),
+    './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/machineAuthor.js': ma,
         '../common/checkRunStamp.js': crs
     }), {});

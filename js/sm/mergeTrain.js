@@ -32,14 +32,14 @@
 
 var guestTransplant = require('../common/guestTransplant.js');
 var checkRunStampModule = require('../common/checkRunStamp.js');
+// The pure naming/markup builders live in their own module (gh-1632 — the
+// module-size function-count bar); mergeTrain re-exports them unchanged.
+var naming = require('./mergeTrainNaming.js');
 
 var MEMBER_LABEL = 'in_merge_train';
 var TRAIN_LABEL = 'merge_train';
 var TRAIN_BRANCH_PREFIX = 'ai/train-';
 var TRAIN_PR_LABELS = ['pr_approved', 'ai_pr_reviewed', TRAIN_LABEL];
-var DEFAULT_COOLDOWN_MIN = 360;
-var COLDOWN_MARKER = '🚂 train-cooldown:';
-var TRAIN_BODY_MARKER_RE = /<!--\s*dmtools-merge-train:\s*(\{[\s\S]*?\})\s*-->/;
 
 // Labels that make a PR ineligible for train assembly: frozen, mid-flight,
 // parked, human-held, machine-skipped, escalated, or factory lockstep.
@@ -47,15 +47,7 @@ var INELIGIBLE_LABELS = [MEMBER_LABEL, TRAIN_LABEL, 'ai_validating', 'validation
     'rework-loop-escalated', 'chore:pin', 'blocked', 'agent:skip'];
 var DEFAULT_PRIORITY_LABELS = { blocker: 'priority_blocker', medium: 'priority_medium', low: 'priority_low' };
 
-// ── naming / detection (pure) ────────────────────────────────────────────
-
-function shortSha(sha) {
-    return String(sha || '').substring(0, 7);
-}
-
-function trainBranchName(firstPrNumber, headSha) {
-    return TRAIN_BRANCH_PREFIX + String(firstPrNumber) + '-' + shortSha(headSha);
-}
+// ── detection (pure) ─────────────────────────────────────────────────────
 
 function isTrainBranch(branch) {
     return String(branch || '').indexOf(TRAIN_BRANCH_PREFIX) === 0;
@@ -88,35 +80,19 @@ function isTrainPr(prLike) {
  * (The same linkage the SM rules read from the query items — expressed
  * here so the train actions resolve it from RAW PR payloads.)
  */
-function linkedIssueOf(prObj) {
+function issueFromBody(prObj) {
     var m = /(?:closes|fixes|resolves)\s+#(\d+)/i.exec(String((prObj && prObj.body) || ''));
-    if (m) return parseInt(m[1], 10);
-    var bm = /(?:^|\/)gh-(\d+)$/i.exec(String((prObj && prObj.head && prObj.head.ref) || (prObj && prObj.branch) || ''));
+    return m ? parseInt(m[1], 10) : null;
+}
+
+function issueFromBranch(prObj) {
+    var ref = (prObj && prObj.head && prObj.head.ref) || (prObj && prObj.branch) || '';
+    var bm = /(?:^|\/)gh-(\d+)$/i.exec(String(ref));
     return bm ? parseInt(bm[1], 10) : null;
 }
 
-function manifestMarker(members) {
-    return '<!-- dmtools-merge-train: ' + JSON.stringify({ members: members }) + ' -->';
-}
-
-function parseManifestFromBody(body) {
-    var m = TRAIN_BODY_MARKER_RE.exec(String(body || ''));
-    if (!m) return null;
-    try {
-        var obj = JSON.parse(m[1]);
-        if (!obj || !Array.isArray(obj.members)) return null;
-        return obj.members.filter(function (mm) {
-            return mm && typeof mm.pr === 'number';
-        });
-    } catch (e) {
-        return null;
-    }
-}
-
-function trainPrTitle(members) {
-    return '[train] ' + (members || []).map(function (m) {
-        return '#' + m.pr;
-    }).join(' + ');
+function linkedIssueOf(prObj) {
+    return issueFromBody(prObj) || issueFromBranch(prObj);
 }
 
 function buildTrainPrBody(members) {
@@ -128,41 +104,39 @@ function buildTrainPrBody(members) {
         if (m.issue) lines.push('Closes #' + m.issue);
     });
     lines.push('');
-    lines.push(manifestMarker(members));
+    lines.push(naming.manifestMarker(members));
     return lines.join('\n');
 }
 
 // ── cooldown tuple markers (pure) ────────────────────────────────────────
 
-function memberTuple(members) {
-    return (members || []).map(function (m) {
-        return m.pr;
-    }).sort(function (a, b) { return a - b; }).join(',');
+/** A comment authored by one of the machine logins (any author when no allowlist). */
+function machineCommenterOf(comment, machineLogins) {
+    if (!machineLogins || !machineLogins.length) return true;
+    return machineLogins.indexOf(String((comment && comment.user && comment.user.login) || '')) !== -1;
 }
 
-function cooldownMarkerLine(tuple, atIso) {
-    return COLDOWN_MARKER + ' ' + tuple + ' at ' + atIso;
+/** One comment's cooldown marker, or null (wrong author / no parseable marker). */
+function cooldownMarkerOf(comment, machineLogins) {
+    var body = String((comment && comment.body) || '');
+    var idx = body.indexOf(naming.COLDOWN_MARKER);
+    if (idx === -1) return null;
+    if (!machineCommenterOf(comment, machineLogins)) return null;
+    var m = /^(\S+) at (\S+)$/.exec(body.substring(idx + naming.COLDOWN_MARKER.length).trim());
+    return m ? { tuple: m[1], at: m[2] } : null;
 }
 
 function parseCooldownMarkers(comments, machineLogins) {
     var out = [];
     (comments || []).forEach(function (c) {
-        var body = String((c && c.body) || '');
-        var idx = body.indexOf(COLDOWN_MARKER);
-        if (idx === -1) return;
-        if (machineLogins && machineLogins.length) {
-            var login = (c && c.user && c.user.login) || '';
-            if (machineLogins.indexOf(login) === -1) return;
-        }
-        var rest = body.substring(idx + COLDOWN_MARKER.length).trim();
-        var m = /^(\S+) at (\S+)$/.exec(rest);
-        if (m) out.push({ tuple: m[1], at: m[2] });
+        var marker = cooldownMarkerOf(c, machineLogins);
+        if (marker) out.push(marker);
     });
     return out;
 }
 
 function cooldownActive(markers, tuple, nowMs, cooldownMin) {
-    var windowMs = (cooldownMin == null ? DEFAULT_COOLDOWN_MIN : cooldownMin) * 60 * 1000;
+    var windowMs = (cooldownMin == null ? naming.DEFAULT_COOLDOWN_MIN : cooldownMin) * 60 * 1000;
     if (windowMs <= 0) return false;
     for (var i = 0; i < (markers || []).length; i++) {
         var mk = markers[i];
@@ -207,77 +181,82 @@ function orderFifo(prList, priorityLabels) {
 
 // ── assembly plan (pure) ─────────────────────────────────────────────────
 
-function toMember(prLike) {
-    return {
-        pr: prLike.number,
-        issue: prLike.issueNumber != null ? prLike.issueNumber : null,
-        sha: headShaOf(prLike),
-        branch: branchOf(prLike)
-    };
+/** Candidate PRs → member records; headless candidates cannot be folded — dropped, fail-safe. */
+function trainMembersOf(candidates) {
+    return (candidates || []).map(function (prLike) {
+        return {
+            pr: prLike.number,
+            issue: prLike.issueNumber != null ? prLike.issueNumber : null,
+            sha: headShaOf(prLike),
+            branch: branchOf(prLike)
+        };
+    }).filter(function (m) {
+        return m.pr && m.sha;
+    });
+}
+
+/** The skip decision for an assembly request, or null when the train may be cut. */
+function assemblySkip(o, members, tuple, nowMs) {
+    if (o.openTrainPr) {
+        return { action: 'skip', reason: 'train-already-open', trainPr: o.openTrainPr.number || null };
+    }
+    if (members.length < 2) {
+        return { action: 'skip', reason: 'fewer-than-two' };
+    }
+    if (cooldownActive(parseCooldownMarkers(o.cooldownBodies || []), tuple, nowMs, o.cooldownMin)) {
+        return { action: 'skip', reason: 'cooldown', tuple: tuple };
+    }
+    return null;
 }
 
 function planAssembly(opts) {
     var o = opts || {};
-    var candidates = o.candidates || [];
-    if (o.openTrainPr) {
-        return { action: 'skip', reason: 'train-already-open', trainPr: o.openTrainPr.number || null };
-    }
-    var members = candidates.map(toMember).filter(function (m) {
-        return m.pr && m.sha; // a headless candidate cannot be folded — drop, fail-safe
-    });
-    if (members.length < 2) {
-        return { action: 'skip', reason: 'fewer-than-two' };
-    }
-    var tuple = memberTuple(members);
+    var members = trainMembersOf(o.candidates);
     var nowMs = o.now || Date.now();
-    if (cooldownActive(parseCooldownMarkers(o.cooldownBodies || []), tuple, nowMs, o.cooldownMin)) {
-        return { action: 'skip', reason: 'cooldown', tuple: tuple };
-    }
+    var tuple = naming.memberTuple(members);
+    var skip = assemblySkip(o, members, tuple, nowMs);
+    if (skip) return skip;
     var baseHeadSha = o.baseHeadSha || '';
     return {
         action: 'assemble',
-        branch: trainBranchName(members[0].pr, baseHeadSha),
+        branch: naming.trainBranchName(members[0].pr, baseHeadSha),
         baseBranch: o.baseBranch || 'main',
         baseHeadSha: baseHeadSha,
         members: members,
         tuple: tuple,
-        title: trainPrTitle(members),
+        title: naming.trainPrTitle(members),
         body: buildTrainPrBody(members)
     };
 }
 
 // ── eviction / settlement / orphan decisions (pure) ──────────────────────
 
-function isFrozenLabelSet(prLike) {
-    var labels = labelNamesOf(prLike);
+/** A member's live freeze state against its signed manifest sha. */
+function memberFrozenState(live, m) {
+    var labels = labelNamesOf(live);
+    var liveSha = headShaOf(live);
     return {
         blocked: labels.indexOf('blocked') !== -1 || labels.indexOf('agent:skip') !== -1,
-        approved: labels.indexOf('pr_approved') !== -1
+        approved: labels.indexOf('pr_approved') !== -1,
+        headMoved: !!(liveSha && m.sha && liveSha !== m.sha)
     };
+}
+
+/** Why a member must be evicted from its train (null = healthy, stays frozen). */
+function memberEvictionReason(m, live) {
+    if (!live) return null; // probe failed — fail-open to keeping the freeze
+    if (String(live.state || 'OPEN').toUpperCase() !== 'OPEN') return 'closed';
+    var f = memberFrozenState(live, m);
+    if (f.blocked) return 'blocked';
+    if (!f.approved) return 'pr-approved-removed';
+    return f.headMoved ? 'head-moved' : null;
 }
 
 function memberEvictions(members, liveByPr) {
     var out = [];
     (members || []).forEach(function (m) {
-        var live = liveByPr ? liveByPr[m.pr] : null;
-        if (!live) return; // probe failed — fail-open to keeping the freeze
-        if (String(live.state || 'OPEN').toUpperCase() !== 'OPEN') {
-            out.push({ pr: m.pr, reason: 'closed' });
-            return;
-        }
-        var f = isFrozenLabelSet(live);
-        if (f.blocked) {
-            out.push({ pr: m.pr, reason: 'blocked' });
-            return;
-        }
-        if (!f.approved) {
-            out.push({ pr: m.pr, reason: 'pr-approved-removed' });
-            return;
-        }
-        var liveSha = headShaOf(live);
-        if (liveSha && m.sha && liveSha !== m.sha) {
-            out.push({ pr: m.pr, reason: 'head-moved' });
-        }
+        var reason = memberEvictionReason(m, liveByPr ? liveByPr[m.pr] : null);
+        if (reason) out.push({ pr: m.pr, reason: reason });
     });
     return out;
 }
@@ -307,6 +286,25 @@ function settlementPlan(members, trainPr, mergeCommitSha) {
 
 // ── train_members.md (pure) ──────────────────────────────────────────────
 
+/** One member's diff block (empty when the probe carried no diff). */
+function memberDiffLines(o, m) {
+    var diff = o.diffByPr && o.diffByPr[m.pr];
+    if (!diff) return [];
+    return ['Member diff (truncated context):', '```diff']
+        .concat(String(diff).split('\n').slice(0, 60))
+        .concat(['```', '']);
+}
+
+/** One member's markdown section: header, branch/head/title, optional diff. */
+function trainMemberSection(m, o) {
+    return ['## Member PR #' + m.pr + (m.issue ? ' (issue #' + m.issue + ')' : ''),
+        '- Branch: `' + (m.branch || '?') + '`',
+        '- Head: `' + (m.sha || '?') + '`']
+        .concat(o.titleByPr && o.titleByPr[m.pr] ? ['- Title: ' + o.titleByPr[m.pr]] : [])
+        .concat([''])
+        .concat(memberDiffLines(o, m));
+}
+
 function trainMembersMarkdown(members, ctx) {
     var o = ctx || {};
     var lines = ['# Merge Train Members — combined rework context'];
@@ -321,19 +319,7 @@ function trainMembersMarkdown(members, ctx) {
     lines.push('');
     lines.push('Context file: `input/train_members.md` (this document).');
     (members || []).forEach(function (m) {
-        lines.push('## Member PR #' + m.pr + (m.issue ? ' (issue #' + m.issue + ')' : ''));
-        lines.push('- Branch: `' + (m.branch || '?') + '`');
-        lines.push('- Head: `' + (m.sha || '?') + '`');
-        if (o.titleByPr && o.titleByPr[m.pr]) lines.push('- Title: ' + o.titleByPr[m.pr]);
-        lines.push('');
-        var diff = o.diffByPr && o.diffByPr[m.pr];
-        if (diff) {
-            lines.push('Member diff (truncated context):');
-            lines.push('```diff');
-            String(diff).split('\n').slice(0, 60).forEach(function (dl) { lines.push(dl); });
-            lines.push('```');
-            lines.push('');
-        }
+        lines = lines.concat(trainMemberSection(m, o));
     });
     if (o.failingJobs && o.failingJobs.length) {
         lines.push('**Failing jobs on the train CI:** ' + o.failingJobs.join(', '));
@@ -358,45 +344,72 @@ function buildCreateTrainPrCommand(owner, repo, title, head, base, body) {
 
 // ── IO (deps-injected) ───────────────────────────────────────────────────
 
-function safeAddLabel(deps, repoInfo, number, label) {
+/** One guarded merge-train IO step: warn (never throw) on failure. */
+function safeIo(deps, warnText, op) {
     try {
-        deps.githubTracker(repoInfo).addLabel(number, label);
+        op();
         return true;
     } catch (e) {
-        deps.warn('  ⚠️  merge-train label ' + label + ' on #' + number + ' failed: ' + (e.message || e));
-        return false;
-    }
-}
-
-function safeRemoveLabel(deps, repoInfo, number, label) {
-    try {
-        deps.githubTracker(repoInfo).removeLabel(number, label);
-        return true;
-    } catch (e) {
-        deps.warn('  ⚠️  merge-train unlabel ' + label + ' on #' + number + ' failed: ' + (e.message || e));
-        return false;
-    }
-}
-
-function safePostComment(deps, repoInfo, number, body) {
-    try {
-        deps.githubTracker(repoInfo).postComment(number, body);
-        return true;
-    } catch (e) {
-        deps.warn('  ⚠️  merge-train comment on #' + number + ' failed: ' + (e.message || e));
+        deps.warn('  ⚠️  ' + warnText + ' failed: ' + (e.message || e));
         return false;
     }
 }
 
 function safeDeleteBranch(deps, repoInfo, branch) {
     if (!branch) return false;
-    try {
+    return safeIo(deps, 'branch delete ' + branch, function () {
         deps.exec({ command: guestTransplant.buildDeleteRefCommand(repoInfo.owner, repoInfo.repo, branch) });
-        return true;
-    } catch (e) {
-        deps.warn('  ⚠️  branch delete ' + branch + ' failed: ' + (e.message || e));
-        return false;
+    });
+}
+
+/** Fold every member into the freshly cut train branch; 409 conflict → skip (never auto-resolve). */
+function foldMembers(deps, repoInfo, plan, members) {
+    var assembled = [];
+    var skipped = [];
+    (members || []).forEach(function (m) {
+        try {
+            deps.exec({ command: guestTransplant.buildApiMergeCommand(repoInfo.owner, repoInfo.repo, plan.branch, m.sha) });
+            assembled.push(m);
+            safeIo(deps, 'merge-train label ' + MEMBER_LABEL + ' on #' + m.pr, function () {
+                deps.githubTracker(repoInfo).addLabel(m.pr, MEMBER_LABEL);
+            });
+        } catch (eFold) {
+            // 409 textual conflict → SKIP the member: never auto-resolve,
+            // never strip pr_approved (it stays in the approved queue).
+            skipped.push({ pr: m.pr, issue: m.issue, sha: m.sha, branch: m.branch, error: String(eFold.message || eFold) });
+        }
+    });
+    return { assembled: assembled, skipped: skipped };
+}
+
+/** Open the machine-authored train PR; a failure unwinds every freeze label + the branch. */
+function openTrainPullRequest(deps, repoInfo, plan, folded) {
+    var trainPr = null;
+    try {
+        var out = deps.parseJson(deps.exec({ command: buildCreateTrainPrCommand(repoInfo.owner, repoInfo.repo,
+            naming.trainPrTitle(folded.assembled), plan.branch, plan.baseBranch, buildTrainPrBody(folded.assembled)) })) || {};
+        trainPr = typeof out.number === 'number' ? out.number : null;
+    } catch (ePr) {
+        deps.warn('  ⚠️  train PR open failed: ' + (ePr.message || ePr) + ' — unwinding the assembly');
+        folded.assembled.forEach(function (m) {
+            safeIo(deps, 'merge-train unlabel ' + MEMBER_LABEL + ' on #' + m.pr, function () {
+                deps.githubTracker(repoInfo).removeLabel(m.pr, MEMBER_LABEL);
+            });
+        });
+        safeDeleteBranch(deps, repoInfo, plan.branch);
+        return { assembled: [], skipped: folded.skipped, trainPr: null, branch: plan.branch, aborted: 'pr-open' };
     }
+    TRAIN_PR_LABELS.forEach(function (l) {
+        if (trainPr != null) {
+            safeIo(deps, 'merge-train label ' + l + ' on #' + trainPr, function () {
+                deps.githubTracker(repoInfo).addLabel(trainPr, l);
+            });
+        }
+    });
+    deps.log('  🚂 train assembled: ' + plan.branch + ' → PR #' + trainPr +
+        ' members ' + naming.memberTuple(folded.assembled) +
+        (folded.skipped.length ? ' (conflict-skipped: ' + naming.memberTuple(folded.skipped) + ')' : ''));
+    return { assembled: folded.assembled, skipped: folded.skipped, trainPr: trainPr, branch: plan.branch };
 }
 
 /**
@@ -407,11 +420,9 @@ function safeDeleteBranch(deps, repoInfo, branch) {
  */
 function assemble(deps, repoInfo, plan) {
     var members = plan.members || [];
-    var assembled = [];
-    var skipped = [];
     if (deps.dry) {
         deps.log('  🧪 [dry] would cut ' + plan.branch + ' from ' + plan.baseBranch +
-            ' at ' + shortSha(plan.baseHeadSha) + ' and fold ' + memberTuple(members));
+            ' at ' + naming.shortSha(plan.baseHeadSha) + ' and fold ' + naming.memberTuple(members));
         return { assembled: members.slice(), skipped: [], trainPr: null, branch: plan.branch, dry: true };
     }
     try {
@@ -420,40 +431,36 @@ function assemble(deps, repoInfo, plan) {
         deps.warn('  ⚠️  train branch cut failed (' + plan.branch + '): ' + (eCut.message || eCut) + ' — no member frozen, retried next tick');
         return { assembled: [], skipped: [], trainPr: null, branch: plan.branch, aborted: 'branch-cut' };
     }
-    (members || []).forEach(function (m) {
-        try {
-            deps.exec({ command: guestTransplant.buildApiMergeCommand(repoInfo.owner, repoInfo.repo, plan.branch, m.sha) });
-            assembled.push(m);
-            safeAddLabel(deps, repoInfo, m.pr, MEMBER_LABEL);
-        } catch (eFold) {
-            // 409 textual conflict → SKIP the member: never auto-resolve,
-            // never strip pr_approved (it stays in the approved queue).
-            skipped.push({ pr: m.pr, issue: m.issue, sha: m.sha, branch: m.branch, error: String(eFold.message || eFold) });
-        }
-    });
-    if (!assembled.length) {
+    var folded = foldMembers(deps, repoInfo, plan, members);
+    if (!folded.assembled.length) {
         safeDeleteBranch(deps, repoInfo, plan.branch);
         deps.warn('  ⚠️  every train member conflicted — branch deleted, nothing assembled');
-        return { assembled: [], skipped: skipped, trainPr: null, branch: plan.branch, aborted: 'empty-train' };
+        return { assembled: [], skipped: folded.skipped, trainPr: null, branch: plan.branch, aborted: 'empty-train' };
     }
-    var trainPr = null;
-    try {
-        var out = deps.parseJson(deps.exec({ command: buildCreateTrainPrCommand(repoInfo.owner, repoInfo.repo,
-            trainPrTitle(assembled), plan.branch, plan.baseBranch, buildTrainPrBody(assembled)) })) || {};
-        trainPr = typeof out.number === 'number' ? out.number : null;
-    } catch (ePr) {
-        deps.warn('  ⚠️  train PR open failed: ' + (ePr.message || ePr) + ' — unwinding the assembly');
-        assembled.forEach(function (m) { safeRemoveLabel(deps, repoInfo, m.pr, MEMBER_LABEL); });
-        safeDeleteBranch(deps, repoInfo, plan.branch);
-        return { assembled: [], skipped: skipped, trainPr: null, branch: plan.branch, aborted: 'pr-open' };
-    }
-    TRAIN_PR_LABELS.forEach(function (l) {
-        if (trainPr != null) safeAddLabel(deps, repoInfo, trainPr, l);
+    return openTrainPullRequest(deps, repoInfo, plan, folded);
+}
+
+/** One member's settlement: delete branch, strip the freeze, comment, close PR + linked issue. */
+function settleMember(deps, repoInfo, p) {
+    if (p.branch) safeDeleteBranch(deps, repoInfo, p.branch);
+    safeIo(deps, 'merge-train unlabel ' + MEMBER_LABEL + ' on #' + p.pr, function () {
+        deps.githubTracker(repoInfo).removeLabel(p.pr, MEMBER_LABEL);
     });
-    deps.log('  🚂 train assembled: ' + plan.branch + ' → PR #' + trainPr +
-        ' members ' + memberTuple(assembled) +
-        (skipped.length ? ' (conflict-skipped: ' + memberTuple(skipped) + ')' : ''));
-    return { assembled: assembled, skipped: skipped, trainPr: trainPr, branch: plan.branch };
+    safeIo(deps, 'merge-train comment on #' + p.pr, function () {
+        deps.githubTracker(repoInfo).postComment(p.pr, p.closeComment);
+    });
+    try {
+        deps.closePr(repoInfo, p.pr, p.closeComment);
+    } catch (eClose) {
+        deps.warn('  ⚠️  member PR #' + p.pr + ' close failed: ' + (eClose.message || eClose));
+    }
+    if (p.issue) {
+        try {
+            deps.closeIssue(repoInfo, p.issue);
+        } catch (eIssue) {
+            deps.warn('  ⚠️  linked issue #' + p.issue + ' close failed: ' + (eIssue.message || eIssue));
+        }
+    }
 }
 
 /** Post-merge settlement: close members, strip the freeze, close issues, delete branches. */
@@ -465,25 +472,19 @@ function settle(deps, repoInfo, trainPr, members, mergeCommitSha, trainBranch) {
                 (p.issue ? ' + issue #' + p.issue : '') + ' + delete ' + p.branch);
             return;
         }
-        if (p.branch) safeDeleteBranch(deps, repoInfo, p.branch);
-        safeRemoveLabel(deps, repoInfo, p.pr, MEMBER_LABEL);
-        safePostComment(deps, repoInfo, p.pr, p.closeComment);
-        try {
-            deps.closePr(repoInfo, p.pr, p.closeComment);
-        } catch (eClose) {
-            deps.warn('  ⚠️  member PR #' + p.pr + ' close failed: ' + (eClose.message || eClose));
-        }
-        if (p.issue) {
-            try {
-                deps.closeIssue(repoInfo, p.issue);
-            } catch (eIssue) {
-                deps.warn('  ⚠️  linked issue #' + p.issue + ' close failed: ' + (eIssue.message || eIssue));
-            }
-        }
+        settleMember(deps, repoInfo, p);
     });
     if (trainBranch) safeDeleteBranch(deps, repoInfo, trainBranch);
-    deps.log('  🚂 train settled: PR #' + trainPr + ' merged at ' + shortSha(mergeCommitSha) +
-        ' — members closed ' + memberTuple(members));
+    deps.log('  🚂 train settled: PR #' + trainPr + ' merged at ' + naming.shortSha(mergeCommitSha) +
+        ' — members closed ' + naming.memberTuple(members));
+}
+
+function unfreezeMembers(deps, repoInfo, members) {
+    (members || []).forEach(function (m) {
+        safeIo(deps, 'merge-train unlabel ' + MEMBER_LABEL + ' on #' + m.pr, function () {
+            deps.githubTracker(repoInfo).removeLabel(m.pr, MEMBER_LABEL);
+        });
+    });
 }
 
 /**
@@ -495,28 +496,31 @@ function settle(deps, repoInfo, trainPr, members, mergeCommitSha, trainBranch) {
  * member set re-trains freely (its tuple differs from the stamped one).
  */
 function dissolve(deps, repoInfo, trainPr, members, reason, trainBranch, opts) {
-    var tuple = memberTuple(members);
+    var tuple = naming.memberTuple(members);
     var stampCooldown = !(opts && opts.stampCooldown === false);
     if (deps.dry) {
         deps.log('  🧪 [dry] would dissolve train PR #' + trainPr + ' (' + reason + ') — unfreeze ' + tuple);
         return;
     }
-    safePostComment(deps, repoInfo, trainPr, '🚂 Train dissolved — ' + reason +
-        '. Every member PR is unfrozen (in_merge_train stripped, pr_approved KEPT — sticky) and' +
-        ' returns to the solo FIFO queue. A cooldown marker prevents the identical member set' +
-        ' from immediately re-training.');
+    safeIo(deps, 'merge-train comment on #' + trainPr, function () {
+        deps.githubTracker(repoInfo).postComment(trainPr, '🚂 Train dissolved — ' + reason +
+            '. Every member PR is unfrozen (in_merge_train stripped, pr_approved KEPT — sticky) and' +
+            ' returns to the solo FIFO queue. A cooldown marker prevents the identical member set' +
+            ' from immediately re-training.');
+    });
     try {
         deps.closePr(repoInfo, trainPr, null);
     } catch (eClose) {
         deps.warn('  ⚠️  train PR #' + trainPr + ' close failed: ' + (eClose.message || eClose));
     }
-    (members || []).forEach(function (m) {
-        safeRemoveLabel(deps, repoInfo, m.pr, MEMBER_LABEL);
-    });
+    unfreezeMembers(deps, repoInfo, members);
     if (members && members.length && stampCooldown) {
-        safePostComment(deps, repoInfo, members[0].pr, cooldownMarkerLine(tuple, new Date().toISOString()) +
-        ' — the merge train #' + trainPr + ' (' + reason + ') was dissolved; this exact member' +
-        ' tuple will not re-train inside the cooldown window.');
+        // The tuple cooldown marker on the OLDEST member — this exact set re-trains only after the window.
+        safeIo(deps, 'merge-train cooldown marker on #' + members[0].pr, function () {
+            deps.githubTracker(repoInfo).postComment(members[0].pr, naming.cooldownMarkerLine(tuple, new Date().toISOString()) +
+                ' — the merge train #' + trainPr + ' (' + reason + ') was dissolved; this exact member' +
+                ' tuple will not re-train inside the cooldown window.');
+        });
     }
     safeDeleteBranch(deps, repoInfo, trainBranch);
     deps.log('  🚂 train dissolved: PR #' + trainPr + ' (' + reason + ') — members released ' + tuple);
@@ -549,9 +553,13 @@ function sweepOrphans(deps, repoInfo, orphans) {
             deps.log('  🧪 [dry] would strip ' + MEMBER_LABEL + ' from orphan PR #' + p.number);
             return;
         }
-        safeRemoveLabel(deps, repoInfo, p.number, MEMBER_LABEL);
-        safePostComment(deps, repoInfo, p.number, '🚂 in_merge_train stripped — no open merge train' +
-            ' lists this PR (orphan freeze sweep, gh-1632). The PR re-enters its normal lanes.');
+        safeIo(deps, 'merge-train unlabel ' + MEMBER_LABEL + ' on #' + p.number, function () {
+            deps.githubTracker(repoInfo).removeLabel(p.number, MEMBER_LABEL);
+        });
+        safeIo(deps, 'merge-train comment on #' + p.number, function () {
+            deps.githubTracker(repoInfo).postComment(p.number, '🚂 in_merge_train stripped — no open merge train' +
+                ' lists this PR (orphan freeze sweep, gh-1632). The PR re-enters its normal lanes.');
+        });
         deps.log('  🧹 pr-' + p.number + ' orphan in_merge_train stripped (no open train manifest lists it)');
     });
 }
@@ -562,22 +570,22 @@ if (typeof module !== 'undefined' && module.exports) {
         TRAIN_LABEL: TRAIN_LABEL,
         TRAIN_BRANCH_PREFIX: TRAIN_BRANCH_PREFIX,
         TRAIN_PR_LABELS: TRAIN_PR_LABELS,
-        COLDOWN_MARKER: COLDOWN_MARKER,
-        DEFAULT_COOLDOWN_MIN: DEFAULT_COOLDOWN_MIN,
-        shortSha: shortSha,
-        trainBranchName: trainBranchName,
+        COLDOWN_MARKER: naming.COLDOWN_MARKER,
+        DEFAULT_COOLDOWN_MIN: naming.DEFAULT_COOLDOWN_MIN,
+        shortSha: naming.shortSha,
+        trainBranchName: naming.trainBranchName,
         isTrainBranch: isTrainBranch,
         isTrainPr: isTrainPr,
         labelNamesOf: labelNamesOf,
         branchOf: branchOf,
         headShaOf: headShaOf,
         linkedIssueOf: linkedIssueOf,
-        manifestMarker: manifestMarker,
-        parseManifestFromBody: parseManifestFromBody,
-        trainPrTitle: trainPrTitle,
+        manifestMarker: naming.manifestMarker,
+        parseManifestFromBody: naming.parseManifestFromBody,
+        trainPrTitle: naming.trainPrTitle,
         buildTrainPrBody: buildTrainPrBody,
-        memberTuple: memberTuple,
-        cooldownMarkerLine: cooldownMarkerLine,
+        memberTuple: naming.memberTuple,
+        cooldownMarkerLine: naming.cooldownMarkerLine,
         parseCooldownMarkers: parseCooldownMarkers,
         cooldownActive: cooldownActive,
         eligibleMembers: eligibleMembers,

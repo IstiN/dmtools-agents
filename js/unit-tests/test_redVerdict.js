@@ -15,6 +15,8 @@ var rv = loadModule('js/sm/redVerdict.js', makeRequire({
         '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
             './machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {})
         }), {}),
+        // gh-1632: mergeTrain delegates its naming builders to this sibling module.
+        './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
         '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
             '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})

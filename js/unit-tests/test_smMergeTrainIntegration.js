@@ -13,6 +13,7 @@ var itCrs = loadModule('js/common/checkRunStamp.js', makeRequire({
 }), {});
 var itMergeTrainMod = loadModule('js/sm/mergeTrain.js', makeRequire({
     '../common/guestTransplant.js': itGuestTransplantMod,
+'./mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
     '../common/machineAuthor.js': itMachineAuthorMod,
     '../common/checkRunStamp.js': itCrs
 }), {});

@@ -8,6 +8,7 @@ var mtGuestTransplant = loadModule('js/common/guestTransplant.js', makeRequire({
 function mtLoadMergeTrain() {
     return loadModule('js/sm/mergeTrain.js', makeRequire({
         '../common/guestTransplant.js': mtGuestTransplant,
+    './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/machineAuthor.js': loadModule('js/common/machineAuthor.js', makeRequire({}), {}),
         '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
             '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
@@ -16,6 +17,16 @@ function mtLoadMergeTrain() {
 }
 
 var mtModule = mtLoadMergeTrain();
+
+/** The stubbed exec response for a command, or null (empty output — the default). */
+function execResponseFor(opts, command) {
+    var responses = (opts && opts.execResponses) || [];
+    for (var i = 0; i < responses.length; i++) {
+        var r = responses[i];
+        if (command.indexOf(r.match) !== -1) return r;
+    }
+    return null;
+}
 
 function pr(n, labels, extra) {
     var p = {
@@ -293,16 +304,9 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
             exec: function (c) {
                 f.commands.push(c.command);
                 if (f.dry) return '';
-                if (opts && opts.execResponses) {
-                    for (var i = 0; i < opts.execResponses.length; i++) {
-                        var r = opts.execResponses[i];
-                        if (c.command.indexOf(r.match) !== -1) {
-                            if (r.throw) throw new Error(r.throw);
-                            return r.out || '';
-                        }
-                    }
-                }
-                return '';
+                var r = execResponseFor(opts, c.command);
+                if (r && r.throw) throw new Error(r.throw);
+                return (r && r.out) || '';
             },
             parseJson: function (t) {
                 if (typeof t !== 'string') return t;
@@ -320,10 +324,6 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
             fetchPr: function (r, n) {
                 return (opts && opts.prByNumber && opts.prByNumber[n]) || null;
             },
-            baseHeadSha: function (r, baseBranch) {
-                if (opts && opts.baseHeadThrow) throw new Error('no base');
-                return (opts && opts.baseHeadSha) || '1c700c714016dc7775d265dbbc84e317f8096ce8';
-            }
         };
         return f;
     }
@@ -400,6 +400,46 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
         assert.equal(f.commands.filter(function (c) { return c.indexOf('/pulls -X POST') !== -1; }).length, 0);
     });
 
+    test('assemble: train-PR open failure unwinds every freeze label and deletes the branch', function () {
+        var f = fixture({ execResponses: [{ match: '/pulls -X POST', throw: 'HTTP 502' }] });
+        var plan = {
+            action: 'assemble', branch: 'ai/train-10-1c700c7', baseBranch: 'main',
+            baseHeadSha: '1c700c714016dc7775d265dbbc84e317f8096ce8',
+            members: MEMBERS, tuple: '10,11', body: 'x', title: 't'
+        };
+        var res = mtModule.assemble(f.deps, { owner: 'o', repo: 'r' }, plan);
+        assert.equal(res.aborted, 'pr-open', 'the assembly aborts (the train never half-exists)');
+        assert.deepEqual(f.removedLabels.sort(),
+            ['10:in_merge_train', '11:in_merge_train'].sort(),
+            'every freeze label is unwound');
+        var deletes = f.commands.filter(function (c) { return c.indexOf('-X DELETE') !== -1; });
+        assert.equal(deletes.length, 1, 'the cut branch is deleted: ' + JSON.stringify(f.commands));
+        assert.equal(f.commands.filter(function (c) { return c.indexOf('/pulls -X POST') !== -1 && c.indexOf('-X POST') !== -1; }).length, 1);
+    });
+
+    test('dissolve: dry-run logs the plan and performs no side effects', function () {
+        var f = fixture({ dry: true });
+        mtModule.dissolve(f.deps, { owner: 'o', repo: 'r' }, 50, MEMBERS, 'stuck train', 'ai/train-10-1c700c7', {});
+        assert.equal(f.removedLabels.length, 0, 'no freeze stripped in dry-run');
+        assert.equal(f.comments.length, 0, 'no cooldown marker in dry-run');
+        assert.equal(f.closedPrs.length, 0, 'no train PR closed in dry-run');
+        assert.equal(f.commands.length, 0, 'no branch delete in dry-run');
+    });
+
+    test('dissolve: a failing train-PR close never blocks the unfreeze + cooldown stamp', function () {
+        var f = fixture({});
+        f.deps.closePr = function () { throw new Error('close API down'); };
+        mtModule.dissolve(f.deps, { owner: 'o', repo: 'r' }, 50, MEMBERS, 'stuck train', 'ai/train-10-1c700c7', {});
+        assert.deepEqual(f.removedLabels.sort(),
+            ['10:in_merge_train', '11:in_merge_train'].sort(),
+            'every member is unfrozen despite the failed close');
+        assert.equal(f.comments.filter(function (c) {
+            return c.body.indexOf('🚂 train-cooldown:') !== -1;
+        }).length, 1, 'the cooldown marker is still stamped');
+        var deletes = f.commands.filter(function (c) { return c.indexOf('-X DELETE') !== -1; });
+        assert.equal(deletes.length, 1, 'the train branch is still deleted');
+    });
+
     test('assemble: dry-run performs no side effects', function () {
         var f = fixture({ dry: true });
         var plan = {
@@ -425,16 +465,9 @@ suite('mergeTrain: settle / dissolve / sweep IO (deps-driven)', function () {
             warn: function () {},
             exec: function (c) {
                 f.commands.push(c.command);
-                if (opts && opts.execResponses) {
-                    for (var i = 0; i < opts.execResponses.length; i++) {
-                        var r = opts.execResponses[i];
-                        if (c.command.indexOf(r.match) !== -1) {
-                            if (r.throw) throw new Error(r.throw);
-                            return r.out || '';
-                        }
-                    }
-                }
-                return '';
+                var r = execResponseFor(opts, c.command);
+                if (r && r.throw) throw new Error(r.throw);
+                return (r && r.out) || '';
             },
             parseJson: function (t) {
                 if (typeof t !== 'string') return t;

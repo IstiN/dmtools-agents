@@ -215,14 +215,17 @@ function extractIssueNumberFromBranch(branch) {
   var cbm = /(?:^|\/)(?:gh-(\d+)|(\d+)-[a-z0-9._-]+)$/i.exec(String(branch));
   return cbm ? parseInt(cbm[1] || cbm[2], 10) : null;
 }
-function resolveConflictLinkedIssue(deps, repoInfo, ticket, cIsMachinePr) {
-  if (!cIsMachinePr) return { cLinked: null, bodyObj: null };
+/**
+ * The conflict-rework linked issue of one PR (gh-1632): a TRAIN PR's
+ * `Closes #N` lines name FROZEN member issues — conflict rework on the
+ * train is PR-anchored, never issue-anchored, so the body scrape is
+ * skipped for train PRs. { cLinked, bodyObj }, probe failures non-fatal.
+ */
+function trainConflictLinkedIssue(deps, repoInfo, ticket) {
   var cLinked = null;
   var bodyObj = null;
   try {
     bodyObj = mcpParse(deps.getPr(repoInfo, ticket.prNumber)) || {};
-    // gh-1632: a TRAIN PR's `Closes #N` lines name FROZEN member issues —
-    // conflict rework on the train is PR-anchored, never issue-anchored.
     if (!mergeTrainModule.isTrainPr(bodyObj) && !mergeTrainModule.isTrainBranch(ticket.branch)) {
       var cm = /(?:closes|fixes|resolves)\s+#(\d+)/i.exec(String(bodyObj.body || ''));
       if (cm) cLinked = parseInt(cm[1], 10);
@@ -230,7 +233,13 @@ function resolveConflictLinkedIssue(deps, repoInfo, ticket, cIsMachinePr) {
   } catch (e8) {
     deps.warn('  ⚠️ linked-issue lookup failed: ' + (e8.message || e8));
   }
-  return { cLinked: cLinked || extractIssueNumberFromBranch(ticket.branch), bodyObj: bodyObj };
+  return { cLinked: cLinked, bodyObj: bodyObj };
+}
+
+function resolveConflictLinkedIssue(deps, repoInfo, ticket, cIsMachinePr) {
+  if (!cIsMachinePr) return { cLinked: null, bodyObj: null };
+  var probe = trainConflictLinkedIssue(deps, repoInfo, ticket);
+  return { cLinked: probe.cLinked || extractIssueNumberFromBranch(ticket.branch), bodyObj: probe.bodyObj };
 }
 function isOpenValidLinkedIssue(liObj) {
   return !!(liObj && typeof liObj.number === 'number' && !liObj.message && String(liObj.state || 'open').toLowerCase() === 'open');

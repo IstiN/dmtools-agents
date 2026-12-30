@@ -152,6 +152,11 @@ function linkedFromBranch(branch) {
     return bm ? parseInt(bm[1], 10) : null;
 }
 
+/** gh-1632: a TRAIN PR's `Closes #<member issue>` lines must never arm a frozen member's issue. */
+function trainIssueLinkBlocked(prObj, branch) {
+    return (prObj && mergeTrain.isTrainPr(prObj)) || mergeTrain.isTrainBranch(branch);
+}
+
 /** { linked, terminal } — github_get_pr body/branch linkage + gh-1369 terminal guard. */
 function machineLinkage(ctx, deps) {
     var prObj = null;
@@ -164,8 +169,7 @@ function machineLinkage(ctx, deps) {
     // gh-1632: a TRAIN PR's body carries `Closes #<member issue>` lines —
     // the linked-issue scrape would arm a FROZEN member's issue behind the
     // train's back. The combined-rework arm is PR-anchored on ai/train-*.
-    if (prObj && mergeTrain.isTrainPr(prObj)) return { linked: null, terminal: terminal };
-    if (mergeTrain.isTrainBranch(ctx.branch)) return { linked: null, terminal: terminal };
+    if (trainIssueLinkBlocked(prObj, ctx.branch)) return { linked: null, terminal: terminal };
     var linked = linkedFromBody(prObj) || (ctx.branch ? linkedFromBranch(ctx.branch) : null);
     return { linked: linked, terminal: terminal };
 }

@@ -198,6 +198,11 @@ function attachSmExtractedModules(reqMap, smMocks) {
     var req = makeRequire(reqMap);
     var cleanMocks = Object.assign({}, smMocks || {});
     delete cleanMocks.file_read;
+    // gh-1632: mergeTrain delegates its naming builders to this sibling module —
+    // the sandbox sibling require must resolve it under both spec shapes.
+    var namingMod = loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), cleanMocks);
+    reqMap['./sm/mergeTrainNaming.js'] = namingMod;
+    reqMap['./mergeTrainNaming.js'] = namingMod;
     for (var i = 0; i < SM_EXTRACTED_FILES.length; i++) {
         var name = SM_EXTRACTED_FILES[i];
         var mod = loadModule('js/sm/' + name, req, cleanMocks);
@@ -767,6 +772,8 @@ function makeSmAgent(opts) {
                     '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
                         './machineAuthor.js': machineAuthorReal()
                     }), {}),
+                    // gh-1632: mergeTrain delegates its naming builders to this sibling module.
+                    './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
                     '../common/machineAuthor.js': machineAuthorReal(),
                     '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
                         '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})

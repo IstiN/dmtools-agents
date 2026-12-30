@@ -66,21 +66,35 @@ function openTrainMembers(deps, repoInfo, trainPrList) {
     return members;
 }
 
+/** Live head/base fields for one candidate PR object (raw REST payload). */
+function trainCandidateHead(item, obj) {
+    return {
+        branch: (obj.head && obj.head.ref) || item.branch,
+        headSha: (obj.head && obj.head.sha) || null,
+        baseRef: (obj.base && obj.base.ref) || null
+    };
+}
+
+function trainCandidateFields(item, obj) {
+    var head = trainCandidateHead(item, obj);
+    return {
+        number: item.prNumber,
+        labels: item.labels,
+        state: obj.state || 'OPEN',
+        draft: !!obj.draft,
+        branch: head.branch,
+        headSha: head.headSha,
+        issueNumber: mergeTrain.linkedIssueOf(obj),
+        baseRef: head.baseRef,
+        title: obj.title || ''
+    };
+}
+
 /** Live head sha / base branch for one candidate PR (raw REST via deps.getPr). */
 function enrichCandidate(deps, repoInfo, item) {
     try {
         var obj = mcpParse(deps.getPr(repoInfo, item.prNumber)) || {};
-        return {
-            number: item.prNumber,
-            labels: item.labels,
-            state: obj.state || 'OPEN',
-            draft: !!obj.draft,
-            branch: (obj.head && obj.head.ref) || item.branch,
-            headSha: (obj.head && obj.head.sha) || null,
-            issueNumber: mergeTrain.linkedIssueOf(obj),
-            baseRef: (obj.base && obj.base.ref) || null,
-            title: obj.title || ''
-        };
+        return trainCandidateFields(item, obj);
     } catch (e) {
         deps.warn('  ⚠️  train candidate #' + item.prNumber + ' probe failed: ' + (e.message || e));
         return null;
@@ -139,6 +153,35 @@ function mergeTrainIoDeps(deps) {
 
 // ── assemble_merge_train ─────────────────────────────────────────────────
 
+/** Eligible approved PRs enriched with live head data, OPEN/draft-filtered, FIFO-ordered. */
+function collectTrainCandidates(deps, repoInfo, prList) {
+    var enriched = mergeTrain.eligibleMembers(prList).map(function (p) {
+        return enrichCandidate(deps, repoInfo, { prNumber: p.number, labels: namesOf(p), branch: mergeTrain.branchOf(p), issueNumber: null });
+    }).filter(function (c) { return !!c; });
+    var open = enriched.filter(function (c) {
+        return String(c.state || 'OPEN').toUpperCase() === 'OPEN' && !c.draft;
+    });
+    return mergeTrain.orderFifo(open, DEFAULT_PRIORITY_LABELS);
+}
+
+/** The assembly plan for the live candidates (base head + cooldown window probed). */
+function assemblePlan(deps, repoInfo, effectiveConfig, candidates) {
+    var baseBranch = (candidates[0] && candidates[0].baseRef) || null;
+    var baseHeadSha = baseBranch ? mergeTrainIoDeps(deps).baseHeadSha(repoInfo, baseBranch) : null;
+    var cooldownBodies = candidates.length ? (deps.fetchPrCommentList(repoInfo, candidates[0].number) || []) : [];
+    var machineLogins = [machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig)].filter(function (l) { return !!l; });
+    return mergeTrain.planAssembly({
+        candidates: candidates,
+        openTrainPr: null,
+        baseBranch: baseBranch || 'main',
+        baseHeadSha: baseHeadSha,
+        now: Date.now(),
+        cooldownMin: cooldownWindowMin(deps.jobParams),
+        cooldownBodies: cooldownBodies,
+        cooldownLogins: machineLogins
+    });
+}
+
 function handleAssembleMergeTrainAction(deps, rule, effectiveConfig, repoInfo, ticket, key, processedKeys) {
     try {
         var ctx = trainContext(deps, repoInfo);
@@ -146,27 +189,8 @@ function handleAssembleMergeTrainAction(deps, rule, effectiveConfig, repoInfo, t
             deps.log('  ⏭️  ' + key + ' train PR #' + ctx.openTrainPr.number + ' already open — max 1 train per base branch');
             return;
         }
-        var candidates = mergeTrain.eligibleMembers(ctx.prList).map(function (p) {
-            return enrichCandidate(deps, repoInfo, { prNumber: p.number, labels: namesOf(p), branch: mergeTrain.branchOf(p), issueNumber: null });
-        }).filter(function (c) { return !!c; });
-        candidates = candidates.filter(function (c) {
-            return String(c.state || 'OPEN').toUpperCase() === 'OPEN' && !c.draft;
-        });
-        candidates = mergeTrain.orderFifo(candidates, DEFAULT_PRIORITY_LABELS);
-        var baseBranch = (candidates[0] && candidates[0].baseRef) || null;
-        var baseHeadSha = baseBranch ? mergeTrainIoDeps(deps).baseHeadSha(repoInfo, baseBranch) : null;
-        var cooldownBodies = candidates.length ? (deps.fetchPrCommentList(repoInfo, candidates[0].number) || []) : [];
-        var machineLogins = [machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig)].filter(function (l) { return !!l; });
-        var plan = mergeTrain.planAssembly({
-            candidates: candidates,
-            openTrainPr: null,
-            baseBranch: baseBranch || 'main',
-            baseHeadSha: baseHeadSha,
-            now: Date.now(),
-            cooldownMin: cooldownWindowMin(deps.jobParams),
-            cooldownBodies: cooldownBodies,
-            cooldownLogins: machineLogins
-        });
+        var candidates = collectTrainCandidates(deps, repoInfo, ctx.prList);
+        var plan = assemblePlan(deps, repoInfo, effectiveConfig, candidates);
         if (plan.action !== 'assemble') {
             deps.log('  ⏭️  ' + key + ' no train assembled (' + plan.reason + ') — the solo path owns the queue');
             return;
@@ -174,7 +198,7 @@ function handleAssembleMergeTrainAction(deps, rule, effectiveConfig, repoInfo, t
         var res = mergeTrain.assemble(mergeTrainIoDeps(deps), repoInfo, plan);
         if (res.trainPr != null) {
             processedKeys.push(key);
-            try { deps.dropOpenPrsCache(repoInfo); } catch (eCache) { /* optional dep */ }
+            if (deps.dropOpenPrsCache) deps.dropOpenPrsCache(repoInfo); // optional dep
         }
     } catch (e) {
         deps.error('  ❌ assemble_merge_train failed for ' + key + ': ' + (e.message || e));
@@ -197,7 +221,7 @@ function handleReconcileTrainMembersAction(deps, rule, effectiveConfig, repoInfo
             return;
         }
         processedKeys.push(key);
-        try { deps.dropOpenPrsCache(repoInfo); } catch (eCache) { /* optional dep */ }
+        if (deps.dropOpenPrsCache) deps.dropOpenPrsCache(repoInfo); // optional dep
     } catch (e) {
         deps.error('  ❌ reconcile_train_members failed for ' + key + ': ' + (e.message || e));
     }
@@ -215,13 +239,18 @@ function handleSweepOrphanInMergeTrainAction(deps, rule, effectiveConfig, repoIn
         }
         mergeTrain.sweepOrphans(mergeTrainIoDeps(deps), repoInfo, orphans);
         processedKeys.push(key);
-        try { deps.dropOpenPrsCache(repoInfo); } catch (eCache) { /* optional dep */ }
+        if (deps.dropOpenPrsCache) deps.dropOpenPrsCache(repoInfo); // optional dep
     } catch (e) {
         deps.error('  ❌ sweep_orphan_in_merge_train failed for ' + key + ': ' + (e.message || e));
     }
 }
 
 // ── dissolve_stuck_train ─────────────────────────────────────────────────
+
+/** The train branch name from the live payload, falling back to the query item. */
+function stuckTrainBranchOf(trainObj, openTrainPr) {
+    return mergeTrain.branchOf(trainObj) || mergeTrain.branchOf(openTrainPr) || null;
+}
 
 function handleDissolveStuckTrainAction(deps, rule, effectiveConfig, repoInfo, ticket, key, processedKeys) {
     try {
@@ -230,21 +259,42 @@ function handleDissolveStuckTrainAction(deps, rule, effectiveConfig, repoInfo, t
             deps.log('  ⏭️  ' + key + ' no open train PR — nothing to dissolve');
             return;
         }
-        var trainObj = mcpParse(deps.getPr(repoInfo, ctx.openTrainPr.number)) || {};
+        var trainObj = prNumberOf(deps, repoInfo, ctx.openTrainPr.number);
         if (prTerminalStateModule.isTerminalPrState(trainObj.state, trainObj.merged)) {
             deps.log('  ⏭️  ' + key + ' train PR #' + ctx.openTrainPr.number + ' already terminal');
             return;
         }
         mergeTrain.dissolve(mergeTrainIoDeps(deps), repoInfo, ctx.openTrainPr.number, ctx.members,
-            'stuck train (validation_failed + rework-loop-escalated)', mergeTrain.branchOf(trainObj) || mergeTrain.branchOf(ctx.openTrainPr) || null);
+            'stuck train (validation_failed + rework-loop-escalated)', stuckTrainBranchOf(trainObj, ctx.openTrainPr));
         processedKeys.push(key);
-        try { deps.dropOpenPrsCache(repoInfo); } catch (eCache) { /* optional dep */ }
+        if (deps.dropOpenPrsCache) deps.dropOpenPrsCache(repoInfo); // optional dep
     } catch (e) {
         deps.error('  ❌ dissolve_stuck_train failed for ' + key + ': ' + (e.message || e));
     }
 }
 
 // ── post-merge settlement hook (merge_pr path) ───────────────────────────
+
+/** The live PR payload of one ticket PR number (empty object on a missing number). */
+function prNumberOf(deps, repoInfo, prNumber) {
+    return prNumber ? (mcpParse(deps.getPr(repoInfo, prNumber)) || {}) : {};
+}
+
+/** The merged train PR's manifest members, or null (unparseable body → settlement skipped). */
+function mergedTrainMembers(deps, repoInfo, ticket) {
+    var trainObj = prNumberOf(deps, repoInfo, ticket.prNumber);
+    var members = mergeTrain.parseManifestFromBody(trainObj.body);
+    if (!members || !members.length) {
+        deps.warn('  ⚠️  merged train PR #' + ticket.prNumber + ' carries no parseable manifest — settlement skipped');
+        return null;
+    }
+    return {
+        trainObj: trainObj,
+        members: members,
+        mergeCommitSha: trainObj.merge_commit_sha || trainObj.mergeCommitSha || null,
+        trainBranch: mergeTrain.branchOf(trainObj) || null
+    };
+}
 
 /**
  * Called from afterMergeOutcome when a MERGED PR carries merge_train:
@@ -256,14 +306,10 @@ function settleMergedTrainForOutcome(deps, repoInfo, ticket, outcome) {
     var labels = namesOf(ticket);
     if (labels.indexOf(mergeTrain.TRAIN_LABEL) === -1) return outcome;
     try {
-        var trainObj = ticket.prNumber ? (mcpParse(deps.getPr(repoInfo, ticket.prNumber)) || {}) : {};
-        var members = mergeTrain.parseManifestFromBody(trainObj.body);
-        if (!members || !members.length) {
-            deps.warn('  ⚠️  merged train PR #' + ticket.prNumber + ' carries no parseable manifest — settlement skipped');
-            return outcome;
-        }
-        mergeTrain.settle(mergeTrainIoDeps(deps), repoInfo, ticket.prNumber, members,
-            trainObj.merge_commit_sha || trainObj.mergeCommitSha || null, mergeTrain.branchOf(trainObj) || null);
+        var found = mergedTrainMembers(deps, repoInfo, ticket);
+        if (!found) return outcome;
+        mergeTrain.settle(mergeTrainIoDeps(deps), repoInfo, ticket.prNumber, found.members,
+            found.mergeCommitSha, found.trainBranch);
     } catch (e) {
         deps.warn('  ⚠️  merge-train settlement failed (non-fatal): ' + (e.message || e));
     }

@@ -171,6 +171,7 @@ suite('in_merge_train rule isolation: mergeBot + ciDispatchPriority subsystems',
     var isoMergeBotLoader = loadModule('js/unit-tests/_fixtures/mergeBotTestLoader.js', makeRequire({}, {}), {});
     var isoMergeTrainForBot = loadModule('js/sm/mergeTrain.js', makeRequire({
         '../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({ './machineAuthor.js': isoMachineAuthor }), {}),
+    './mergeTrainNaming.js': loadModule('js/sm/mergeTrainNaming.js', makeRequire({}), {}),
         '../common/machineAuthor.js': isoMachineAuthor,
         '../common/checkRunStamp.js': loadModule('js/common/checkRunStamp.js', makeRequire({
             '../factory/token_usage.js': loadModule('js/factory/token_usage.js', makeRequire({}), {})
