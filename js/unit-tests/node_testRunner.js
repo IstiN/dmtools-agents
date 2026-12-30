@@ -193,7 +193,7 @@ function compiledModuleFactory_(modulePath, code) {
     var tag = _codeFingerprint_(code);
     var cached = moduleFactoryCache[normPath];
     if (cached && cached.tag === tag) return cached.factory;
-    var body = code.replace(/^(\s*['"]use strict['"]\s*;?)/m, '// $1');
+    var body = code.replace(/^((?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*)(['"]use strict['"]\s*;?)/, '$1/* $2 */');
     var factory = eval('(function(module, exports, require, _mockScope_) { with (_mockScope_) {\n' + body + '\n} })');
     moduleFactoryCache[normPath] = { tag: tag, factory: factory };
     return factory;
