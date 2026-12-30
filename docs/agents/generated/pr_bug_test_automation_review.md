@@ -40,6 +40,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `prepareTestPRForReview.js`
 
@@ -54,6 +55,7 @@ _Prepare Test PR For Review Action (preJSAction for test-automation review agent
   - `branchCreateFnPath`
   - `dryRun`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
 
 
@@ -78,6 +80,7 @@ _Post Story Test Automation Review Comments Action_
   - `dryRun`
   - `formalGithubReview`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `localTeammate`
   - `maxAutoReworkRounds`
   - `maxReviewThreadsBeforeForceApprove`
@@ -103,6 +106,7 @@ _Post Story Test Automation Review Comments Action_
 - `moveOnStart`: `false`
 - `branchCreateFnPath` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `allowApproveWithSuggestions` _(used by JS action)_
 - `importantBlocksApproval` _(used by JS action)_
 - `maxReviewThreadsBeforeForceApprove` _(used by JS action)_

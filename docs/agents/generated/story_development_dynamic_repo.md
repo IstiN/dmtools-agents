@@ -50,6 +50,7 @@ _Pre-CLI Development Setup — Dynamic Repository variant_
   - `feedbackLoop.qualityGates.gates`
   - `fields`
   - `jql`
+  - `knowledgeRepoDir`
   - `parentContextFetch`
   - `repoNameStrategy`
   - `repositoriesFile`
@@ -129,6 +130,7 @@ _Post-Action Development — Dynamic Repository variant_
 - `feedbackLoop.qualityGates.gates` _(used by JS action)_
 - `fields` _(used by JS action)_
 - `jql` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `parentContextFetch` _(used by JS action)_
 - `repoNameStrategy` _(used by JS action)_
 - `repositoriesFile` _(used by JS action)_

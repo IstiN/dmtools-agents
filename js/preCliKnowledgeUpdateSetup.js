@@ -53,6 +53,7 @@
 
 var configLoader = require('./configLoader.js');
 const gh = require('./common/githubHelpers.js');
+var agentMemorySync = require('./common/agentMemorySync.js');
 
 function writeNoOpMarker(inputFolder, reason) {
     file_write({
@@ -61,6 +62,22 @@ function writeNoOpMarker(inputFolder, reason) {
             '\n\nDo NOT read or modify any knowledge/ directory this run. Stop after ' +
             'confirming this file says so; do not attempt to find one yourself.\n'
     });
+}
+
+function agentKnowledgePath(customParams, resolvedKnowledgeDir) {
+    var dir = resolvedKnowledgeDir || (customParams && customParams.knowledgeDir) || '';
+    var repoDir = customParams && customParams.knowledgeRepoDir;
+    return repoDir ? (repoDir + '/' + dir) : dir;
+}
+
+function resolveEffectiveKnowledgeDir(config, customParams) {
+    if (customParams && customParams.knowledgeDir) {
+        return customParams.knowledgeDir;
+    }
+    if (config && config.memory && config.memory.enabled === true) {
+        return config.memory.dir || agentMemorySync.DEFAULT_MEMORY_DIR;
+    }
+    return null;
 }
 
 function writeTaskMarker(inputFolder, knowledgeDir, prDetails) {
@@ -232,18 +249,23 @@ function skipNoMaterial(inputFolder) {
     return { success: true, skipped: true, reason: 'no diff or discussions available' };
 }
 
-function writeKnowledgeTaskContext(inputFolder, knowledgeDir, resolved) {
+function writeKnowledgeTaskContext(inputFolder, knowledgeDir, customParams, config, resolved) {
     var prDetailsForContext = resolved.prDetails || {};
+    var agentPath = agentKnowledgePath(customParams, knowledgeDir);
+    var repoDir = (customParams && customParams.knowledgeRepoDir) || null;
+    agentMemorySync.overlayKnowledgeWorkspaceQuietly(config, customParams, knowledgeDir);
     gh.writePRContext(inputFolder, prDetailsForContext, resolved.diffText, resolved.discussionsMarkdown, resolved.discussionsRaw);
-    writeTaskMarker(inputFolder, knowledgeDir, resolved.prDetails);
+    writeTaskMarker(inputFolder, agentPath, resolved.prDetails);
 
-    console.log('✅ Knowledge update setup complete — target:', knowledgeDir);
+    console.log('✅ Knowledge update setup complete — target:', agentPath);
 
     return {
         success: true,
         prNumber: prDetailsForContext.number || null,
         prUrl: prDetailsForContext.html_url || null,
-        knowledgeDir: knowledgeDir
+        knowledgeDir: knowledgeDir,
+        knowledgeRepoDir: repoDir,
+        agentKnowledgePath: agentPath
     };
 }
 
@@ -257,7 +279,7 @@ function action(params) {
 
         console.log('=== Knowledge update setup ===');
 
-        var knowledgeDir = customParams.knowledgeDir;
+        var knowledgeDir = resolveEffectiveKnowledgeDir(config, customParams);
         if (!knowledgeDir) {
             return skipNoKnowledgeDir(inputFolder);
         }
@@ -273,7 +295,7 @@ function action(params) {
             return skipNoMaterial(inputFolder);
         }
 
-        return writeKnowledgeTaskContext(inputFolder, knowledgeDir, resolved);
+        return writeKnowledgeTaskContext(inputFolder, knowledgeDir, customParams, config, resolved);
 
     } catch (error) {
         console.error('❌ Error in preCliKnowledgeUpdateSetup:', error);
@@ -285,6 +307,8 @@ if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
         action: action,
         writeNoOpMarker: writeNoOpMarker,
-        resolvePrContext: resolvePrContext
+        resolvePrContext: resolvePrContext,
+        agentKnowledgePath: agentKnowledgePath,
+        resolveEffectiveKnowledgeDir: resolveEffectiveKnowledgeDir
     };
 }

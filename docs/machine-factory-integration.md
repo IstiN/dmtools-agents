@@ -627,3 +627,22 @@ Consequences:
   commit `chore(release): bump agent versions [skip ci]`, nothing-changed
   guards before the push and on every retry, fetch + rebase onto fresh
   `origin/main` and up to 3 retries on a non-fast-forward rejection. No PR.
+
+
+---
+
+## 12. Unified Self-Learning Agent Memory (`flutter_agent_memory` + Rolling `ai/memory-sync`)
+
+All factory CLI providers (`fa`, `claude-code`, `copilot`, `cursor`, `kimi`) share one canonical `flutter_agent_memory` store (`.fah/memory/` — per-record `notes/*.md` with union-merge `.gitattributes`, `deleted/` tombstones, and consolidated `MEMORY.md`):
+
+1. **Tag taxonomy:**
+   - **Role tags:** `test-gap` (must become an explicit unit/IT edge-case test during TDD), `dev-self-check` (checked before `outputs/response.md`), `review-watch` (checked by `pr_review` on matching diffs).
+   - **Subsystem tags:** concrete lowercase hyphenated tags (`timers`, `git-ops`, `sm-rules`, `flutter-shell`, …).
+2. **Provider bridge:**
+   - **`fa` (`AI_AGENT_PROVIDER=fa`):** queries and updates `.fah/memory/` natively via `memory_search`, `memory_add`, and `memory_delete`, steered by the conditional prompt in `scripts/providers/fa.sh`.
+   - **Non-`fa` providers:** install prebuilt `agent_memory` via `setup/install.sh agent-memory`; `js/common/agentMemorySync.js` materializes tag-matched hints + `MEMORY.md` into `.dmtools/agent-memory-appendix.md` (gated by `js/conditions/isAgentMemoryAvailable.js`).
+3. **Zero-PR rolling branch (`ai/memory-sync`) & piggyback landing (`js/sm/memoryBranchSync.js`):**
+   - Post-leg (`scripts/persist-fa-memory.sh`) and `pr_knowledge_update` / `memory_revisit` push `.fah/memory/**` deltas onto `origin/ai/memory-sync` (never staging `.fah/memory` into product PR branches).
+   - Before every leg, `agentMemorySync.overlayFromSyncBranch` overlays `origin/ai/memory-sync` unstaged so new legs immediately read unmerged lessons.
+   - `smAgent` merges `ai/memory-sync → main` (verifying 100% of changed files live inside `.fah/memory/`) **only right after a product PR merges** (`piggyback-after-merge`) **or when `0` product PRs are open** (`empty-pr-queue`) — zero open memory PRs and zero extra `BEHIND`/CI resets!
+4. **Scheduled curation (`memory_revisit.json`):** runs `agent_memory memory revisit --apply` + semantic consolidation + codebase-drift pruning.

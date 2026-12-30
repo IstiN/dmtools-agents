@@ -255,7 +255,11 @@ function handleMergePrAction(deps, rule, effectiveConfig, repoInfo, ticket, key,
     return;
   }
   try {
-    ciDispatchPriorityModule.afterMergeOutcome(deps, repoInfo, ticket, deps.attemptMergeProbe(repoInfo, ticket, key));
+    var outcome = deps.attemptMergeProbe(repoInfo, ticket, key);
+    ciDispatchPriorityModule.afterMergeOutcome(deps, repoInfo, ticket, outcome);
+    if (outcome === 'merged' && typeof deps.syncMemoryBranch === 'function') {
+      deps.syncMemoryBranch(repoInfo, effectiveConfig, { justMergedPr: true });
+    }
     processedKeys.push(key);
   } catch (e) {
     deps.error('  ❌ merge_pr failed for ' + key + ': ' + (e.message || e));
@@ -352,6 +356,7 @@ function bindActionHandlerDeps(d, m, ticketHelpers) {
   d.guestZeroFailingMergeGate = function (r, rule, t, k, cfg) { return m.mergeAndParkProbesModule.guestZeroFailingMergeGate(m.pDeps, r, rule, t, k, cfg); };
   d.attemptMergeProbe = function (r, t, k) { return m.mergeAndParkProbesModule.attemptMergeProbe(m.pDeps, r, t, k); };
   d.transplantGuestPrAction = function (r, t, gCfg, logins) { return m.guestTransplantRunnerModule.transplantGuestPrAction(m.gtDeps, r, t, gCfg, logins); };
+  d.syncMemoryBranch = m.syncMemoryBranch;
   d.resolveHeadSha = m.resolveHeadSha;
   d.freshHeadSha = m.freshHeadSha;
   d.headCommitActor = function (r, sha) { return m.parkAndActorProbesModule.headCommitActor(m.pDeps, r, sha); };

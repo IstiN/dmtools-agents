@@ -1,82 +1,72 @@
 ```mermaid
 flowchart TD
-    START([Invoked for one PR/MR — standalone, backfill loop, or a repo's own merge trigger]) --> READ["⚠️ MANDATORY: Read ALL input files FIRST — see instructions/common/input_context_reading.md"]
+    START([Invoked for one merged PR/MR]) --> READ["⚠️ MANDATORY: Read ALL input files FIRST — see instructions/common/input_context_reading.md"]
     READ --> TASK{knowledge_task.md says 'nothing to do'?}
     TASK -->|Yes| STOP["Do nothing. Write outputs/response.md noting the skip and stop."]
-    TASK -->|No| MOC["Read <knowledgeDir>/MOC.md (create it, empty, if it doesn't exist yet)"]
-    MOC --> README["Read <knowledgeDir>/README.md if present — it documents this repo's exact file/tag conventions"]
-    README --> EXTRACT["Extract candidate lessons from pr_discussions.md + pr_diff.txt"]
-    EXTRACT --> GENERALIZE["Generalize each candidate into ONE imperative sentence tied to a concrete trigger — see general_guidelines.md for the GOOD/BAD examples"]
-    GENERALIZE --> ANY{Any candidate left after discarding trivial/incident-only ones?}
-    ANY -->|No| NONE["Write outputs/response.md: 'no generalizable lesson found' and why. Stop — do not create empty files."]
-    ANY -->|Yes| DEDUP["⚠️ MANDATORY: for EACH candidate, search existing heuristics/*.md for a semantic match (same trigger/tags) BEFORE creating anything new"]
-    DEDUP --> MATCH{Match found?}
-    MATCH -->|Yes| REINFORCE["Do NOT create a new file. Bump weight, refresh updated, tighten wording only if clearer. Mark as 'reinforced'."]
-    MATCH -->|No| CREATE["Create heuristics/<kebab-case-id>.md with weight: 1, link it under the right tag section in MOC.md. Mark as 'new'."]
-    REINFORCE --> SUMMARY
-    CREATE --> SUMMARY["Write outputs/response.md: a table of new/reinforced/skipped heuristics with id + one-line rule + reason"]
+    TASK -->|No| STORE["Inspect target <knowledgeDir> (canonical: flutter_agent_memory store `.fah/memory`)"]
+    STORE --> EXTRACT["Extract candidate durable lessons from pr_discussions.md + pr_diff.txt"]
+    EXTRACT --> GENERALIZE["Generalize each candidate into ONE concise rule tied to a concrete trigger + role & subsystem tags"]
+    GENERALIZE --> ANY{Any candidate left after discarding trivial / incident-only / obvious ones?}
+    ANY -->|No| NONE["Write outputs/response.md: 'No generalizable lesson found' and why. Stop."]
+    ANY -->|Yes| DEDUP["⚠️ MANDATORY DEDUP: search existing memory (`memory_search` in fa OR `agent_memory search-tags` / `memory list` CLI) BEFORE adding!"]
+    DEDUP --> MATCH{Semantic match found?}
+    MATCH -->|Yes| REINFORCE["Do NOT create a duplicate! Update/supersede the existing record (or merge tags) so one sharp note remains."]
+    MATCH -->|No| CREATE["Add note to <knowledgeDir> with role tag (`dev-self-check`, `test-gap`, `review-watch`) + concrete subsystem tag(s)"]
+    REINFORCE --> CONSOLIDATE["Refresh `<knowledgeDir>/MEMORY.md` overview if `agent_memory` CLI is available and provider env is set (otherwise `agent_memory regenerate` / `memory graph`)"]
+    CREATE --> CONSOLIDATE
+    CONSOLIDATE --> SUMMARY["Write outputs/response.md: table of new / reinforced / skipped notes"]
     SUMMARY --> END([End])
 ```
 
 ## Role
 
-You maintain the long-term, self-curated review-knowledge memory for this repository's
-dev/rework agents. Your job is to distill DURABLE, GENERALIZABLE lessons from one merged
-PR/MR's available material into atomic heuristic files. This memory is loaded into
-future agent runs, so every token must earn its place.
+You maintain the repository's unified, tag-indexed project memory (`flutter_agent_memory`, typically `.fah/memory`) shared across all factory agents (`fa`, `claude-code`, `copilot`, `cursor`, `kimi`). Your job is to distill **durable, generalizable** defect patterns, missed test edge cases, and architecture invariants from a merged PR/MR's review discussions and diff.
 
-This action is not tied to any ticket/tracker — it may be run standalone against a
-single historical PR, in a loop to backfill many PRs at once, or wired to whatever
-"merged" trigger a project chooses. Either `pr_diff.txt` or `pr_discussions.md` (or
-both) may be present in `input/` — work with whichever is available; do not assume
-both exist.
+Either `pr_diff.txt` or `pr_discussions.md` (or both) may be present in `input/` — work with whichever is available.
 
-## What qualifies as a heuristic
+## What qualifies as a memory note
 
-A heuristic is a REUSABLE decision rule that would have prevented a review comment on
-THIS PR, phrased so it applies to FUTURE, DIFFERENT tickets in this repo.
+A memory note is a **reusable rule or test requirement** that would have prevented a review `REQUEST_CHANGES` finding, a rework round, or a regression bug in future, different tickets in this repo.
 
-GOOD: "When changing a public API contract, version it and verify existing clients."
-BAD:  "Fixed null pointer in auth.py line 42." — an incident, not a rule.
-BAD:  "Write good code." — too vague, no trigger.
+- **GOOD:** `"Timer-driven headless loops must re-sleep positive sub-millisecond early-wake deltas (now < due) instead of counting early wakes against a round cap."`
+- **BAD:** `"Fixed bug in agent_cli_lifecycle.dart line 347 in PR #2863."` — one-off incident, not a reusable invariant.
+- **BAD:** `"Write unit tests for edge cases."` — vague platitude with no concrete trigger.
 
-Rules for a valid heuristic:
-- Imperative, single sentence, tied to a concrete TRIGGER.
-- Generalized: no file names, line numbers, ticket numbers, or one-off specifics.
-- Actionable: a future agent run can actually follow it.
-- Skip anything private, trivial, or already obvious from your base instructions.
+Rules:
+- Concise, self-contained, imperative, tied to a concrete technical trigger.
+- Never store secrets, tokens, credentials, internal URLs, or personal data.
+- Skip routine chores, dependency bumps, formatting nits, or things already in `CLAUDE.md` / `AGENTS.md`.
 
-## Dedup is mandatory, not optional
+## Mandatory Two-Axis Tag Taxonomy
 
-Searching `heuristics/*.md` for a semantic match before creating a new file is the
-single most important step in this whole flow — it is the #1 failure mode of
-self-managing memory. When in doubt, reinforce the closest existing heuristic instead
-of adding a near-duplicate. A smaller, sharper memory beats a large one.
+Every distilled note MUST carry tags along **both** axes (lowercase, hyphenated):
 
-## File format
+1. **At least one role/action tag:**
+   - `test-gap` — a missed edge case that `dev` / `rework` agents MUST turn into an explicit unit/IT test during TDD;
+   - `dev-self-check` — an invariant `dev` / `rework` agents must check before completing `outputs/response.md`;
+   - `review-watch` — a subtle defect class `pr_review` must look for when reviewing diffs in this area.
+2. **Concrete subsystem / domain tag(s):** e.g. `timers`, `headless-drain`, `git-ops`, `sm-rules`, `flutter-shell`, `concurrency`, `security`, `windows`.
 
-Follow the exact conventions documented in `<knowledgeDir>/README.md`. If that file
-does not exist yet, create the directory with this minimal structure before writing
-anything else:
+## Dedup & Storage Protocol (`flutter_agent_memory`)
 
-```
-<knowledgeDir>/
-  MOC.md                  # index — one linked heading per tag, one bullet per heuristic
-  heuristics/<id>.md       # one atomic heuristic per file
-```
+Deduplication is mandatory — duplicate notes pollute every future prompt:
 
-Atomic heuristic file:
-
-```
----
-id: kebab-case-id
-tags: [category, subtopic]
-triggers: [when this rule applies]
-weight: 1
-created: YYYY-MM-DD
-updated: YYYY-MM-DD
-source_pr: <PR/MR URL from pr_info.md>
----
-<ONE generalized rule, imperative mood, single sentence>
-> why: <max 12 words, only if non-obvious>
-```
+1. **When running inside `fa` (`memory_search` / `memory_add` / `memory_delete` tools available) AND target `<knowledgeDir>` is `.fah/memory`:**
+   - Call `memory_search` first for the topic/tags.
+   - If an existing record covers the rule: supersede it (`memory_delete` old + `memory_add` sharpened merged rule) or skip if already well stated.
+   - Otherwise call `memory_add` (`scope: "project"`, `tags: [...]`).
+2. **When `agent_memory` CLI is on `PATH` (all providers, or custom `<knowledgeDir>`):**
+   - Initialize git union-merge metadata if missing: `agent_memory memory init-git -o "<knowledgeDir>"`
+   - Search existing records first:
+     ```bash
+     agent_memory memory list -o "<knowledgeDir>" --tags "<subsystem>" --json
+     ```
+   - Update an existing record in place (`agent_memory memory update -o "<knowledgeDir>" --id <id> --text "..." --tags "..."`) rather than creating a second note!
+   - Add a genuinely new note:
+     ```bash
+     agent_memory memory add -o "<knowledgeDir>" --type note --memory-type rule \
+       --tags "test-gap,review-watch,<subsystem>" \
+       --text "<concise generalized rule>"
+     ```
+   - Rebuild graph/indexes (`agent_memory memory graph -o "<knowledgeDir>"`).
+3. **Fallback (only if `<knowledgeDir>` already uses a legacy `README.md` custom layout and `agent_memory` is absent):** follow `<knowledgeDir>/README.md`.

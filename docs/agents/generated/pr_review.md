@@ -79,6 +79,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preparePRForReview.js`
 
@@ -98,6 +99,7 @@ _Prepare PR for Review Action (preCliJSAction for pr_review agent)_
   - `fields`
   - `importantBlocksApproval`
   - `jql`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
   - `parentContextFetch`
   - `reviewPolicy`
@@ -129,6 +131,7 @@ _Post PR Review Comments Action — posts the assembled review._
   - `dryRun`
   - `formalGithubReview`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `localTeammate`
   - `maxAutoReworkRounds`
   - `maxReviewThreadsBeforeForceApprove`
@@ -160,6 +163,7 @@ _Post PR Review Comments Action — posts the assembled review._
 - `moveOnStart`: `false`
 - `branchCreateFnPath` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `allowApproveWithSuggestions` _(used by JS action)_
 - `childQuestions` _(used by JS action)_
 - `commentMarkup` _(used by JS action)_

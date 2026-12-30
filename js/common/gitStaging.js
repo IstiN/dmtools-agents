@@ -42,6 +42,7 @@ var RUNTIME_ARTIFACT_PATHS = [
     // input, never leg work; the DURABLE plan artifact is the agent-committed
     // .dmtools/plan-snapshot.md.
     '.dmtools/development-mode-plan-appendix.md',
+    '.dmtools/agent-memory-appendix.md',
     '.dmtools-session-output.log',
     '.claude-session-id',
     '.dmtools-target-workingdir',
@@ -69,6 +70,7 @@ var RUNTIME_ARTIFACT_PATHS = [
  * carry them.
  */
 var LEG_CONTEXT_ARTIFACT_PATHS = ['input', 'outputs'];
+var MEMORY_BRANCH_SYNC_PATHS = ['.fah/memory'];
 
 /**
  * Command that lists which of `paths` git actually TRACKS (gh-683: only tracked paths are ever
@@ -227,7 +229,11 @@ function buildExclusionPathspecs(paths, runCommand) {
  * the guard anyway.
  */
 function buildStagingPathspecs(runCommand, extraPaths) {
-    var paths = RUNTIME_ARTIFACT_PATHS.concat(extraPaths || []);
+    var extras = extraPaths ? extraPaths.slice() : [];
+    if (extras.length > 0 && extras.indexOf('input') !== -1 && extras.indexOf('.fah/memory') === -1) {
+        extras = extras.concat(MEMORY_BRANCH_SYNC_PATHS);
+    }
+    var paths = RUNTIME_ARTIFACT_PATHS.concat(extras);
     return buildExclusionPathspecs(paths, runCommand);
 }
 
@@ -241,8 +247,9 @@ function buildStagingPathspecs(runCommand, extraPaths) {
  */
 function isRuntimeArtifactStatusLine(line) {
     if (!line) return false;
-    for (var i = 0; i < RUNTIME_ARTIFACT_PATHS.length; i++) {
-        var item = RUNTIME_ARTIFACT_PATHS[i];
+    var all = RUNTIME_ARTIFACT_PATHS.concat(MEMORY_BRANCH_SYNC_PATHS);
+    for (var i = 0; i < all.length; i++) {
+        var item = all[i];
         if (item.indexOf('*') !== -1) {
             var re = new RegExp('(?:^|\\s|")' + item.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/\\s"]*') + '(?:/|"|$)');
             if (re.test(line)) return true;
@@ -256,6 +263,7 @@ function isRuntimeArtifactStatusLine(line) {
 module.exports = {
     RUNTIME_ARTIFACT_PATHS: RUNTIME_ARTIFACT_PATHS,
     LEG_CONTEXT_ARTIFACT_PATHS: LEG_CONTEXT_ARTIFACT_PATHS,
+    MEMORY_BRANCH_SYNC_PATHS: MEMORY_BRANCH_SYNC_PATHS,
     buildTrackedArtifactsCommand: buildTrackedArtifactsCommand,
     buildTrackedPathsCommand: buildTrackedPathsCommand,
     buildUntrackPathsCommand: buildUntrackPathsCommand,

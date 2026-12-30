@@ -67,6 +67,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preCliSolutionSetup.js`
 
@@ -121,6 +122,7 @@ _Write Solution and Diagrams Post-Action_
 - `branchCreateFnPath` _(used by JS action)_
 - `checkOpenPR` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `childQuestions` _(used by JS action)_
 - `contentOutput` _(used by JS action)_
 - `contexts` _(used by JS action)_

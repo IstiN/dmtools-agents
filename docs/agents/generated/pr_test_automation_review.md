@@ -44,6 +44,7 @@ _Prepare Test PR For Review Action (preJSAction for test-automation review agent
   - `branchCreateFnPath`
   - `dryRun`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
 
 
@@ -65,6 +66,7 @@ _Post Test Automation Review Comments Action (postJSAction for pr_test_automatio
   - `contentOutput`
   - `contentOutput.target`
   - `dryRun`
+  - `knowledgeRepoDir`
   - `localTeammate`
   - `maxAutoReworkRounds`
   - `projectKey`
@@ -86,6 +88,7 @@ _Post Test Automation Review Comments Action (postJSAction for pr_test_automatio
 - `branchCreateFnPath` _(used by JS action)_
 - `dryRun` _(used by JS action)_
 - `importantBlocksApproval` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `maxReviewThreadsBeforeForceApprove` _(used by JS action)_
 - `aiRepository` _(used by JS action)_
 - `configPath` _(used by JS action)_

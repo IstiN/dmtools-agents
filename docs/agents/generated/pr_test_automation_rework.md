@@ -37,6 +37,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `preCliTestReworkSetup.js`
 
@@ -57,6 +58,7 @@ _Pre-CLI Test Rework Setup Action (preCliJSAction for pr_test_automation_rework)
   - `fields`
   - `importantBlocksApproval`
   - `jql`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
   - `parentContextFetch`
 
@@ -99,6 +101,7 @@ _Post Test Rework Results Action (postJSAction for pr_test_automation_rework)_
 - `checkOpenPR`: `true`
 - `branchCreateFnPath` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `allowApproveWithSuggestions` _(used by JS action)_
 - `childQuestions` _(used by JS action)_
 - `contexts` _(used by JS action)_

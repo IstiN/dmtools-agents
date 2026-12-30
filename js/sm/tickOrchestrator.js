@@ -420,7 +420,9 @@ function runAction(deps, params) {
       error: 'Missing owner or repo'
     };
   }
-  return runTickSetupAndRules(deps, p, init.projectConfig, resolved.rules, resolved.workflowBudget, globalRepoInfo);
+  var tickResult = runTickSetupAndRules(deps, p, init.projectConfig, resolved.rules, resolved.workflowBudget, globalRepoInfo);
+  deps.syncMemoryBranchEndOfTick(globalRepoInfo, init.projectConfig);
+  return tickResult;
 }
 if (typeof module !== 'undefined' && module.exports) {
     module.exports = {

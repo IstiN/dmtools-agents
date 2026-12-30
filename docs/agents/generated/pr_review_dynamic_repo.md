@@ -63,6 +63,7 @@ _Prepare PR for Review — Dynamic Repository variant (preCliJSAction)_
   - `fields`
   - `importantBlocksApproval`
   - `jql`
+  - `knowledgeRepoDir`
   - `maxReviewThreadsBeforeForceApprove`
   - `parentContextFetch`
   - `repoNameStrategy`
@@ -93,6 +94,7 @@ _Post PR Review Comments — Dynamic Repository variant (postJSAction)_
   - `dryRun`
   - `formalGithubReview`
   - `importantBlocksApproval`
+  - `knowledgeRepoDir`
   - `localTeammate`
   - `maxAutoReworkRounds`
   - `maxReviewThreadsBeforeForceApprove`
@@ -128,6 +130,7 @@ _Post PR Review Comments — Dynamic Repository variant (postJSAction)_
 - `fields` _(used by JS action)_
 - `importantBlocksApproval` _(used by JS action)_
 - `jql` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `maxReviewThreadsBeforeForceApprove` _(used by JS action)_
 - `parentContextFetch` _(used by JS action)_
 - `repoNameStrategy` _(used by JS action)_

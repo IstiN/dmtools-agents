@@ -21,7 +21,7 @@ source "${SCRIPT_DIR}/_common.sh"
 ALL_TOOLS="java maven node dmtools maestro copilot codemie cursor codegraph playwright kimi fa gradle android emulator konan dart"
 # Opt-in tools: installable by explicit name only, never part of "all"
 # (e.g. dmtools-dart — the Dart port, while dmtools Java stays the default).
-OPT_IN_TOOLS="dmtools-dart"
+OPT_IN_TOOLS="dmtools-dart agent-memory"
 
 if [ $# -eq 0 ]; then
   echo "Usage: install.sh tool1[:version] tool2[:version] ..."
@@ -35,6 +35,8 @@ if [ $# -eq 0 ]; then
   echo "  maestro   — Maestro mobile testing.  Default version: latest"
   echo "  dmtools-dart — dmtools Dart port (epam/dmtools-dart). OPT-IN:"
   echo "               install.sh dmtools-dart (never installed by 'all')"
+  echo "  agent-memory — flutter_agent_memory CLI (IstiN/flutter_agent_memory). OPT-IN:"
+  echo "               install.sh agent-memory (never installed by 'all')"
   echo "  copilot   — @github/copilot npm CLI. Default version: latest  (needs node)"
   echo "  codemie   — codemie-claude CLI.      Default version: latest"
   echo "  cursor    — Cursor Agent CLI (via https://cursor.com/install)"
@@ -206,6 +208,7 @@ for tool in ${TOOL_LIST}; do
     node)    BIN="node" ;;
     dmtools) BIN="dmtools" ;;
     dmtools-dart) BIN="dmtools" ;;  # side-by-side install (~/.dmtools-dart/bin)
+    agent-memory) BIN="agent_memory" ;;
 
     maestro) BIN="maestro" ;;
     copilot) BIN="copilot" ;;

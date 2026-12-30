@@ -8,6 +8,7 @@
  */
 
 var forkCheckout = require('./forkCheckout.js');
+var agentMemorySync = require('./agentMemorySync.js');
 
 var MAX_PR_DIFF_CONTEXT_CHARS = 12000;
 
@@ -98,6 +99,7 @@ function writePRContext(inputFolder, prDetails, diff, markdown, rawThreads) {
         writeDiscussionsRawJson(inputFolder, rawThreads);
     }
     console.log('✅ PR context written to', inputFolder);
+    agentMemorySync.prepareLegFromAmbientGlobals('review', null, null, null, inputFolder, diff);
 }
 
 module.exports = {

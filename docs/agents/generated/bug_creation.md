@@ -39,6 +39,7 @@ _Check WIP Label Pre-Action_
   - `branchCreateFnPath`
   - `checkOpenPR`
   - `dryRun`
+  - `knowledgeRepoDir`
 
 ### preCliJSAction: `prepareBugCreationContext.js`
 
@@ -86,6 +87,7 @@ _Post Bug Creation Action (postJSAction for bug_creation agent)_
 - `branchCreateFnPath` _(used by JS action)_
 - `checkOpenPR` _(used by JS action)_
 - `dryRun` _(used by JS action)_
+- `knowledgeRepoDir` _(used by JS action)_
 - `trackerProvider` _(used by JS action)_
 
 ---

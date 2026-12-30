@@ -67,6 +67,11 @@
         "id": "developmentModeAdaptive",
         "prompt": "./.dmtools/development-mode-adaptive-appendix.md",
         "condition": "agents/js/conditions/isDevelopmentModeAdaptive.js"
+      },
+      {
+        "id": "agentMemory",
+        "prompt": "./.dmtools/agent-memory-appendix.md",
+        "condition": "agents/js/conditions/isAgentMemoryAvailable.js"
       }
     ],
     "cliPromptsByTracker": {

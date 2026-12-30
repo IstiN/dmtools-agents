@@ -299,7 +299,9 @@ var REAL_COMMON_MODULES = {
     // stage-0 dev-leg response contract: pure PR-body-source gate required by
     // BOTH dev post-actions; suites resolve it for real (integration suites
     // shim it explicitly when they pin the enforce/shadow behavior).
-    legResponseContract: 'js/common/legResponseContract.js'
+    legResponseContract: 'js/common/legResponseContract.js',
+    agentMemorySync: 'js/common/agentMemorySync.js',
+    memoryBranchSync: 'js/sm/memoryBranchSync.js'
 };
 
 function makeRequire(moduleMap) {
