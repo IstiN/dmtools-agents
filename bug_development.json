@@ -54,6 +54,11 @@
       "./agents/instructions/common/session_ephemerality.md",
       "./agents/prompts/bash_tools.md",
       {
+        "id": "agentMemory",
+        "prompt": "./.dmtools/agent-memory-appendix.md",
+        "condition": "agents/js/conditions/isAgentMemoryAvailable.js"
+      },
+      {
         "id": "codegraph",
         "prompt": "./agents/prompts/codegraph_tools.md",
         "condition": "agents/js/conditions/isCodeGraphAvailable.js"
@@ -67,11 +72,6 @@
         "id": "developmentModeAdaptive",
         "prompt": "./.dmtools/development-mode-adaptive-appendix.md",
         "condition": "agents/js/conditions/isDevelopmentModeAdaptive.js"
-      },
-      {
-        "id": "agentMemory",
-        "prompt": "./.dmtools/agent-memory-appendix.md",
-        "condition": "agents/js/conditions/isAgentMemoryAvailable.js"
       }
     ],
     "cliPromptsByTracker": {

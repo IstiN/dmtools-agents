@@ -27,6 +27,10 @@ _Human doc: [`agents/docs/agents/memory_revisit.md`](agents/docs/agents/memory_r
 | outputType | `none` |
 | skipAIProcessing | `false` |
 
+## Prompt snapshot
+
+Full prompt / instruction set: [`agents/snapshots/memory_revisit.md`](agents/snapshots/memory_revisit.md)
+
 ## Actions
 
 
@@ -58,6 +62,7 @@ _Push Knowledge Update Post-Action (postJSAction for pr_knowledge_update & memor
 ## LLM step
 
 - outputType: `none`
+- Prompt snapshot: `agents/snapshots/memory_revisit.md`
 
 ## Custom params
 
