@@ -195,6 +195,10 @@ var REAL_COMMON_MODULES = {
     // (the adaptive dispatcher resolves modes through it) — pure module, same class
     // as branchSetup below.
     developmentMode: 'js/common/developmentMode.js',
+    // gh-1636 rework: the repo-head attribution predicates (autopilot enroll
+    // core + githubSource sameRepo guard consume it; keep in sync with
+    // testRunner.js's map — the node harness is what CI runs).
+    headRepo: 'js/common/headRepo.js',
     jiraWikiToMarkdown: 'js/common/jiraWikiToMarkdown.js',
     // gh-1406: mergeGate now loads the marker grammar (js/common/reviewPoolMarkers.js);
     // suites shim mergeGate's siblings but need the real marker module. The

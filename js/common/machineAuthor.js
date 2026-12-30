@@ -150,6 +150,9 @@ function isMachineLogin(login, machineAuthor) {
 var RELEASE_BUMP_BRANCH_RE = /^chore\/release-v/;
 var RELEASE_BUMP_TITLE_RE = /^chore\(release\):/;
 
+// gh-1636: the same-repo autopilot label — the enrollment control surface.
+var AUTOPILOT_LABEL = 'autopilot';
+
 // Carrier-field reader: the SM item shape carries author/branch/title
 // either flat on the item or on the linked pr payload (both appear in the
 // wild — issue-carrier items are flat, prStatus payloads nest under pr).
@@ -172,18 +175,115 @@ function isMachineReleaseBump(item, owner) {
         RELEASE_BUMP_TITLE_RE.test(itemField(item, 'title'));
 }
 
+// gh-1636: the same-repo `autopilot` enrollment. An enrolled PR (the
+// `autopilot` label + a machineAuthor ASSIGNEE — both fields already on
+// the PR-list payload, zero extra probes) flows through the
+// `prMachineAuthor` rules: the machine legs (review → rework → validate
+// → merge) drive the PR in-place on its own number/branch. The label is
+// the off switch — removal flips this false on the next query. A PR
+// that carries the label but has NO readable assignees payload fails
+// CLOSED (not managed): a payload that cannot attribute the assignment
+// never reads as a machine enrollment. Verification of WHO armed the
+// enrollment is the enroll action's job (the trusted-actor timeline
+// event + the machine-authored marker) — this predicate is the cheap
+// query-time recognition, not the audit.
+// A payload value that is present AND non-empty (the picker's guard —
+// a present-but-empty field never wins over the nested spelling).
+function _hasLength(v) { return !!(v && v.length); }
+
+// Array-guard tail: a payload field of the wrong type reads as [].
+function _arrayOf(v) { return Array.isArray(v) ? v : []; }
+
+// The direct-then-nested picker (autopilotAssignees/autopilotLabels):
+// the item carries the field directly, or nested under `.pr`; a value
+// present-but-empty never wins over the nested spelling.
+function _itemArrayField(item, field) {
+    if (_hasLength(item && item[field])) return _arrayOf(item[field]);
+    return _arrayOf(_hasLength(item && item.pr && item.pr[field]) ? item.pr[field] : []);
+}
+
+function autopilotAssignees(item) {
+    return _itemArrayField(item, 'assignees');
+}
+
+function autopilotLabels(item) {
+    return _itemArrayField(item, 'labels');
+}
+
+// gh-1636: an assignees payload → the login strings (objects with a
+// `.login` or bare strings pass through as-is — the ONE normalization
+// the PR-list producer (githubSource._prItemFromPr) uses, so the
+// query-time carrier and the recognition predicate never drift).
+function prAssigneeLogins(raw) {
+    var list = Array.isArray(raw) ? raw : [];
+    var out = [];
+    for (var i = 0; i < list.length; i++) {
+        var e = list[i];
+        out.push((e && e.login) ? e.login : e);
+    }
+    return out;
+}
+
+// The assignee entry's login (object or plain-string spellings).
+function loginOfAssignee(entry) {
+    return (entry && typeof entry === 'object') ? entry.login : entry;
+}
+
+// gh-1636 rework: one machine login among the assignees?
+function hasMachineAssignee(assignees, machineAuthor) {
+    for (var i = 0; i < assignees.length; i++) {
+        if (isMachineLogin(loginOfAssignee(assignees[i]), machineAuthor)) return true;
+    }
+    return false;
+}
+
+// The PR-list item's head attribution (the gh-1059 resolver shape) with
+// the prStatus twin as fallback; null when the payload cannot attribute.
+function headRepoFull(item) {
+    return (item && item.headRepo) || (item && item.pr && item.pr.headRepo) || null;
+}
+
+// gh-1636 rework (BLOCKING): a well-formed SAME-REPO head full name,
+// case-insensitive; anything else (foreign, malformed, missing) is not.
+function autopilotSameHead(headFull, owner, repo) {
+    if (typeof headFull !== 'string') return false;
+    var parts = headFull.split('/');
+    return parts.length === 2 && !!parts[0] && !!parts[1] &&
+        parts[0].toLowerCase() === String(owner).toLowerCase() &&
+        parts[1].toLowerCase() === String(repo).toLowerCase();
+}
+
+function isAutopilotManaged(item, machineAuthor, owner, repo) {
+    if (!machineAuthor) return false;
+    if (autopilotLabels(item).indexOf(AUTOPILOT_LABEL) === -1) return false;
+    var assignees = autopilotAssignees(item);
+    if (!assignees.length) return false;
+    // gh-1636 rework (BLOCKING): with the base spelled, a FORK head can
+    // never read as autopilot-managed — the recognition must not
+    // resurrect an enrollment the decision core refused. A head the
+    // payload cannot attribute keeps the legacy behavior (the sameRepo
+    // query guard owns that wall); a MALFORMED head string disqualifies.
+    var headFull = headRepoFull(item);
+    if (owner && repo && headFull !== null &&
+            !autopilotSameHead(headFull, owner, repo)) {
+        return false;
+    }
+    return hasMachineAssignee(assignees, machineAuthor);
+}
+
 /**
  * The single machine-authorship predicate for every author-keyed guard
  * (`prMachineAuthor` positive gate, `notMachine` negative filter, the
  * rework re-arms): the deployment's machine logins (the knob is a
  * comma-separated LIST since gh-728 — trim + case-SENSITIVE exact match
  * per entry; PR authors arrive canonicalized from the API) OR a
- * release-bump PR authored by the repo owner (see isMachineReleaseBump).
- * Everything else — including an owner-authored PR with a non-bump
- * shape — is NOT machine. Unconfigured (null/empty knob) → only the
- * release-bump carve-out can match.
+ * release-bump PR authored by the repo owner (see isMachineReleaseBump)
+ * OR — gh-1636 — a same-repo PR enrolled via the `autopilot` label (see
+ * isAutopilotManaged). Everything else — including an owner-authored PR
+ * with a non-bump shape — is NOT machine. Unconfigured (null/empty
+ * knob) → only the release-bump carve-out can match.
  */
-function isMachineAuthored(item, machineAuthor, owner) {
+function isMachineAuthored(item, machineAuthor, owner, repo) {
     var author = itemAuthor(item);
     if (author) {
         // gh-1025: the bare login part stays case-SENSITIVE (design);
@@ -198,6 +298,7 @@ function isMachineAuthored(item, machineAuthor, owner) {
             }
         }
     }
+    if (isAutopilotManaged(item, machineAuthor, owner, repo)) return true;
     return isMachineReleaseBump(item, owner);
 }
 
@@ -231,6 +332,9 @@ module.exports = {
     isMachineLogin: isMachineLogin,
     isMachineReleaseBump: isMachineReleaseBump,
     isMachineAuthored: isMachineAuthored,
+    isAutopilotManaged: isAutopilotManaged,
+    prAssigneeLogins: prAssigneeLogins,
+    AUTOPILOT_LABEL: AUTOPILOT_LABEL,
     stripBotSuffix: stripBotSuffix,
     loginMatchesList: loginMatchesList,
     commentAuthorLogin: commentAuthorLogin,

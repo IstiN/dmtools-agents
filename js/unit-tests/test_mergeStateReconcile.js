@@ -656,14 +656,18 @@ suite('gh-140 — githubSource trackedChecks guard', function () {
         }), tools || {});
         return loadModule('js/sm/sources/githubSource.js', makeRequire({
             '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
-                './machineAuthor.js': machineAuthorReal()
+                './machineAuthor.js': machineAuthorReal(),
+                './trustedActors.js': loadModule('js/common/trustedActors.js', makeRequire({
+                    './machineAuthor.js': machineAuthorReal()
+                }), {})
             }), {}),
             '../../common/machineAuthor.js': machineAuthorReal(),
             '../../common/smProvider.js': {
                 createSmProvider: function () { return providerStub; },
                 ghPrHeadRepoFull: spReal().ghPrHeadRepoFull,
                 ghPrHeadRepoFullAlias: undefined,
-                ghPrMaintainerCanModify: spReal().ghPrMaintainerCanModify
+                ghPrMaintainerCanModify: spReal().ghPrMaintainerCanModify,
+                ghPrAuthor: spReal().ghPrAuthor
             },
             '../../common/smAsync.js': smAsyncMod,
             '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {})

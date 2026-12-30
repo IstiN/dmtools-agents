@@ -263,3 +263,106 @@ suite('machineAuthor — gh-1221 release-bump carrier fields', function () {
             'owner-authored NON-bump stays non-machine');
     });
 });
+
+// ── gh-1636: the same-repo autopilot enrollment — machine-managed recognition.
+// An enrolled PR (autopilot label + a machineAuthor assignee, both fields
+// already on the PR-list payload — zero extra probes) flows through the
+// prMachineAuthor rules; a missing assignees payload fails CLOSED.
+
+suite('machineAuthor — isAutopilotManaged (gh-1636)', function () {
+
+    var mod = loadModule('js/common/machineAuthor.js', makeRequire({}), {});
+
+    test('label + machine assignee = managed (both spellings of the assignee entry)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] }, 'ai-teammate'), true);
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: ['ai-teammate'] }, 'ai-teammate'), true,
+            'plain-string assignees parse too');
+    });
+
+    // gh-1636 rework (BLOCKING): a FORK head can never read as
+    // autopilot-managed — the recognition must not resurrect an
+    // enrollment the enroll decision refused at the core.
+    test('a CROSS-REPO headRepo disqualifies the recognition (owner+repo spelled)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'attacker/widget-fork' }, 'ai-teammate', 'acme', 'widget'), false,
+            'the label+assignee pair on a fork head is not machine-managed');
+        assert.equal(mod.isMachineAuthored(
+            { author: 'human', labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'attacker/widget-fork' }, 'ai-teammate', 'acme', 'widget'), false,
+            'isMachineAuthored passes the repo through to the autopilot clause');
+    });
+
+    test('a SAME-REPO headRepo keeps the recognition (case-insensitive)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'ACME/Widget' }, 'ai-teammate', 'acme', 'widget'), true);
+    });
+
+    test('a MALFORMED headRepo string disqualifies (unattributable head proves nothing)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }],
+              headRepo: 'justname' }, 'ai-teammate', 'acme', 'widget'), false);
+    });
+
+    test('a MISSING headRepo keeps the legacy recognition (payloads without the field)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] },
+            'ai-teammate', 'acme', 'widget'), true);
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] }, 'ai-teammate'), true,
+            'legacy two-arg spelling unchanged');
+    });
+
+    test('the label alone is NOT enough — a machine assignee is required', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'somehuman' }] }, 'ai-teammate'), false);
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'] }, 'ai-teammate'), false,
+            'no assignees payload at all fails CLOSED (payload proves nothing)');
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [] }, 'ai-teammate'), false);
+    });
+
+    test('a machine assignee without the label is NOT managed', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: [], assignees: [{ login: 'ai-teammate' }] }, 'ai-teammate'), false);
+    });
+
+    test('unconfigured machineAuthor → never managed (fail closed)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] }, null), false);
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] }, ''), false);
+    });
+
+    test('[bot]-suffixed App assignees normalize (gh-1025 parity)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: ['autopilot'], assignees: [{ login: 'ai-teammate[bot]' }] },
+            'ai-teammate'), true);
+    });
+
+    test('the nested pr payload shape is honored (issue-carrier items)', function () {
+        assert.equal(mod.isAutopilotManaged(
+            { labels: [], pr: { labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] } },
+            'ai-teammate'), true);
+    });
+
+    test('isMachineAuthored recognizes an enrolled PR as machine-managed', function () {
+        var enrolled = { author: 'IstiN', branch: 'feature/wip', title: 'wip',
+                         labels: ['autopilot'], assignees: [{ login: 'ai-teammate' }] };
+        assert.equal(mod.isMachineAuthored(enrolled, 'ai-teammate', 'IstiN'), true,
+            'the enrollment flips the prMachineAuthor gates');
+        assert.equal(mod.isMachineAuthored(
+            { author: 'IstiN', branch: 'feature/wip', labels: ['autopilot'],
+              assignees: [{ login: 'human' }] }, 'ai-teammate', 'IstiN'), false,
+            'label without a machine assignee stays non-machine');
+        // R5: the release-bump carve-out and the machine-author path keep working.
+        assert.equal(mod.isMachineAuthored(
+            { author: 'o', branch: 'chore/release-v1', title: '' }, 'ai-teammate', 'o'), true);
+        assert.equal(mod.isMachineAuthored(
+            { author: 'ai-teammate', branch: 'ai/gh-1' }, 'ai-teammate', 'o'), true);
+    });
+});

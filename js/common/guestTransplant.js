@@ -22,38 +22,39 @@
  *     dispatch plan orders every gate job ahead of every secret job.
  *   - Only a HUMAN actor's label arms a transplant (AC5): the labeled
  *     event must exist and its actor must not match the machine-login
- *     allowlist; missing proof refuses (fail closed — the label is the
+ *     allowlist and — gh-1636 — must be ON the resolved trustedActors
+ *     whitelist; anything else refuses (fail closed — the label is the
  *     voucher for executing foreign code in our CI).
  *   - One live transplant per source (snapshot semantics): the arm
  *     marker records the head SHA at arm time; a force-push between arm
  *     and tick transplants the RECORDED sha (E1, no TOCTOU); an orphan
  *     branch from a dead tick is completed from the marker or GC'd (E5 —
  *     the sweep's completion re-entry bypasses the actor/cross-repo
- *     refusals via input.completionRentry: the marker already vetted the
- *     arm); a tick that died between open_pr and close_pr RESUMES the
- *     interrupted tail (carry, comment, close) on the existing machine PR.
+ *     refusals via input.completionRentry); a tick that died between
+ *     open_pr and close_pr RESUMES the interrupted tail on the machine PR.
  *
  * Orchestrated by the `transplant_guest_pr` localAction (smAgent.js);
  * the sequence here is the whole decision — the wiring only executes
  * steps and turns a merges-API 409 into `parkSteps('conflict', …)`.
  *
- * Configuration (inert by default, REG-guest113 — the rule fires only
- * where the project configures it): `.dmtools/config.js`
- * `smGuestTransplant: { label: 'po_accept', parkedLabel: 'blocked',
- * branchPrefix: 'ai/guest-', baseBranch: 'main', carryLabels: [...],
- * titleMaxLen: 80, gate: { gateJobs: [...], secretJobs: [...] } }`.
+ * Configuration (inert by default, REG-guest113): `.dmtools/config.js`
+ * `smGuestTransplant: { label: 'po_accept', labels: [...aliases],
+ * parkedLabel: 'blocked', branchPrefix: 'ai/guest-', baseBranch: 'main',
+ * carryLabels: [...], titleMaxLen: 80,
+ * gate: { gateJobs: [...], secretJobs: [...] } }`.
  *
  * GraalJS constraints: var declarations, plain functions, JSON-safe
- * data. One hoisted require (./machineAuthor.js — a pure leaf), never
- * lazy (gh-823 pack-require rule).
+ * data. Hoisted requires (./machineAuthor.js, ./trustedActors.js — pure
+ * leaves), never lazy (gh-823 pack-require rule).
  */
 
 'use strict';
 
 var machineAuthorModule = require('./machineAuthor.js');
+var trustedActorsModule = require('./trustedActors.js');
 
-// ── Shipped defaults (owner open question 1: the label ships as
-// `po_accept`; the knob renames it per project without code changes). ──
+// ── Shipped defaults (the label ships as `po_accept`; the knob renames
+// it per project without code changes) ──
 var DEFAULTS = {
     label: 'po_accept',
     parkedLabel: 'blocked',
@@ -111,6 +112,10 @@ function resolveGuestTransplantConfig(jobParams, projectConfig) {
     if (section.enabled === false) return null;
     return {
         label: strOr(section.label, DEFAULTS.label),
+        // gh-1636: trigger-label ALIASES — autopilot feeds the same
+        // engine; `labels` extends (or renames) the trigger set while
+        // `label` stays the primary/default.
+        labels: strArrayOr(section.labels, [strOr(section.label, DEFAULTS.label)]),
         parkedLabel: strOr(section.parkedLabel, DEFAULTS.parkedLabel),
         branchPrefix: strOr(section.branchPrefix, DEFAULTS.branchPrefix),
         baseBranch: strOr(section.baseBranch, DEFAULTS.baseBranch),
@@ -126,8 +131,7 @@ function resolveGuestTransplantConfig(jobParams, projectConfig) {
 
 // Cross-repo head test: the head repository full name ('owner/repo') must
 // exist and differ from the base. null (deleted fork / missing payload)
-// and malformed specs read SAME-REPO (fail closed — a guest we cannot
-// attribute is never transplanted).
+// and malformed specs read SAME-REPO (fail closed).
 function isCrossRepoHead(headFull, owner, repo) {
     if (typeof headFull !== 'string' || headFull.indexOf('/') === -1) return false;
     var parts = headFull.split('/');
@@ -258,10 +262,10 @@ function _markerObject(body) {
 
 // Newest TRUSTED marker across a comment feed (chronological — last
 // wins). trustedLogins is the machineAuthor allowlist (the gh-828
-// doctrine, threads 13/17): the marker format is public and the marker
-// lives on the GUEST's own PR, so a payload field can never prove
-// authorship — the COMMENT AUTHOR does. No allowlist, an empty one, or
-// a comment with no readable author → that marker is not trusted;
+// doctrine): the marker format is public and lives on the GUEST's own
+// PR, so a payload field can never prove authorship — the COMMENT
+// AUTHOR does. No allowlist, an empty one, or a comment with no
+// readable author → that marker is not trusted;
 // a feed with no trusted marker reads as NO marker (fail closed — the
 // fresh path re-arms from the human label event instead).
 function parseTransplantMarker(comments, trustedLogins) {
@@ -322,16 +326,14 @@ function _authorAllowed(item, allow) {
     return false;
 }
 
-// E1 — the transplant sha: the sha RECORDED AT ARM TIME wins over the
-// current head (a force-push between arm and tick never re-arms the
- // transplant); `drifted` only informs the audit. No sha at all → null.
+// E1 — the sha RECORDED AT ARM TIME wins over the current head (a
+// force-push between arm and tick never re-arms); `drifted` informs
+// the audit. No sha at all → null.
 function resolveTransplantSha(marker, currentHeadSha) {
     var recorded = marker && marker.head;
     if (recorded && SHA_RE.test(String(recorded))) {
-        return {
-            sha: String(recorded),
-            drifted: !!(currentHeadSha && currentHeadSha !== recorded)
-        };
+        return { sha: String(recorded),
+                 drifted: !!(currentHeadSha && currentHeadSha !== recorded) };
     }
     if (currentHeadSha && SHA_RE.test(String(currentHeadSha))) {
         return { sha: String(currentHeadSha), drifted: false };
@@ -403,19 +405,22 @@ function carryDecision(sourceDiff, transplantDiff, cfg, sourceLabels) {
 
 // ── Arm-actor classification (AC5 instruction hierarchy) ─────────────────
 
-// 'human' | 'machine' | 'unverified'. No labeled event, no actor login,
-// NO CONFIGURED ALLOWLIST → 'unverified' — the caller refuses (fail
-// closed: a machine actor, a proof-less arm, or a deployment that
-// cannot verify actor classes never authorizes executing foreign code;
-// this is the one gate whose degraded direction must be "no action",
-// matching the module header's missing-proof-refuses invariant).
-function classifyArmActor(armEvent, machineLogins) {
+// 'human' | 'machine' | 'untrusted' | 'unverified'. No labeled event, no
+// actor login, NO CONFIGURED ALLOWLIST → 'unverified' — the caller
+// refuses (fail closed: this is the one gate whose degraded direction
+// must be "no action", matching the module header's invariant).
+// gh-1636: with a trustedActors list passed, a non-machine login must
+// ALSO be ON the whitelist — an unlisted human is 'untrusted' (refused);
+// the legacy two-arg call keeps the old any-human-passes semantics.
+function classifyArmActor(armEvent, machineLogins, trustedActors) {
     var login = armEvent && armEvent.login;
     if (!login) return 'unverified';
     var logins = machineAuthorModule.machineAuthorLogins(
         Array.isArray(machineLogins) ? machineLogins.join(',') : machineLogins);
     if (!logins.length) return 'unverified';
-    return machineAuthorModule.loginMatchesList(login, logins) ? 'machine' : 'human';
+    if (machineAuthorModule.loginMatchesList(login, logins)) return 'machine';
+    if (!Array.isArray(trustedActors)) return 'human';
+    return trustedActorsModule.isTrustedActor(login, trustedActors) ? 'human' : 'untrusted';
 }
 
 // ── Comments ─────────────────────────────────────────────────────────────
@@ -431,8 +436,7 @@ function buildTransplantComment(fields) {
 }
 
 // AC4 park: a DISTINCT reason per fallback path, and the `parked-head: `
-// line the existing #633 head-change reset probe reads. No sha (no-ref
-// park) omits the line — the park then clears via the legacy probes.
+// line the #633 head-change reset probe reads (a no-ref park omits it).
 function parkComment(reason, detail, headSha) {
     var lines = ['⚠️ Guest transplant parked — ' + String(reason) + '.'];
     if (detail) lines.push(String(detail));
@@ -567,7 +571,6 @@ function toIdSet(list) {
 
 // AC3 structural check: every manifest job must EXIST in the graph, and
 // every secret-consuming job must transitively `needs` a gate job.
-// The workflow graph keyed by job id (the wiring check's lookup shape).
 function _jobsByIdOf(jobs) {
     var jobsById = {};
     jobs.forEach(function (j) {
@@ -608,10 +611,8 @@ function validateGateWiring(jobs, gate) {
 }
 
 // Deterministic topological serialization with the gate-first invariant:
-// every gate job precedes every secret job regardless of graph shape
-// (the wiring check above already proved each secret job reachable from
-// a gate job). Ties keep the manifest/input order — the plan string is
-// byte-stable for the UT byte-scan.
+// every gate job precedes every secret job regardless of graph shape.
+// Ties keep the manifest/input order — the plan string is byte-stable.
 function gateOrderedIds(jobs, gate) {
     var jobsById = {};
     jobs.forEach(function (j) {
@@ -762,34 +763,36 @@ function transplantBodySteps(ctx, sha) {
 // maps to exactly one focused helper (the CRAP gate caps per-function
 // complexity — a 27-branch core violates it even at full coverage).
 
-// AC5 — a source closed by hand before the tick, or the configured label
-// missing entirely: both skip (the rule query should have filtered them).
+// AC5 — a source closed by hand before the tick, or NO trigger label
+// (the primary OR any gh-1636 alias) present: both skip (the rule query
+// should have filtered them).
 function _transplantSkipDecision(source, cfg, audit) {
     var labels = source.labels || [];
+    var trigger = (cfg.labels && cfg.labels.length) ? cfg.labels : [cfg.label];
     if (source.state && source.state !== 'OPEN') {
         return { decision: 'skip', reason: 'source-closed', steps: [],
                  audit: audit + 'skipped — source is ' + source.state };
     }
-    if (labels.indexOf(cfg.label) === -1) {
-        return { decision: 'skip', reason: 'not-armed', steps: [],
-                 audit: audit + 'skipped — no ' + cfg.label + ' label' };
+    for (var i = 0; i < trigger.length; i++) {
+        if (labels.indexOf(trigger[i]) !== -1) return null;
     }
-    return null;
+    return { decision: 'skip', reason: 'not-armed', steps: [],
+             audit: audit + 'skipped — no ' + cfg.label + ' label' };
 }
 
-// AC5 — only a HUMAN actor's label arms a transplant (missing proof, or
-// an unconfigurable actor class, refuses — fail closed); E3 —
-// cross-repo heads only. The E5 COMPLETION RE-ENTRY (input.completionRentry,
-// the GC sweep finishing an armed-marker orphan through a synthetic
-// headless ticket) bypasses both checks: the arm actor was already vetted
-// when the `armed` marker was written, and a null headRepo is exactly the
-// state the completion exists to recover from (before the bypass the
-// re-entry always died here as skip/same-repo — a permanent zombie).
+// AC5 — only a HUMAN actor's label arms a transplant (missing proof, an
+// unconfigurable actor class, or — gh-1636 — a login OFF the passed
+// trustedActors whitelist refuses, fail closed); E3 — cross-repo heads
+// only. The E5 COMPLETION RE-ENTRY (input.completionRentry) bypasses
+// both checks: the arm actor was already vetted when the `armed` marker
+// was written, and a null headRepo is exactly the state it recovers.
 function _transplantRefuseDecision(input, source, base, audit) {
     if (input.completionRentry) return null;
-    var actor = classifyArmActor(input.armEvent, input.machineLogins);
+    var actor = classifyArmActor(input.armEvent, input.machineLogins, input.trustedActors);
     if (actor !== 'human') {
-        return { decision: 'refuse', reason: actor === 'machine' ? 'machine-actor' : 'actor-unverified',
+        return { decision: 'refuse',
+                 reason: actor === 'machine' ? 'machine-actor'
+                     : (actor === 'untrusted' ? 'untrusted-actor' : 'actor-unverified'),
                  steps: [], audit: audit + 'REFUSED — arm actor is ' + actor + ' (audit only, no action)' };
     }
     if (!isCrossRepoHead(source.headRepo, base.owner, base.repo)) {
@@ -803,8 +806,7 @@ function _transplantRefuseDecision(input, source, base, audit) {
 // source close → the TERMINAL transplanted marker. The fresh path runs
 // it after merge + open_pr; a RESUME (a tick that died between open_pr
 // and close_pr) runs it alone against the EXISTING machine PR instead
-// of noop-ing on it forever — and leaves the same terminal marker
-// behind (threads 12/16: the residue must never read armed again).
+// of noop-ing on it forever — the residue must never read armed again.
 function _resumeTailSteps(sourcePrNumber, branch, head) {
     return [
         step('carry_decision', { branch: branch }),
@@ -814,7 +816,7 @@ function _resumeTailSteps(sourcePrNumber, branch, head) {
     ];
 }
 
-// AC5 snapshot semantics for an EXISTING transplant: a 'transplanted'
+// The existing-transplant snapshot states (noop/resume): a 'transplanted'
 // marker is terminal (noop); an OPEN machine PR beside an 'armed' marker
 // is a tick that died between open_pr and close_pr — RESUME the
 // interrupted tail with the existing PR number (the wiring seeds the
@@ -891,9 +893,8 @@ function _parkResetDecision(input, cfg, source, marker, base, audit) {
 }
 
 // E5 — an orphan branch from a dead tick completes from the marker
-// (merge re-issued: an already-merged API merge is a harmless no-content
-// answer) instead of crashing the key idempotency; a marker-less orphan
-// is unrecoverable and GCs.
+// (merge re-issued: an already-merged API merge answers no-content)
+// instead of crashing the key idempotency; a marker-less orphan GCs.
 function _orphanDecision(input, cfg, source, base, marker, shaInfo, branch, audit) {
     if (!input.branchExists || input.openTransplantPr) return null;
     if (!marker) {
@@ -971,11 +972,10 @@ function transplantSequence(input) {
 // ── Branch GC sweep (AC7) + the pure halves of the sweep wiring ──────────
 
 // The find-PRs-by-head list decides a branch's GC state: an OPEN PR on
-// the head (ANY of them — a stale closed machine PR may share the branch
-// with a live open one) keeps the branch alive; only when every PR on
+// the head (ANY of them) keeps the branch alive; only when every PR on
 // the head is closed does the newest-first list's first entry hand the
-// branch to the GC. No usable entry (empty list, no states) reads null —
-// the caller probes the orphan marker (fail closed).
+// branch to the GC. No usable entry reads null — the caller probes the
+// orphan marker (fail closed).
 function prStateFromFindList(list) {
     if (!Array.isArray(list)) return null;
     var first = null;
@@ -997,7 +997,7 @@ function gcActionableCap(maxGcBranches) {
 // The sweep's over-scan bound (the gh-1027 shape: cap + 15): how many
 // branch entries one tick may PROBE while collecting the actionable
 // window — a long OPEN-transplant prefix cannot starve the closed-PR
-// branches behind it, and the probes stay bounded.
+// branches behind it.
 var GC_OVERSCAN = 15;
 
 function gcScanBudget(maxGcBranches) {

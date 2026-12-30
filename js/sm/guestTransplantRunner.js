@@ -4,9 +4,14 @@
 'use strict';
 
 var guestTransplantModule = require('../common/guestTransplant.js');
-function cliText(res) {
-  return String(res && (res.output || res.stdout) || res || '');
-}
+var trustedActorsModule = require('../common/trustedActors.js');
+// gh-1636 rework: the ONE shared probe-text shims (cliText /
+// parseCommentsArray / firstMachineLogin) — the transport spellings the
+// sibling sm runners share, never a second implementation here.
+var probeTextModule = require('./probeText.js');
+var cliText = probeTextModule.cliText;
+var parseCommentsArray = probeTextModule.parseCommentsArray;
+var firstMachineLogin = probeTextModule.firstMachineLogin;
 function guestExec(deps, repoInfo, command) {
   return {
     out: cliText(deps.exec({
@@ -24,16 +29,6 @@ function guestBranchExists(deps, repoInfo, branch) {
     return false;
   }
 }
-function parseCommentsArray(raw) {
-  if (!raw) {
-    return [];
-  }
-  var parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
-  if (Array.isArray(parsed)) {
-    return parsed;
-  }
-  return parsed.comments || parsed.items || [];
-}
 function guestMarker(deps, repoInfo, prNumber, machineLogins) {
   try {
     var list = parseCommentsArray(deps.getPrComments(repoInfo, prNumber));
@@ -43,12 +38,21 @@ function guestMarker(deps, repoInfo, prNumber, machineLogins) {
     return null;
   }
 }
-function guestArmEvent(deps, repoInfo, prNumber, label) {
+// The arm-event probe. gh-1636: `labels` may carry the trigger ALIASES
+// (po_accept + autopilot) — a single label keeps the legacy single-label
+// parse byte-for-byte; a multi-label probe replays the labeled/unlabeled
+// timeline (the newest arm across ALL aliases wins, an unlabeled-last
+// sequence reads not armed).
+function guestArmEvent(deps, repoInfo, prNumber, labels) {
   try {
     var res = deps.exec({
       command: guestTransplantModule.buildListLabelEventsCommand(repoInfo.owner, repoInfo.repo, prNumber)
     });
-    return guestTransplantModule.parseLabelEvents(cliText(res), label);
+    var list = Array.isArray(labels) && labels.length ? labels : [labels];
+    if (list.length === 1) {
+      return guestTransplantModule.parseLabelEvents(cliText(res), list[0]);
+    }
+    return trustedActorsModule.latestLabelArmEvent(cliText(res), list);
   } catch (e) {
     deps.warn('  ⚠️  arm-event probe failed (fail closed): ' + (e.message || e));
     return null;
@@ -338,43 +342,56 @@ function buildTransplantSourceInput(prNumber, ticket) {
     state: ticket.pr && ticket.pr.state || 'OPEN'
   };
 }
-function firstMachineLogin(machineLogins) {
-  return Array.isArray(machineLogins) && machineLogins.length ? machineLogins[0] : null;
-}
-function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins) {
-  var prNumber = ticket.prNumber;
-  var branch = guestTransplantModule.transplantBranchName(cfg.branchPrefix, prNumber);
-  var marker = guestMarker(deps, repoInfo, prNumber, machineLogins);
-  var headSha = deps.resolveHeadSha(repoInfo, ticket);
-  var actorLogin = firstMachineLogin(machineLogins);
-  var seq = guestTransplantModule.transplantSequence({
+// The transplant decision's pure input bundle (the transport probes
+// ride in; the decision itself is unit-tested and pure).
+function transplantSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trustedActors,
+                                 marker, branch, headSha, actorLogin) {
+  return {
     cfg: cfg,
     base: {
       owner: repoInfo.owner,
       repo: repoInfo.repo,
       baseBranch: cfg.baseBranch
     },
-    source: buildTransplantSourceInput(prNumber, ticket),
+    source: buildTransplantSourceInput(ticket.prNumber, ticket),
     headSha: headSha,
-    armEvent: guestArmEvent(deps, repoInfo, prNumber, cfg.label),
+    armEvent: guestArmEvent(deps, repoInfo, ticket.prNumber, cfg.labels || cfg.label),
     machineLogins: machineLogins,
+    // gh-1636: the resolved trustedActors whitelist (absent = legacy).
+    trustedActors: Array.isArray(trustedActors) ? trustedActors : undefined,
     actorLogin: actorLogin,
     marker: marker,
     branchExists: guestBranchExists(deps, repoInfo, branch),
     openTransplantPr: guestOpenPrOnBranch(deps, repoInfo, branch),
     completionRentry: ticket.completionRentry === true
-  });
-  deps.log('  🧬 ' + seq.audit);
-  if (!seq.steps || !seq.steps.length) {
-    return false;
-  }
-  var ctx = {
+  };
+}
+
+// The step-execution context handed to guestRunSteps / the live path.
+function transplantStepContext(prNumber, ticket, seq, actorLogin) {
+  return {
     sourcePrNumber: prNumber,
     sourceLabels: ticket.labels || [],
     usedSha: null,
     newPrNumber: seq.resumePrNumber || null,
     actorLogin: actorLogin
   };
+}
+
+function transplantGuestPrAction(deps, repoInfo, ticket, cfg, machineLogins, trustedActors) {
+  var prNumber = ticket.prNumber;
+  var branch = guestTransplantModule.transplantBranchName(cfg.branchPrefix, prNumber);
+  var marker = guestMarker(deps, repoInfo, prNumber, machineLogins);
+  var headSha = deps.resolveHeadSha(repoInfo, ticket);
+  var actorLogin = firstMachineLogin(machineLogins);
+  var seq = guestTransplantModule.transplantSequence(
+      transplantSequenceInput(deps, repoInfo, ticket, cfg, machineLogins, trustedActors,
+                              marker, branch, headSha, actorLogin));
+  deps.log('  🧬 ' + seq.audit);
+  if (!seq.steps || !seq.steps.length) {
+    return false;
+  }
+  var ctx = transplantStepContext(prNumber, ticket, seq, actorLogin);
   if (deps.dry === true) {
     guestRunSteps(deps, repoInfo, cfg, seq.steps, ctx, true);
     return true;

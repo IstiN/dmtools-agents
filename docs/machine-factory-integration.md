@@ -482,6 +482,146 @@ the TC triage legs** (`postStoryTestAutomationResults` /
 empty allowlist logs a startup warning once per triage run — configure
 the knob to silence it.
 
+## 5b. Human-to-Factory Handoff: `autopilot`, `po_accept`, and `TRUSTED_ACTORS` Security (gh-1636)
+
+Everything the factory does on a HUMAN's say-so — assigning `ai-teammate`,
+arming `autopilot` on a PR, accepting an external fork PR (`po_accept`),
+manually arming `ai_validating` / `agent:rework` — is gated by ONE actor
+whitelist. An actor off the list is IGNORED (fail closed): no assignment,
+no transplant, no CI, no rework, no merge.
+
+### How the factory routes a PR
+
+```mermaid
+flowchart TD
+    PR[Open PR #N] --> Q{Author / label routing}
+    Q -->|"machine-authored<br/>(machineAuthor login, release bump,<br/>or enrolled autopilot PR)"| NATIVE["Native machine loop<br/>pr_review → pr_rework → ai_validating → merge<br/>(PR keeps its number/branch/history)"]
+    Q -->|"same-repo human/bot PR<br/>+ autopilot label"| GATE1{Arm actor ∈<br/>TRUSTED_ACTORS?}
+    GATE1 -->|no| REFUSE1["REFUSED (audit only)<br/>an existing enrollment is DISENROLLED<br/>label off + notice"]
+    GATE1 -->|yes| ENROLL["enroll_autopilot_pr:<br/>machine marker comment<br/>&lt;!-- dmtools-autopilot: … --&gt;<br/>+ machine login added to PR assignees"]
+    ENROLL --> NATIVE
+    Q -->|"cross-repo fork PR<br/>+ po_accept or autopilot"| GATE2{Arm actor ∈<br/>TRUSTED_ACTORS ∪ machineAuthor?}
+    GATE2 -->|no| REFUSE2["REFUSED (audit only, reason:<br/>machine-actor / actor-unverified /<br/>untrusted-actor)"]
+    GATE2 -->|yes| GT["guestTransplant: snapshot head SHA<br/>→ branch ai/guest-&lt;N&gt; (base-repo merges API)<br/>→ Security Gate → machine PR → source closes<br/>with bidirectional SHA links"]
+    GT --> NATIVE
+    Q -->|"unlabeled external PR<br/>(no autopilot / po_accept)"| STANDBY["Review-once / standby only:<br/>no auto-rework, no secret-consuming legs,<br/>nothing merges"]
+```
+
+### Configuration reference — the trusted-actor whitelist
+
+One module (`js/common/trustedActors.js`), one precedence chain. The knob
+accepts BOTH spellings everywhere — a comma-separated string and a JSON
+array:
+
+| Source (highest wins) | Example | Notes |
+|---|---|---|
+| env `DMTOOLS_TRUSTED_ACTORS` | `"IstiN, alice"` or `'["IstiN","alice"]'` | set from repo/org var `FACTORY_TRUSTED_ACTORS` by the factory runner leg |
+| env `FACTORY_TRUSTED_ACTORS` | `"IstiN,teammate"` | the GitHub repo/org var spelling |
+| `jobParams.trustedActors` | `"dave"` | factory-sm input override |
+| `.dmtools/config.js` `trustedActors` | `['erin','frank']` or `'erin'` | per-repo knob |
+| *(default when unset)* | `[repoOwner]` | ONLY the repository owner is trusted |
+
+**Fail-closed semantics (never fail open):**
+
+- a value starting with `[`/`{` that fails `JSON.parse`, parses to a
+  non-array, or yields no usable entries → the factory trusts NOBODY
+  (`[]`) and logs a loud error naming the knob;
+- a SET-but-empty parse result is a hard `[]` — it never silently
+  degrades to the owner default;
+- logins normalize: trimmed, leading `@` stripped, case-insensitive;
+  a `machineAuthor` login listed under `trustedActors` NEVER counts as a
+  human voucher (machine actions ride `machineAuthor`, human arming rides
+  `trustedActors`).
+
+Per-repo project knobs (`.dmtools/config.js`):
+
+```js
+module.exports = {
+  trustedActors: ['IstiN', 'teammate'],        // the whitelist (or env, above)
+  smGuestTransplant: {                          // po_accept + autopilot (fork PRs)
+    enabled: true,                              // absent/false = lane off
+    label: 'po_accept',                         // primary trigger label
+    labels: ['po_accept', 'autopilot'],         // trigger ALIASES (autopilot reuses the engine)
+    parkedLabel: 'blocked',
+    branchPrefix: 'ai/guest-',
+    baseBranch: 'main',
+    carryLabels: ['ai_pr_reviewed', 'pr_approved'],
+    gate: { gateJobs: ['security-gate'], secretJobs: ['validate'] }
+  },
+  smAutopilot: {                                // same-repo in-place takeover
+    enabled: true,                              // absent/false = lane off
+    label: 'autopilot'
+  }
+};
+```
+
+**The same-repo wall (fork exclusion is enforced three deep):** the
+`autopilot-enroll` query carries `sameRepo: true` (a head the PR payload
+cannot attribute FAILS CLOSED — the lane never touches a head it cannot
+attribute), the enroll decision core re-checks `base` vs the PR's
+`headRepo` (a foreign or unattributable head SKIPS — audit only, never a
+refusal, so a fork labeled `autopilot` stays in the `po_accept` lane with
+its Security Gate), and `isAutopilotManaged` ignores fork heads entirely
+(label + machine assignee on a fork head reads NOT machine-managed). A
+fork head can therefore never enter the native machine loop — its path to
+secrets always goes through the guest-transplant `gate.gateJobs` first.
+
+The workflow-side gate reads repo/org **variables** (not secrets): set
+`FACTORY_TRUSTED_ACTORS = "IstiN,teammate"` (JSON `'["IstiN","teammate"]'`
+works too) on the target repo; optionally `FACTORY_MACHINE_AUTHOR` to
+mirror the `machineAuthor` allowlist (defaults to the `ai-teammate`
+handle). On the `issues: assigned` event path the `github.actor` (who
+PERFORMED the assignment) must be in `TRUSTED_ACTORS ∪ machineAuthor`,
+otherwise the workflow logs `::notice::untrusted actor — ignored` and
+skips before any secret is exposed (`js/common/trustedActors.js`
+`decideTrustedActorGate` — the pure, unit-tested decision; the stub's
+dedup probe and the template's guard job are transport only, and the
+template's bash gate re-checks a JSON-headed knob with `JSON.parse` —
+a malformed knob trusts NOBODY (fail closed, machine identities
+included), exactly like the module).
+
+### Operator playbook — hand off your own WIP PR (`autopilot`, same-repo)
+
+1. Push your branch and open a (draft) PR as usual — same repository.
+2. When you want the machine to take over, add the **`autopilot`** label.
+3. On the next SM tick, IF you are on the whitelist: a
+   `<!-- dmtools-autopilot: {"state":"active",...} -->` marker comment is
+   stamped and the machine login is assigned to the PR. From there the PR
+   is an ordinary machine PR — review verdicts, rework pushes,
+   validation, merge — on your PR's own number, branch and history.
+4. Want the wheel back? **Remove the `autopilot` label.** Recognition
+   keys on the label, so machine rework/merge actions stop on the next
+   tick. (Adding `blocked` freezes any PR against the machine too.)
+
+### Operator playbook — accept an external contributor's fork PR (`po_accept` / `autopilot`)
+
+1. Review the fork PR yourself; it stays read-only for the machine until
+   you decide.
+2. Add the **`po_accept`** label (or `autopilot` — same engine). You must
+   be on the whitelist; the labeled timeline event is the voucher.
+3. The SM snapshots the exact head SHA at arm time, cuts `ai/guest-<N>`
+   in the base repo through the merges API, runs the Security Gate
+   (secret-free jobs green before any secret-consuming job), opens the
+   machine PR `[guest #N] …`, and closes the fork PR with links in both
+   directions. If the transplanted diff is byte-identical to the reviewed
+   diff, existing review verdicts carry; anything else runs a fresh
+   pipeline.
+4. A merge conflict parks the source (`blocked` + a distinct-reason
+   comment); a force-push after arming transplants the RECORDED sha
+   (no TOCTOU) and re-arms on the new head.
+
+### Operator playbook — pause / reclaim a PR
+
+- **Reclaim a same-repo autopilot PR:** remove the `autopilot` label
+  (immediate — recognition keys on the label). The marker comment stays
+  as provenance.
+- **Pause ANY machine-managed PR:** add **`blocked`** (or `agent:skip`)
+  — the machine legs defer to it, and a guest transplant never completes
+  on a `blocked` source.
+- **Re-arm after a pause:** remove the hold label; the loop resumes from
+  the PR's current state. A guest-transplant park with an unchanged head
+  stays parked; a human push re-arms it automatically.
+
 ## 6. The legs (runners)
 
 | Runner | Model | What it does |
