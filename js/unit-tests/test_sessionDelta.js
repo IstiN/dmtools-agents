@@ -565,6 +565,8 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
                 '# 1. Fresh session (no .jsonl in FA_SESSION_ROOT yet): sends full prompt',
                 'run_fa >/dev/null',
                 'grep -q "Static 50KB prompt body" "$FA_CAPTURED_PROMPT_FILE"',
+                'grep -q "Fa Harness Runtime Rules" "$FA_CAPTURED_PROMPT_FILE"',
+                'grep -q "END YOUR TURN IMMEDIATELY" "$FA_CAPTURED_PROMPT_FILE"',
                 '[ -f "$TMP/sess/.session-input-manifest.json" ]',
                 '# 2. Now simulate persisted session file (.jsonl) in FA_SESSION_ROOT -> resumed session!',
                 'printf "{\\"id\\":1}\\n" > "$TMP/sess/fa-test-sess.jsonl"',
@@ -572,6 +574,7 @@ suite('sessionDelta — UT-4 & IT-1: composite resume prompt & bash provider int
                 'run_fa >/dev/null',
                 'grep -q "New reviewer comment body XYZ-987" "$FA_CAPTURED_PROMPT_FILE"',
                 'grep -q "$TMP/full_prompt.txt" "$FA_CAPTURED_PROMPT_FILE"',
+                'grep -q "Fa Harness Runtime Rules" "$FA_CAPTURED_PROMPT_FILE"',
                 'grep -q "\\"headSha\\":\\"after-leg2\\"" "$TMP/sess/.session-input-manifest.json"',
                 'echo "FA_RESUME_IT_OK"\''
             ].join('\n')
