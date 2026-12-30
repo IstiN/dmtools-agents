@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "recordedAt": "2026-12-30T19:03:38.484Z",
+  "ticketKey": "pr-1637",
+  "headSha": "ade0e9ec444345307e56f876d34670ae8bf73f7a",
+  "baseBranch": "main",
+  "reviewDecision": "NONE",
+  "labels": [],
+  "files": {
+    "branch_changes_since_last_leg.md": {
+      "hash": "fnv1a64:ae6bfdf400eda836",
+      "size": 1598
+    },
+    "ci_classification.json": {
+      "hash": "fnv1a64:f757e536bf253108",
+      "size": 83
+    },
+    "ci_failures.md": {
+      "hash": "fnv1a64:5a3efdaabd3883a3",
+      "size": 60337
+    },
+    "ci_failures_full.log": {
+      "hash": "fnv1a64:b0d6675c9a593e5c",
+      "size": 5164078
+    },
+    "ci_violations.json": {
+      "hash": "fnv1a64:9a4e4ee4708f332b",
+      "size": 2276
+    },
+    "pr_diff.txt": {
+      "hash": "fnv1a64:219cb2cd35117bcb",
+      "size": 12304
+    },
+    "pr_discussions.md": {
+      "hash": "fnv1a64:e25f9c3ca3518b27",
+      "size": 22732
+    },
+    "pr_discussions_raw.json": {
+      "hash": "fnv1a64:1f675250be69215f",
+      "size": 113
+    },
+    "pr_info.md": {
+      "hash": "fnv1a64:b6d3535dd1889cbf",
+      "size": 6646
+    },
+    "request.md": {
+      "hash": "fnv1a64:bed6911a08570c21",
+      "size": 6300
+    },
+    "review_policy.md": {
+      "hash": "fnv1a64:349512ac1497ce62",
+      "size": 1907
+    },
+    "review_state.md": {
+      "hash": "fnv1a64:76316941f83c6868",
+      "size": 508
+    },
+    "rework_base_head.txt": {
+      "hash": "fnv1a64:cf31b9d0c9f427bd",
+      "size": 40
+    },
+    "ticket.json": {
+      "hash": "fnv1a64:da8da6f370be3962",
+      "size": 6438
+    },
+    "ticket.md": {
+      "hash": "fnv1a64:bed6911a08570c21",
+      "size": 6300
+    }
+  },
+  "comments": [
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:066c0ec9",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ **IMPORTANT: the template's bash gate fails OPEN on a malformed `TRUSTED_ACTORS` knob — it contradicts the fail-closed contract it claims to mirror**\n\n`normalize_actors` (lines 200-203) runs `tr -d '[]\"@'` over the raw knob, which silently *repairs* malformed JSON: `FACTORY_TRUSTED_ACTORS='[\"alice\",\"bob\"'` (unclosed-bracket typo) becomes trusted entries `alice`,`bob` and those actors pass the gate.\n\nThe module spelling deployed in `.github/workflows/ai-teammate.yml` parses the identical knob via `js/common/trustedActors.js` (`parseJsonActors`): a JSON-headed value that fails `JSON.parse` refuses **everything** — hard `[]`, even machine identities and the agent handle (`decideTrustedActorGate` checks `malformed` first) — and logs a loud error naming the knob. The docs (`docs/machine-factory-integration.md` §5b) promise exactly that: *\"a value starting with `[`/`{` that fails `JSON.parse` … trusts NOBODY (fail closed)\"*.\n\nSo the two deployed spellings of \"the same contract\" disagree, and the template diverges in the trust-**widening** direction: a fat-fingered knob grants actors the module would deny, letting an assignment expose legs/secrets the documented invariant forbids. Not attacker-settable (operator typo precondition), hence IMPORTANT.\n\n**Fix:** fail closed when `trusted_list` starts with `[`/`{` but fails a JSON sanity check (e.g. `node -e 'JSON.parse(process.argv[1])' \"$trusted_list\"` → exit 1 → refuse all actors), or invoke the pure module from bash (a `node js/common/trustedActors.js` CLI shim) instead of re-spelling the parser a second time."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:e5fb288d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 **NIT: `buildAddAssigneeCommand` interpolates the assignee unquoted into an exec'd shell string**\n\n```js\nreturn 'gh api repos/' + owner + '/' + repo + '/issues/' + String(prNumber) +\n    '/assignees -X POST -f \"assignees[]=' + assignee + '\"';\n```\n\n`assignee` is embedded into a double-quoted shell context consumed by `deps.exec` (sh) in `applyAddAssigneeStep` (`js/sm/autopilotRunner.js`). Today the value is deployment config (`verdictMachineLogins` / `firstMachineLogin`), not attacker input — defense-in-depth only. Quote the value or pass the API call as an argv vector so a future config spelling containing `\"`, `$(`, or `;` cannot become command execution."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:b73cf866",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 BLOCKING: cross-repo fork PRs enroll in-place into the native machine loop, bypassing the guestTransplant Security Gate (missing authorization on the fork lane, CWE-862). The autopilot-enroll rule query is {\"type\":\"pr\",\"labels\":[\"autopilot\"],\"notLabels\":[...]} with NO crossRepo scope and NO notMachine — unlike its sibling transplant rule (index 21: \"crossRepo\": true, \"notMachine\": true) — and no code enforces the documented fork exclusion: _skipGuard (js/common/autopilot.js:239-248) checks only state+label, the enroll transport (js/sm/autopilotRunner.js autopilotArmEvent/enrollAutopilotPrAction) never reads item.headRepo, and isAutopilotManaged (js/common/machineAuthor.js) keys on label+machine-assignee alone, ignoring headRepo. Input path: a trusted actor labels a cross-repo fork PR `autopilot` — which the docs and sm_github.json both define as the NORMAL alias usage for fork heads — the enroll decision sees a trusted-human labeled arm event and stamps the machine marker + machine assignee on the fork PR; the next query then reads the fork PR as machine-authored (isMachineAuthored → isAutopilotManaged), rule 21's notMachine:true permanently drops it from the guest-transplant lane, and the native machine loop (pr_review → ai_validating, which runs the deployment's own CI with secrets, on the attacker-controlled fork head → mergeBot squash onto base) drives it with NO security-gate/secretJobs gate that guestTransplant exists to provide. Reachability is deterministic, not just a race: rule 21 has limit:1, so the SECOND autopilot-labeled fork PR in the same tick is always claimed by rule 22 first, and once enrolled the fork PR never returns to the transplant lane. This directly contradicts the rule's own description (\"Cross-repo fork PRs do NOT enroll here\"). Fix: scope the rule (crossRepo exclusion / notMachine in the query) AND enforce a same-repo check (headRepo full_name === owner/repo) in autopilotEnrollSequence's skip guard and/or isAutopilotManaged, so fork heads can never enter the native loop.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:50ec1ebd",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "⚠️ severity: IMPORTANT —\n⚠️ IMPORTANT: the template's bash transport gate fails OPEN on a malformed TRUSTED_ACTORS knob, contradicting the pure module's fail-closed contract it claims to mirror (CWE-1188/unsafe default on a security gate). normalize_actors (lines 200-203) runs `tr -d '[]\\\"@'` over the raw knob, which silently REPAIRS malformed JSON: FACTORY_TRUSTED_ACTORS='[\"alice\",\"bob\"' (unclosed-bracket typo) becomes trusted entries alice,bob and those actors pass the gate. The module spelling deployed in .github/workflows/ai-teammate.yml parses the identical knob via js/common/trustedActors.js parseJsonActors, which refuses EVERYTHING (hard [] — even machine identities and the agent handle, see decideTrustedActorGate's malformed-first refuse) for the same value and logs a loud error. So the two deployed spellings of \"the same contract\" disagree, and the template diverges in the trust-WIDENING direction: a fat-fingered knob grants actors the module would deny, letting an assignment expose legs/secrets the documented invariant (\"a value starting with [ that fails JSON.parse trusts NOBODY — never fail open\") forbids. Only an operator typo triggers it, so not BLOCKING — but the fix is small: fail closed when trusted_list starts with `[`/`{` and does not pass a JSON sanity check (e.g. `node -e 'JSON.parse(process.argv[1])' \"$trusted_list\"`), or call the pure module from bash instead of re-spelling it.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:036b735d",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🪶 severity: NIT —\n🪶 NIT: buildAddAssigneeCommand interpolates `assignee` unquoted into a double-quoted shell string (`-f \"assignees[]=' + assignee + '\"`) that deps.exec runs via sh (js/sm/autopilotRunner.js applyAddAssigneeStep) — a CWE-78-shaped pattern. Today the value is deployment config (verdictMachineLogins/firstMachineLogin), not attacker input, so this is defense-in-depth only: quote the value or build the API call as an argv vector so a future config spelling containing `\"`/`$(`/`;` cannot become command execution.\n👥 Raised by security."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:c76f4b4a",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# BLOCKING — cross-repo fork enrollment bypassing the Security Gate\n\n**Fixed — three walls, defense in depth (commit `9729115e`):**\n\n1. **Query scoping** — the `autopilot-enroll` rule query now carries\n   `\"sameRepo\": true`, a NEW query guard in `js/sm/sources/githubSource.js`\n   (`_sameRepoGuardFail`, the mirror of gh-1140's `crossRepo`): a head the\n   PR payload cannot attribute **fails closed** (the lane never touches a\n   head it cannot attribute — same doctrine as the sibling guard), and a\n   foreign head fails the guard, so the rule never even sees a fork PR.\n2. **Decision-core enforcement** — `autopilotEnrollSequence`'s skip guard\n   (`js/common/autopilot.js`) now takes the `base` and re-checks\n   `source.headRepo` against `owner/repo` (case-insensitive): a foreign OR\n   unattributable head SKIPS with `reason: 'cross-repo-fork'` — a SKIP,\n   not a refusal, so the fork stays in the `po_accept` lane (no\n   disenroll: a trusted actor may have armed it for transplant). The\n   transport (`js/sm/autopilotRunner.js`) always passes\n   `base: {owner, repo}` + the ticket's `headRepo` (the PR-list payload\n   resolves `headRepo` for every PR — githubSource gh-1059 resolver).\n3. **Recognition** — `isAutopilotManaged` / `isMachineAuthored` accept an\n   optional `repo` and disqualify a fork head (label + machine assignee on\n   a fork head reads NOT machine-managed), so a refused enrollment can\n   never be resurrected by the next query even if the marker/assignee\n   somehow landed.\n\n**Tests (RED first — all failed exactly as predicted before the fix):**\n- `test_autopilot.js` — new suite `autopilot: fork exclusion — same-repo\n  enrollment only`: fork head skips with zero steps; skip-not-refusal\n  (no disenroll); same-repo + case-insensitivity still enroll; missing\n  `headRepo` with known base fails closed; no-`base` legacy shape kept\n  (back-compat).\n- `test_machineAuthor.js` — fork headRepo disqualifies\n  `isAutopilotManaged`/`isMachineAuthored`; missing headRepo keeps legacy.\n- `test_autopilotFlow.js` — new IT-1b: `matchesGuards` `sameRepo` guard\n  drops fork + unattributable items (opt-in field, unchanged without it);\n  recognition never resurrects a fork; a tick over a fork-labeled ticket\n  consumes NOTHING end-to-end.\n\n**Verification:** run_autopilot 31/31, run_machineAuthor 44/44,\nrun_autopilotFlow 13/13, run_smGithubSource 140/140, run_smAgent 895/895,\nfull suite on the final revision — see `outputs/response.md`.\n\nThe deterministic path you outlined (limit:1 on the transplant rule\nletting rule 22 claim the second fork PR; GT spanning ticks) is closed at\nwall 1: the enroll rule no longer matches fork items at query time at all."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:ecc63752",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# IMPORTANT — template bash gate fails open on a malformed knob\n\n**Fixed (commit `9729115e`):** the template's assigned-gate now parses a\nJSON-headed knob with `JSON.parse` before trusting anything. In\n`workflows/ai-teammate.yml.template`, right after the owner fallback and\nbefore `normalize_actors`:\n\n```bash\ncase \"$(printf '%s' \"$trusted_list\" | sed 's/^[[:space:]]*//')\" in\n  \\[*|\\{*)\n    if ! printf '%s' \"$trusted_list\" | node -e '...JSON.parse...array-of-strings check...' 2>/dev/null; then\n      echo \"::notice::TRUSTED_ACTORS knob is malformed JSON — trusting NOBODY (fail closed, gh-1636)\"\n      echo \"run=false\" >> \"$GITHUB_OUTPUT\"\n      exit 0\n    fi\n    ;;\nesac\n```\n\nThe semantics now MATCH the module spelling (`js/common/trustedActors.js`\n`parseJsonActors`) exactly: a JSON-headed value that fails `JSON.parse`,\nparses to a non-array, or contains non-string entries refuses **all**\nactors — machine identities and the `ai-teammate` handle included — and\nthe run never reaches a leg. The trust-widening direction you flagged is\nclosed: `tr -d '[]\"@'` can no longer repair a malformed knob into usable\nentries, because the knob never reaches the normalizer unless it parsed\nas an array of strings. CSV knobs are untouched (the check keys on the\nleading `[`/`{` only), and GitHub Actions env substitution injects the\nknob verbatim (no shell quote processing), so well-formed JSON knobs\npass.\n\n**Verification:** simulated the exact gate script over the knob matrix —\nclean CSV refuses untrusted / proceeds trusted; good JSON proceeds;\nunclosed-bracket JSON, JSON object, and `[1,2]` (non-string entries) all\nrefuse everything; unset knob degrades to `[repoOwner]`.\n`test_workflowLint.js` gained a contract test pinning the fail-closed\nbranch (RED first: failed before the fix, 77/77 after). `bash -n` on the\nextracted gate script passes."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:2a4129d1",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "# NIT — assignee interpolated unquoted into an exec'd shell string\n\n**Picked up (same file as the mandatory fixes; commit `9729115e`):**\n`buildAddAssigneeCommand` (`js/common/autopilot.js`) now builds the\n`-f` argument as ONE single-quoted shell word:\n\n```js\nfunction shellSingleQuote(value) {\n    return \"'\" + String(value).replace(/'/g, \"'\\\\''\") + \"'\";\n}\n// gh api repos/o/r/issues/N/assignees -X POST -f 'assignees[]=LOGIN'\n```\n\nAn embedded single quote uses the standard `'\\''` idiom, so a future\nconfig spelling containing `\"`, `$(`, or `;` can no longer terminate the\nword and become command execution. The byte-pinned tests in\n`test_autopilot.js` were updated to the new spelling (single-quoted arg,\nno double-quoted interpolation left) plus a hostile-value case\n(single quote + command substitution inside the value stays inert data).\n`run_autopilot` 31/31; the enroll flow end-to-end\n(`test_autopilotFlow.js`) is unchanged and green."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:839a55b2",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "🚨 severity: BLOCKING —\n🚨 **BLOCKING: Cross-repo fork PRs enroll in-place into the native machine loop — the guestTransplant Security Gate is bypassed (AC4 routing violated)**\n\nThe `autopilot-enroll` rule query is `{\"type\":\"pr\",\"labels\":[\"autopilot\"],\"notLabels\":[...]}` with **no** `crossRepo` scope and **no** `notMachine` — unlike its sibling transplant rule (`transplant_guest_pr`, which carries `\"crossRepo\": true, \"notMachine\": true`). No code enforces the fork exclusion either:\n\n- `_skipGuard` (`js/common/autopilot.js:239-248`) checks only `state` + `label` — no `headRepo` check exists anywhere in `autopilotEnrollSequence` or `js/sm/autopilotRunner.js`;\n- `isAutopilotManaged` (`js/common/machineAuthor.js`) keys on label + machine assignee alone, ignoring `item.headRepo`.\n\n**Input path (reachable, deterministic):** a trusted actor labels a cross-repo fork PR `autopilot` — the *documented alias usage* (ticket.md AC4, PR description mermaid \"P{head repo?} → fork → GT\", sm_github.json rule description \"Cross-repo fork PRs do NOT enroll here\"). The enroll decision sees a trusted-human arm event and stamps the machine marker + machine assignee **on the fork PR**. The next query then reads the fork PR as machine-authored (`isMachineAuthored` → `isAutopilotManaged`), so the transplant rule's `notMachine: true` permanently drops it from the guest-transplant lane, and the native machine loop — `pr_review` → `ai_validating` (the deployment's own CI, **with secrets, on attacker-controlled fork head code**) → `mergeBot` squash onto base — drives it with **no** security-gate/secretJobs gate that `guestTransplant` exists to provide (`js/common/guestTransplant.js:798` proves the transplant engine is cross-repo-only, so the fork PR's gate can never run late).\n\n**Deterministic, not just a race:** the transplant rule has `limit: 1` — the second autopilot-labeled fork PR in the same tick is always claimed by `autopilot-enroll` first; and the GT flow normally spans ticks (machine PR legs are CI-gated, the source closes at completion), during which the still-open labeled fork PR gets enrolled.\n\n**Fix:** scope the rule query (`crossRepo: false` semantics / `notMachine`) **and** enforce same-repo in code — a `headRepo === owner/repo` check in `_skipGuard` (the decision core) and/or `isAutopilotManaged` — so fork heads can never enter the native loop. Also add the missing test: `test_autopilotFlow.js` covers the fork→GT path (IT-2) but never asserts that the enroll rule *skips* a fork PR."
+    },
+    {
+      "id": "pr_discussions.md:dmtools-factory-bot[bot]:2026-12-30:95b97c34",
+      "kind": "comment",
+      "author": "dmtools-factory-bot[bot]",
+      "createdAt": "2026-12-30",
+      "updatedAt": "2026-12-30",
+      "location": "pr_discussions.md",
+      "resolved": false,
+      "body": "## Automated Code Review — BLOCK\n\n**Summary**: The new `autopilot-enroll` lane lets cross-repo fork PRs enroll in-place into the native machine loop, bypassing the `guestTransplant` Security Gate that AC4 routes fork code through — secrets-consuming CI and `mergeBot` squash then run on attacker-controlled fork head code. One IMPORTANT: the template's bash `TRUSTED_ACTORS` gate fails open on malformed JSON where the module spelling fails closed.\n\n**What checks out** — verified this run: the fail-closed whitelist core (`trustedActors.js`: precedence chain, hard `[]` on malformed/empty JSON, `[repoOwner]` default, machine logins never human-voucher), the workflow `assigned` gate wiring (`EVENT_NAME`/`ACTION` env present, `::notice::` before any leg), the machine-marker author authentication, and the touched test suites (trustedActors 41, autopilot 24, autopilotFlow 10, guestTransplant 103, machineAuthor 41 — all pass via `dmtools run`). GraalJS conventions (var/functions, hoisted requires) respected in all new files.\n\n**Key Issues**:\n1. 🚨 `sm_github.json:502` — fork PRs can enroll in-place, Security Gate bypassed (AC4 violation; no `crossRepo`/`notMachine` scope on the rule, no `headRepo` check in the enroll decision or `isAutopilotManaged`)\n2. ⚠️ `workflows/ai-teammate.yml.template:200` — bash gate widens trust on a malformed knob (`tr -d '[]\"@'` repairs broken JSON into usable entries; module spelling refuses everything)\n3. 🪶 `js/common/autopilot.js:175` — assignee interpolated unquoted into an exec'd shell string (defense-in-depth)\n\n**Next Steps**:\n1. Scope the `autopilot-enroll` query AND add a same-repo (`headRepo`) check in `_skipGuard`/`isAutopilotManaged`; add the missing enroll-skips-fork test\n2. Make the template gate fail closed on malformed JSON (or call the pure module from bash)\n3. Optional: quote/argv the assignee API call\n👥 Reviewer pool (first): candidates from security.\n👥 Pool census: 6 candidate(s) after cross-reviewer dedup (sources: base, security)."
+    }
+  ]
+}
