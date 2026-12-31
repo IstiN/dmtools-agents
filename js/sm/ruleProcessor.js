@@ -275,7 +275,7 @@ var LOCAL_ACTION_DISPATCH_TABLE = {
     prUpdateAndValidateActionsModule.handleValidatePrAction(c.actionDeps, c.rule, c.effectiveConfig, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys, c.skippedKeys);
   },
   unarm_validation: function (c) {
-    prVerdictAndSweepActionsModule.handleUnarmValidationAction(c.actionDeps, c.rule, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);
+    prVerdictAndSweepActionsModule.handleUnarmValidationAction(c.actionDeps, c.rule, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys, c.skippedKeys);
   },
   rerun_cancelled_checks: function (c) {
     prVerdictAndSweepActionsModule.handleRerunCancelledChecksAction(c.actionDeps, c.rule, c.effectiveRepoInfo, c.ticket, c.key, c.processedKeys);

@@ -10,32 +10,10 @@ var mergeTrainModule = require('./mergeTrain.js');
 var mutexRegistryModule = require('../common/mutexRegistry.js');
 var prTerminalStateModule = require('../common/prTerminalState.js');
 var validationLivenessModule = require('../common/validationLiveness.js');
+var unarmValidationModule = require('./unarmValidation.js');
 var validationProbesModule = require('./validationProbes.js');
 var mcpParse = validationProbesModule.mcpParse;
-function isUnarmHeadGreen(deps, rule, repoInfo, ticket) {
-  var uHead = ticket.pr && ticket.pr.headSha || ticket.headSha;
-  if (!uHead) {
-    return false;
-  }
-  var uCiWf = rule.ciWorkflow || (deps.jobParams || {}).ciWorkflow || 'quality.yml';
-  var uProbe = deps.probeDispatchedState(repoInfo, uCiWf, uHead);
-  return !!(uProbe && uProbe.green);
-}
-function handleUnarmValidationAction(deps, rule, repoInfo, ticket, key, processedKeys) {
-  try {
-    var uGreen = isUnarmHeadGreen(deps, rule, repoInfo, ticket);
-    var tr = deps.githubTracker(repoInfo);
-    tr.removeLabel(ticket.prNumber, 'ai_validating');
-    if (uGreen) {
-      tr.addLabel(ticket.prNumber, 'ai_validated');
-    }
-    deps.dropOpenPrsCache(repoInfo);
-    deps.log(uGreen ? '  🔓 ' + key + ' BEHIND strip — head validation green, ai_validated latched (verdict consumed, no re-dispatch — gh-751)' : '  🔓 ' + key + ' unarmed (validated head went stale) — refresh + re-validate follows');
-    processedKeys.push(key);
-  } catch (e) {
-    deps.error('  ❌ unarm_validation failed for ' + key + ': ' + (e.message || e));
-  }
-}
+var handleUnarmValidationAction = unarmValidationModule.handleUnarmValidationAction;
 function parseRuleRequiredContexts(rule) {
   if (Array.isArray(rule.requiredContexts)) {
     return rule.requiredContexts;
