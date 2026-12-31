@@ -191,6 +191,7 @@ var SM_EXTRACTED_FILES = [
     'mergeTrain.js',
     'mergeTrainActions.js',
     'prLifecycleActions.js',
+    'unarmValidation.js',
     'prVerdictAndSweepActions.js',
     // gh-155: the orphaned ai_reviewing carrier sweep — its own module (the
     // prVerdictAndSweepActions module-size pin), loaded BEFORE ruleProcessor
@@ -5507,7 +5508,7 @@ suite('smAgent: verdict-aware unarm_validation (gh-751 — green-verdict yo-yo)'
         assert.ok(!dispatched(sm.capturedCliCommands), 'the unarm action never dispatches CI');
     });
 
-    test('absent / in-flight / cancelled run → bare unarm (no verdict to consume)', function () {
+    test('absent / in-flight (approved vs pre-approval) / cancelled run → bare unarm or pre-approval in-flight defer', function () {
         // Absent: the dispatched run was lost — revalidate-armed owns that
         // recovery; the unarm must not fabricate a latch.
         var smNone = makeSmAgent(Object.assign(config('a', 'b'), {
@@ -5517,14 +5518,32 @@ suite('smAgent: verdict-aware unarm_validation (gh-751 — green-verdict yo-yo)'
         smNone.action({ jobParams: { owner: 'a', repo: 'b', rules: [UNARM_RULE] } });
         assert.equal(smNone.capturedPrLabelAdds.length, 0, 'no run → no latch');
 
-        // In-flight: the verdict does not exist yet.
+        // Approved + in-flight: merge window needs a fresh base, so bare-unarm stands.
         var now = new Date().toISOString();
-        var smActive = makeSmAgent(Object.assign(config('a', 'b'), {
-            github: { items: [prItem(305, { labels: ['ai_validating'], headSha: 'shaA' })] },
+        var smActiveApproved = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: { items: [prItem(305, { labels: ['pr_approved', 'ai_validating'], headSha: 'shaA' })] },
             onCliExecute: runsCli({ shaA: [{ status: 'in_progress', head_sha: 'shaA', created_at: now }] })
         }));
-        smActive.action({ jobParams: { owner: 'a', repo: 'b', rules: [UNARM_RULE] } });
-        assert.equal(smActive.capturedPrLabelAdds.length, 0, 'in-flight → no latch');
+        smActiveApproved.action({ jobParams: { owner: 'a', repo: 'b', rules: [UNARM_RULE] } });
+        assert.equal(smActiveApproved.capturedPrLabelAdds.length, 0, 'approved in-flight → no latch');
+
+        // Pre-approval (no pr_approved) + in-flight (live fa #2876 starvation fix):
+        // MUST defer (keep ai_validating, consume 0 rule slots so subsequent BEHIND PRs still unarm!).
+        var smPreApproval = makeSmAgent(Object.assign(config('a', 'b'), {
+            github: {
+                items: [
+                    prItem(2876, { labels: ['ai_validating'], headSha: 'shaLive' }),
+                    prItem(309, { labels: ['pr_approved', 'ai_validating'], headSha: 'shaDone' })
+                ]
+            },
+            onCliExecute: runsCli({
+                shaLive: [{ status: 'in_progress', head_sha: 'shaLive', created_at: now }],
+                shaDone: [concluded('failure', 'shaDone')]
+            })
+        }));
+        smPreApproval.action({ jobParams: { owner: 'a', repo: 'b', rules: [Object.assign({}, UNARM_RULE, { limit: 1 })] } });
+        assert.deepEqual(smPreApproval.capturedPrLabelRemoves.map(function (r) { return r.number; }), [309],
+            'pre-approval in-flight PR #2876 keeps ai_validating and does not consume the limit-1 slot ahead of #309');
 
         // CANCELLED is never a verdict (#682 semantics).
         var smCancelled = makeSmAgent(Object.assign(config('a', 'b'), {
@@ -5535,9 +5554,9 @@ suite('smAgent: verdict-aware unarm_validation (gh-751 — green-verdict yo-yo)'
         assert.equal(smCancelled.capturedPrLabelAdds.length, 0, 'cancelled → no latch');
 
         assert.deepEqual(smNone.capturedPrLabelRemoves.map(function (r) { return r.number; })
-            .concat(smActive.capturedPrLabelRemoves.map(function (r) { return r.number; }))
+            .concat(smActiveApproved.capturedPrLabelRemoves.map(function (r) { return r.number; }))
             .concat(smCancelled.capturedPrLabelRemoves.map(function (r) { return r.number; })).sort(),
-            [304, 305, 306], 'all three still bare-unarm — refresh + re-validate recovery stands');
+            [304, 305, 306], 'absent, approved-in-flight, and cancelled all bare-unarm');
     });
 
     test('gh-748 double-dispatch on ONE head — cancelled/red NEWEST run over an older GREEN run still latches (consumer parity)', function () {

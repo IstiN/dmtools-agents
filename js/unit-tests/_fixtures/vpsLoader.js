@@ -40,6 +40,7 @@ function buildVps() {
         '../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
         '../common/prTerminalState.js': loadModule('js/common/prTerminalState.js', makeRequire({}), {}),
         '../common/validationLiveness.js': vl,
+        './unarmValidation.js': loadModule('js/sm/unarmValidation.js', makeRequire({}), {}),
         './validationProbes.js': vp,
         './mergeTrain.js': mt
     }), {});

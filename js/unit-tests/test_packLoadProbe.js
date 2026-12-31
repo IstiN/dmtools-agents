@@ -120,6 +120,7 @@ suite('pack load probe: generated artifacts', function () {
             'js/sm/reworkAndVerdicts.js',
             'js/sm/ruleProcessor.js',
             'js/sm/tickOrchestrator.js',
+            'js/sm/unarmValidation.js',
             'js/sm/validationCheckSync.js',
             'js/sm/validationProbes.js',
             'js/sm/verdictAndFailState.js',
