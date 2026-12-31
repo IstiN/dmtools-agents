@@ -69,6 +69,34 @@ suite('reworkBasePreservation — parseConflictFilesMarkdown & findDroppedBaseLi
     });
 });
 
+    test('ignores lines intentionally deleted by THIS rework leg (<baseHead>..HEAD) even with strictBasePreservation=true', function () {
+        var preDiff = '';
+        var legOwnDiff = [
+            'diff --git a/js/sm/prLifecycleActions.js b/js/sm/prLifecycleActions.js',
+            '--- a/js/sm/prLifecycleActions.js',
+            '+++ b/js/sm/prLifecycleActions.js',
+            '-    const obsoleteCallRemovedInRework = true;'
+        ].join('\n');
+        var postDiff = [
+            'diff --git a/js/sm/prLifecycleActions.js b/js/sm/prLifecycleActions.js',
+            '--- a/js/sm/prLifecycleActions.js',
+            '+++ b/js/sm/prLifecycleActions.js',
+            '-    const obsoleteCallRemovedInRework = true;',
+            '-    deps.syncMemoryBranch(repoInfo, effectiveConfig, { justMergedPr: true });'
+        ].join('\n');
+        var dropped = preservation.findDroppedBaseLines(preDiff, postDiff, ['js/sm/prLifecycleActions.js'], legOwnDiff);
+        assert.equal(dropped.length, 1);
+        assert.deepEqual(dropped[0].lines, ['deps.syncMemoryBranch(repoInfo, effectiveConfig, { justMergedPr: true });']);
+
+        var postDiffClean = [
+            'diff --git a/js/sm/prLifecycleActions.js b/js/sm/prLifecycleActions.js',
+            '--- a/js/sm/prLifecycleActions.js',
+            '+++ b/js/sm/prLifecycleActions.js',
+            '-    const obsoleteCallRemovedInRework = true;'
+        ].join('\n');
+        assert.deepEqual(preservation.findDroppedBaseLines(preDiff, postDiffClean, ['js/sm/prLifecycleActions.js'], legOwnDiff), []);
+    });
+
 suite('reworkBasePreservation — auditConflictResolution', function () {
     test('short-circuits cleanly when merge_conflicts.md is absent', function () {
         var cmds = [];
@@ -100,6 +128,26 @@ suite('reworkBasePreservation — auditConflictResolution', function () {
         assert.equal(res.ok, false);
         assert.equal(res.reason, 'conflict-markers');
         assert.contains(res.warning, 'Unresolved git conflict markers');
+    });
+
+    test('catches conflict markers ALREADY COMMITTED into HEAD (post-commit pushReworkChanges sequencing)', function () {
+        var files = {
+            'input/pr-10/merge_conflicts.md': '- `js/sm/prLifecycleActions.js`\n'
+        };
+        var res = preservation.auditConflictResolution({
+            inputFolder: 'input/pr-10',
+            baseBranch: 'main',
+            readFile: function (p) { return files[p] || null; },
+            exec: function (c) {
+                if (c.indexOf('git grep -nE') === 0) {
+                    return 'HEAD:js/sm/prLifecycleActions.js:88:<<<<<<< HEAD\nHEAD:js/sm/prLifecycleActions.js:90:=======\nHEAD:js/sm/prLifecycleActions.js:92:>>>>>>> origin/main';
+                }
+                return '';
+            }
+        });
+        assert.equal(res.ok, false);
+        assert.equal(res.reason, 'conflict-markers');
+        assert.contains(res.warning, '<<<<<<< HEAD');
     });
 
     test('surfaces dropped upstream base-branch lines when rework_base_head.txt is present', function () {

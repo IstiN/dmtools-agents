@@ -187,13 +187,15 @@ var _moduleFactoryCache_ = {};
 
 function _codeFingerprint_(s) {
     var n = s.length;
-    var h = 2166136261;
-    var step = n > 256 ? Math.floor(n / 64) : 1;
+    var h1 = 2166136261;
+    var h2 = 1315423911;
+    var step = n > 4096 ? Math.floor(n / 1024) : 1;
     for (var i = 0; i < n; i += step) {
-        h ^= s.charCodeAt(i);
-        h = Math.imul(h, 16777619);
+        var c = s.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 16777619);
+        h2 = Math.imul(h2 ^ (c + i), 2654435761);
     }
-    return (h >>> 0).toString(36) + ':' + n;
+    return (h1 >>> 0).toString(36) + '_' + (h2 >>> 0).toString(36) + ':' + n;
 }
 
 // Compiled factories are cached per (normalized path, sorted mock-name set) with a

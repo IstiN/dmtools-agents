@@ -1066,7 +1066,7 @@ function postVerdictRecordChecked(scm, repoInfo, prNumber, isApproved, recommend
         return null;
     }
     stampVerdictRecord(scm, prNumber, headSha, isApproved, recommendation, issueCounts, provider);
-    return prObj || { head: { sha: headSha } };
+    return prObj;
 }
 
 /**
@@ -2508,9 +2508,9 @@ function applyPRApprovalOutcome(ctx, pr, isApproved, recommendation, liveHeadSha
         console.log('PR has issues (' + recommendation + ') - will NOT merge, returning ticket to In Development');
         return;
     }
-    if (pr.headSha && liveHeadSha && liveHeadSha !== pr.headSha) {
-        console.warn('⏭️ PR #' + pr.number + ' head moved mid-review (' + pr.headSha.substring(0, 7) +
-            ' → ' + liveHeadSha.substring(0, 7) + ') — withholding pr_approved until the new head is reviewed');
+    if (pr.headSha && liveHeadSha !== pr.headSha) {
+        var liveDesc = liveHeadSha ? ('moved mid-review (' + pr.headSha.substring(0, 7) + ' → ' + liveHeadSha.substring(0, 7) + ')') : 'could not be verified live (PR probe failed)';
+        console.warn('⏭️ PR #' + pr.number + ' head ' + liveDesc + ' — withholding pr_approved until the head is verified');
         return;
     }
     // STATE 1: APPROVE → label PR and Jira ticket; SM will retry merge when CI passes.

@@ -5,7 +5,8 @@
  * starts a rework pass with merge conflicts (`input/<key>/merge_conflicts.md`
  * present), `git merge origin/<baseBranch> --no-commit --no-ff` leaves
  * conflict markers in the working tree. An agent resolving conflicts by hand
- * can accidentally discard lines that landed on `origin/<baseBranch>` in
+ * can accidentally stage leftover markers (`<<<<<<<` / `=======` / `>>>>>>>`)
+ * into `HEAD` or discard lines that landed on `origin/<baseBranch>` in
  * parallel PRs (e.g. newly registered test suites in `run_all.json` or hooks
  * in `prLifecycleActions.js`).
  *
@@ -15,6 +16,7 @@
 'use strict';
 
 var CONFLICT_BULLET_RE = /^-\s+`([^`\n]+)`\s*$/gm;
+var COMMITTED_MARKER_RE = /^(?:[^\n]*:)?(?:<{7}(?:\s|$)|={7}\r?$|>{7}(?:\s|$))/m;
 
 /** Extract conflicted file paths listed in `merge_conflicts.md`. */
 function parseConflictFilesMarkdown(markdown) {
@@ -73,13 +75,13 @@ function toCountMap(items) {
     return counts;
 }
 
-function diffDroppedForOneFile(beforeList, afterList) {
-    var beforeCounts = toCountMap(beforeList);
+function diffDroppedForOneFile(knownRemovals, afterList) {
+    var knownCounts = toCountMap(knownRemovals);
     var fileDropped = [];
     for (var j = 0; j < afterList.length; j++) {
         var line = afterList[j];
-        if (beforeCounts[line] > 0) {
-            beforeCounts[line]--;
+        if (knownCounts[line] > 0) {
+            knownCounts[line]--;
         } else {
             fileDropped.push(line);
         }
@@ -88,20 +90,29 @@ function diffDroppedForOneFile(beforeList, afterList) {
 }
 
 /**
- * Compare removed lines after merge vs removed lines BEFORE merge:
- * any line removed relative to `origin/<base>` NOW that was NOT removed
- * relative to the old merge-base before the conflict resolution was newly
- * dropped from `origin/<base>` during conflict resolution.
+ * Compare removed lines relative to `origin/<base>` AFTER conflict resolution
+ * against both:
+ *   1. `preMergeDiff` (`origin/<base>...<baseHead>`): removals the PR already
+ *      carried before this rework pass; and
+ *   2. `legOwnDiff` (`<baseHead>..HEAD`, optional): lines present in `<baseHead>`
+ *      that THIS rework leg intentionally deleted as part of fixing review
+ *      findings.
+ *
+ * Subtracting both leaves ONLY lines that arrived on `origin/<base>` after the
+ * PR branched (absent from `<baseHead>`) and were dropped during conflict
+ * resolution.
  */
-function findDroppedBaseLines(preMergeDiff, postMergeDiff, conflictFiles) {
+function findDroppedBaseLines(preMergeDiff, postMergeDiff, conflictFiles, legOwnDiff) {
     var beforeByFile = parseRemovedLinesByFile(preMergeDiff);
+    var legOwnByFile = parseRemovedLinesByFile(legOwnDiff);
     var afterByFile = parseRemovedLinesByFile(postMergeDiff);
     var dropped = [];
     var files = conflictFiles || [];
     for (var i = 0; i < files.length; i++) {
         var file = files[i];
         var afterList = afterByFile[file] || [];
-        var fileDropped = afterList.length ? diffDroppedForOneFile(beforeByFile[file] || [], afterList) : [];
+        var known = (beforeByFile[file] || []).concat(legOwnByFile[file] || []);
+        var fileDropped = afterList.length ? diffDroppedForOneFile(known, afterList) : [];
         if (fileDropped.length > 0) {
             dropped.push({ file: file, lines: fileDropped.slice(0, 8), total: fileDropped.length });
         }
@@ -145,19 +156,33 @@ function buildPathspecArgs(files) {
     return (files || []).map(shellQuote).join(' ');
 }
 
-function runConflictMarkerCheck(exec, pathArgs) {
+function execOrMessage(exec, command) {
     try {
-        return String(exec('git diff --check HEAD -- ' + pathArgs) || '').trim();
-    } catch (eCheck) {
-        return String((eCheck && eCheck.message) || eCheck || '').trim();
+        return String(exec(command) || '').trim();
+    } catch (e) {
+        return String((e && e.message) || e || '').trim();
     }
+}
+
+/**
+ * Check BOTH the committed `HEAD` tree (`git grep` — catches markers the agent
+ * staged and committed!) AND the live working tree/index (`git diff --check`).
+ */
+function findConflictMarkers(exec, pathArgs) {
+    var headHits = execOrMessage(exec, "git grep -nE '^(<{7}( |$)|={7}$|>{7}( |$))' HEAD -- " + pathArgs);
+    if (headHits && COMMITTED_MARKER_RE.test(headHits)) return headHits;
+    var wtHits = execOrMessage(exec, 'git diff --check HEAD -- ' + pathArgs);
+    return /conflict marker/i.test(wtHits) ? wtHits : '';
 }
 
 function probeDroppedLines(exec, baseBranch, baseHead, pathArgs, conflictFiles) {
     try {
-        var preDiff = String(exec('git diff -U0 origin/' + shellQuote(baseBranch) + '...' + shellQuote(baseHead) + ' -- ' + pathArgs) || '');
-        var postDiff = String(exec('git diff -U0 origin/' + shellQuote(baseBranch) + '...HEAD -- ' + pathArgs) || '');
-        var dropped = findDroppedBaseLines(preDiff, postDiff, conflictFiles);
+        var qBase = 'origin/' + shellQuote(baseBranch);
+        var qHead = shellQuote(baseHead);
+        var preDiff = String(exec('git diff -U0 ' + qBase + '...' + qHead + ' -- ' + pathArgs) || '');
+        var legOwnDiff = String(exec('git diff -U0 ' + qHead + '..HEAD -- ' + pathArgs) || '');
+        var postDiff = String(exec('git diff -U0 ' + qBase + '...HEAD -- ' + pathArgs) || '');
+        var dropped = findDroppedBaseLines(preDiff, postDiff, conflictFiles, legOwnDiff);
         return { ok: true, conflictFiles: conflictFiles, dropped: dropped, warning: formatDroppedReport(baseBranch, dropped) };
     } catch (eDiff) {
         return { ok: true, conflictFiles: conflictFiles, dropped: [], warning: '' };
@@ -171,8 +196,8 @@ function auditConflictResolution(deps) {
     var conflictFiles = parseConflictFilesMarkdown(readTextOrNull(deps.readFile, inputFolder + '/merge_conflicts.md'));
     if (!conflictFiles.length) return { ok: true, conflictFiles: [], dropped: [], warning: '' };
     var pathArgs = buildPathspecArgs(conflictFiles);
-    var markerOut = runConflictMarkerCheck(deps.exec, pathArgs);
-    if (/conflict marker/i.test(markerOut)) {
+    var markerOut = findConflictMarkers(deps.exec, pathArgs);
+    if (markerOut) {
         return { ok: false, reason: 'conflict-markers', conflictFiles: conflictFiles, dropped: [], warning: 'Unresolved git conflict markers remain in conflicted files:\n' + markerOut };
     }
     var baseHead = String(readTextOrNull(deps.readFile, inputFolder + '/rework_base_head.txt') || '').trim();

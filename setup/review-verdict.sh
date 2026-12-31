@@ -163,14 +163,19 @@ read_comments_verdict() {
     [ -n "$file" ] && [ -r "$file" ] || return 0
     local bodies
     bodies="$(jq -r --arg ma "${MACHINE_AUTHOR:-}" '
-        ([($ma | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != "" ) | (. , sub("\\[bot\\]$"; "")))] | unique) as $mas
+        ([($ma | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != ""))] | unique) as $exact_mas
+        | ([$exact_mas[] | select(test("\\[bot\\]$")) | sub("\\[bot\\]$"; "")] | unique) as $bot_bare_mas
         | (if type == "array" then .[] else . end)
-        | ((.author // "")
-           | if type == "object" then (.login // "") else tostring end
-           | sub("\\[bot\\]$"; "")) as $a
-        | select((((.author // "") | if type == "object" then (.login // "") else tostring end) | test("\\[bot\\]$"))
-                 or ($a != "" and ($mas | index($a) != null)))
-        | (.body // "")' "$file" 2>/dev/null || true)"
+        | . as $item
+        | (($item.author // "") | if type == "object" then (.login // "") else tostring end) as $login
+        | (($item.type // "")
+           | if . != "" then tostring
+             elif (($item.author // null) | type == "object") then ($item.author.__typename // $item.author.type // "")
+             else "" end) as $atype
+        | select(($login | test("\\[bot\\]$"))
+                 or ($login != "" and ($exact_mas | index($login) != null))
+                 or ($atype == "Bot" and $login != "" and ($bot_bare_mas | index($login) != null)))
+        | ($item.body // "")' "$file" 2>/dev/null || true)"
     [ -n "$bodies" ] || return 0
     local marker_verdict
     marker_verdict="$(printf '%s\n' "$bodies" \

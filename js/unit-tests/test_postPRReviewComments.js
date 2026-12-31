@@ -2825,9 +2825,9 @@ suite('postPRReviewComments — gh-926 extracted pipeline helpers', function() {
         assert.equal(absent.prNumber, 33, 'missing pr_info.md → current values carried');
     });
 
-    test('pinned Head SHA in pr_info.md prevents mid-review push race in roundHeadContextOf and applyPRApprovalOutcome', function() {
+    test('pinned Head SHA in pr_info.md prevents mid-review push race AND fails closed when live PR probe returns null', function() {
         var mod = loadPostPRReviewComments();
-        var pr = { number: null, url: null, branch: null, author: null, headSha: null };
+        var pr = { number: 42, url: null, branch: null, author: null, headSha: null };
         mod.applyPRInfoMarkdown('- **PR #**: 42\n- **Branch**: feat/x\n- **Head SHA**: `d5ef161103c6411687a872aa8ea1a99083cada53`\n', 42, pr);
         assert.equal(pr.headSha, 'd5ef161103c6411687a872aa8ea1a99083cada53');
         assert.deepEqual(mod.roundHeadContextOf(pr, null), { headSha: 'd5ef161103c6411687a872aa8ea1a99083cada53' });
@@ -2836,8 +2836,10 @@ suite('postPRReviewComments — gh-926 extracted pipeline helpers', function() {
         var ctx = { scm: { addLabel: function(n, l) { added.push(l); } } };
         mod.applyPRApprovalOutcome(ctx, pr, true, 'APPROVE', 'a808cd1c408d22922b58a53e3c1ee1d93da72d10');
         assert.equal(added.length, 0, 'pr_approved withheld when live PR head moved mid-review');
+        mod.applyPRApprovalOutcome(ctx, pr, true, 'APPROVE', null);
+        assert.equal(added.length, 0, 'FAIL-CLOSED: pr_approved withheld when live PR probe fails (liveHeadSha=null)');
         mod.applyPRApprovalOutcome(ctx, pr, true, 'APPROVE', 'd5ef161103c6411687a872aa8ea1a99083cada53');
-        assert.deepEqual(added, ['pr_approved'], 'pr_approved applied when live PR head matches reviewed head');
+        assert.deepEqual(added, ['pr_approved'], 'pr_approved applied only when live PR head is verified equal to reviewed head');
     });
 
     test('normalizeRecommendation: APPROVED → APPROVE, verdict fallback, default REQUEST_CHANGES', function() {
