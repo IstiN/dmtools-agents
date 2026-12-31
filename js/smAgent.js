@@ -355,7 +355,7 @@ function buildActionHandlerDeps(ticketHelpers) {
         freshHeadSha: function (r, n) { return parkAndActorProbesModule.freshHeadSha(buildProbesDeps(), r, n); },
         onZombiesSwept: function (c) { tickZombiesSwept += c; },
         stampValidationChecks: stampValidationChecksForModule, runRedVerdict: runRedVerdictForTicket,
-        syncMemoryBranch: function (r, cfg, opts) { return memoryBranchSyncModule.syncMemoryBranchIfEligible(buildIoDeps(), r, cfg, opts); }
+        syncMemoryBranch: function (r, cfg, opts) { var md = buildIoDeps(); md.stampValidationChecks = stampValidationChecksForModule; return memoryBranchSyncModule.syncMemoryBranchIfEligible(md, r, cfg, opts); }
     }, ticketHelpers);
 }
 
@@ -441,7 +441,7 @@ function buildTickOrchestratorDeps() {
     d.dropAllSeenReposCache = function () { Object.keys(tickReposSeen).forEach(function (rk) { tickOrchestratorModule.dropOpenPrsCache(tickReposSeen[rk]); }); };
     d.getSmForge = function () { return smForge; };
     d.runNakedPrSweep = function (ri) { return verdictAndFailStateModule.runNakedPrSweep(rvDeps, ri); };
-    d.syncMemoryBranchEndOfTick = function (ri, cfg) { return memoryBranchSyncModule.syncEndOfTickForGitHub(buildIoDeps(), ri, cfg, tickMergeSlotSpent); };
+    d.syncMemoryBranchEndOfTick = function (ri, cfg) { var md = buildIoDeps(); md.stampValidationChecks = stampValidationChecksForModule; return memoryBranchSyncModule.syncEndOfTickForGitHub(md, ri, cfg, tickMergeSlotSpent); };
     d.getTickStampsFailed = function () { return tickStampsFailed; };
     d.ensureDeadZoneScan = function (ma) { return localAndStateRunnerModule.ensureDeadZoneScan(lsDeps, ma); };
     d.publishFactoryStateOnce = function (rule, cfg, ri, keys) { localAndStateRunnerModule.maybePublishFactoryState(buildLocalAndStateDeps(cfg), rule, cfg, ri, keys); };

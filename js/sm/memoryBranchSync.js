@@ -140,18 +140,54 @@ function compareSyncBranch(deps, repoInfo, baseBranch, syncBranch) {
     var endpoint = 'repos/' + repoInfo.owner + '/' + repoInfo.repo + '/compare/' +
         encodeURIComponent(baseBranch) + '...' + encodeURIComponent(syncBranch);
     var cmd = 'gh api ' + shellQuote(endpoint) +
-        ' --jq \'{status:.status,ahead_by:.ahead_by,total_commits:.total_commits,files:[(.files//[])[]|{filename:.filename,previous_filename:.previous_filename}]}\'';
+        ' --jq \'{status:.status,ahead_by:.ahead_by,behind_by:.behind_by,head_sha:(.commits[-1].sha//null),total_commits:.total_commits,files:[(.files//[])[]|{filename:.filename,previous_filename:.previous_filename}]}\'';
     return parseJsonSafe(extractExecOutput(deps.exec({ command: cmd, expectNonZeroExit: true })));
 }
 
-function mergeSyncBranchIntoBase(deps, repoInfo, baseBranch, syncBranch, trigger) {
+function postMergeBranches(deps, repoInfo, baseRef, headRef, msg) {
     var endpoint = 'repos/' + repoInfo.owner + '/' + repoInfo.repo + '/merges';
-    var msg = 'chore(memory): sync project agent memory (' + trigger + ') [skip ci]';
     var cmd = 'gh api -X POST ' + shellQuote(endpoint) +
-        ' -f base=' + shellQuote(baseBranch) +
-        ' -f head=' + shellQuote(syncBranch) +
+        ' -f base=' + shellQuote(baseRef) +
+        ' -f head=' + shellQuote(headRef) +
         ' -f commit_message=' + shellQuote(msg);
     return parseJsonSafe(extractExecOutput(deps.exec({ command: cmd })));
+}
+
+function headShaFromObj(obj, fallback) {
+    var raw = obj && (obj.head_sha || obj.sha);
+    return raw ? String(raw) : fallback;
+}
+
+function verifyRefreshedDiff(deps, repoInfo, policy, fallbackSha) {
+    var recheck = compareSyncBranch(deps, repoInfo, policy.baseBranch, policy.syncBranch) || {};
+    var check = allFilesWithinMemoryDir(recheck.files || [], policy.memoryDir);
+    if (!check.ok) {
+        deps.warn('  🛑 memory-sync REFUSED after refresh on ' + policy.syncBranch + ' (' + check.reason + '): ' + check.offending.join(', '));
+        return { ok: false, result: { synced: false, reason: check.reason, offending: check.offending } };
+    }
+    return { ok: true, headSha: headShaFromObj(recheck, fallbackSha) };
+}
+
+function refreshAndVerifySyncHead(deps, repoInfo, policy, cmp) {
+    var headSha = headShaFromObj(cmp, null);
+    if (!(cmp.behind_by > 0)) return { ok: true, headSha: headSha };
+    var msg = 'chore(memory): refresh ' + policy.syncBranch + ' from ' + policy.baseBranch + ' [skip ci]';
+    var refreshed = postMergeBranches(deps, repoInfo, policy.syncBranch, policy.baseBranch, msg);
+    return verifyRefreshedDiff(deps, repoInfo, policy, headShaFromObj(refreshed, headSha));
+}
+
+function stampMemoryChecksQuietly(deps, repoInfo, headSha) {
+    if (!headSha || typeof deps.stampValidationChecks !== 'function') return;
+    try {
+        deps.stampValidationChecks(repoInfo, headSha, 'completed', 'success', null);
+    } catch (eStamp) {
+        deps.warn('  ⚠️  memory-sync check stamp on ' + headSha.slice(0, 7) + ' failed (non-fatal): ' + String(eStamp.message || eStamp));
+    }
+}
+
+function mergeSyncBranchIntoBase(deps, repoInfo, baseBranch, syncBranch, trigger) {
+    var msg = 'chore(memory): sync project agent memory (' + trigger + ') [skip ci]';
+    return postMergeBranches(deps, repoInfo, baseBranch, syncBranch, msg);
 }
 
 function deleteMergedSyncBranchQuietly(deps, repoInfo, syncBranch) {
@@ -177,13 +213,19 @@ function resolveOpenCountGate(deps, repoInfo, policy, o) {
     }
 }
 
-function performBaseMerge(deps, repoInfo, policy, trigger) {
+function finishBaseMerge(deps, repoInfo, policy, merged, trigger) {
+    var fullSha = headShaFromObj(merged, null);
+    deps.log('  🧠 memory-sync landed ' + policy.syncBranch + ' → ' + policy.baseBranch + ' (' + trigger + ', sha=' + (fullSha ? fullSha.slice(0, 7) : 'ok') + ')');
+    deleteMergedSyncBranchQuietly(deps, repoInfo, policy.syncBranch);
+    return { synced: true, trigger: trigger, sha: fullSha };
+}
+
+function performBaseMerge(deps, repoInfo, policy, cmp, trigger) {
     try {
-        var merged = mergeSyncBranchIntoBase(deps, repoInfo, policy.baseBranch, policy.syncBranch, trigger);
-        var sha = (merged && merged.sha) ? String(merged.sha).slice(0, 7) : 'ok';
-        deps.log('  🧠 memory-sync landed ' + policy.syncBranch + ' → ' + policy.baseBranch + ' (' + trigger + ', sha=' + sha + ')');
-        deleteMergedSyncBranchQuietly(deps, repoInfo, policy.syncBranch);
-        return { synced: true, trigger: trigger, sha: (merged && merged.sha) || null };
+        var prep = refreshAndVerifySyncHead(deps, repoInfo, policy, cmp);
+        if (!prep.ok) return prep.result;
+        stampMemoryChecksQuietly(deps, repoInfo, prep.headSha);
+        return finishBaseMerge(deps, repoInfo, policy, mergeSyncBranchIntoBase(deps, repoInfo, policy.baseBranch, policy.syncBranch, trigger), trigger);
     } catch (eMerge) {
         deps.warn('  ⚠️  memory-sync merge ' + policy.syncBranch + ' → ' + policy.baseBranch + ' skipped (' + String(eMerge.message || eMerge) + ')');
         return { synced: false, reason: 'merge-failed' };
@@ -195,7 +237,7 @@ function executeVerifiedLanding(deps, repoInfo, policy, cmp, trigger) {
         deps.log('  [dryRun] 🧠 would merge ' + policy.syncBranch + ' → ' + policy.baseBranch + ' (' + trigger + ', ' + cmp.ahead_by + ' commit(s))');
         return { synced: true, dryRun: true, trigger: trigger };
     }
-    return performBaseMerge(deps, repoInfo, policy, trigger);
+    return performBaseMerge(deps, repoInfo, policy, cmp, trigger);
 }
 
 function fetchCompareOrNull(deps, repoInfo, policy) {
