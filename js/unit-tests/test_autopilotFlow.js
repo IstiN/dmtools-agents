@@ -390,4 +390,41 @@ suite('IT-3 — untrusted actor rejection', function () {
         assert.equal(d.proceed, false);
         assert.ok(String(d.notice).indexOf('untrusted actor') !== -1);
     });
+
+    test('REG (live pr-2890): bindActionHandlerDeps works even when caller omits m.autopilotRunnerModule', function () {
+        var prLifecycle = loadModule('js/sm/prLifecycleActions.js', makeRequire({
+            './ciDispatchPriority.js': {},
+            '../common/guestTransplant.js': {},
+            '../common/issuePlan.js': {},
+            '../common/machineAuthor.js': machineAuthor,
+            '../common/machineNotice.js': {},
+            './mergeTrainActions.js': {},
+            '../common/planAdvance.js': {},
+            '../common/prTerminalState.js': {},
+            '../common/reworkLoopGuard.js': {},
+            './autopilotRunner.js': {
+                enrollAutopilotPrAction: function () { return true; }
+            },
+            '../common/trustedActors.js': trustedActors
+        }), {});
+        var bound = prLifecycle.bindActionHandlerDeps({
+            githubTracker: function () { return {}; }
+        }, {
+            gtDeps: {},
+            rvDeps: {},
+            pDeps: {},
+            wdDeps: {},
+            reworkAndVerdictsModule: {},
+            verdictAndFailStateModule: {},
+            workflowDispatchModule: {},
+            mergeAndParkProbesModule: {},
+            guestTransplantRunnerModule: {},
+            parkAndActorProbesModule: {},
+            validationProbesModule: {},
+            checkRunCuresModule: {},
+            tickOrchestratorModule: {}
+            , workflowRunTrackingModule: { hasActiveLegRun: function () { return false; } }
+        });
+        assert.equal(bound.enrollAutopilotPrAction(REPO, { prNumber: 2890 }, { label: 'autopilot' }, ['ai-teammate'], ['IstiN']), true);
+    });
 });

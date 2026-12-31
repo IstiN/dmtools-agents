@@ -252,6 +252,8 @@ suite('memoryBranchSync — piggyback & empty-queue landing without PRs', functi
                     return JSON.stringify({
                         status: 'ahead',
                         ahead_by: 2,
+                        behind_by: 0,
+                        head_sha: 'abc1234567890def',
                         total_commits: 2,
                         files: [{ filename: '.fah/memory/notes/n_1.md' }]
                     });
@@ -270,7 +272,7 @@ suite('memoryBranchSync — piggyback & empty-queue landing without PRs', functi
         assert.equal(res.trigger, 'piggyback-after-merge');
         assert.equal(apiCalls.length, 3);
         assert.contains(apiCalls[0], 'repos/IstiN/dmtools-agents/compare/main...ai%2Fmemory-sync');
-        assert.contains(apiCalls[1], 'repos/IstiN/dmtools-agents/merges');
+        assert.contains(apiCalls[1], "head='abc1234567890def'");
         assert.contains(apiCalls[2], 'DELETE \'repos/IstiN/dmtools-agents/git/refs/heads/ai/memory-sync\'');
     });
 
@@ -298,6 +300,143 @@ suite('memoryBranchSync — piggyback & empty-queue landing without PRs', functi
         assert.equal(res.reason, 'forbidden-paths');
         assert.equal(apiCalls.length, 1, 'must NOT call /merges when forbidden paths exist');
         assert.ok(warnings.length === 1 && warnings[0].indexOf('REFUSED') !== -1);
+    });
+
+    test('syncMemoryBranchIfEligible refreshes diverged sync branch, re-verifies allowlist, and stamps required checks before base merge (live fah 409 fix)', function() {
+        var apiCalls = [];
+        var stamped = [];
+        var compareCount = 0;
+        var res = memoryBranchSync.syncMemoryBranchIfEligible({
+            dry: false,
+            jobParams: {},
+            stampValidationChecks: function(ri, sha, status, conclusion) {
+                stamped.push({ sha: sha, status: status, conclusion: conclusion });
+            },
+            exec: function(opts) {
+                apiCalls.push(opts.command);
+                if (opts.command.indexOf('/compare/') !== -1) {
+                    compareCount++;
+                    return JSON.stringify({
+                        status: compareCount === 1 ? 'diverged' : 'ahead',
+                        ahead_by: 5,
+                        behind_by: compareCount === 1 ? 4 : 0,
+                        head_sha: compareCount === 1 ? 'f9337e3f1836f48b' : 'aa11bb22cc33dd44',
+                        total_commits: 5,
+                        files: [{ filename: '.fah/memory/notes/n_1043.md' }]
+                    });
+                }
+                if (opts.command.indexOf('base=\'ai/memory-sync\'') !== -1) {
+                    return JSON.stringify({ sha: 'aa11bb22cc33dd44' });
+                }
+                if (opts.command.indexOf('base=\'main\'') !== -1) {
+                    return JSON.stringify({ sha: '9988776655443322' });
+                }
+                return '';
+            },
+            listOpenPrs: function() { return '[]'; },
+            log: function() {},
+            warn: function() {}
+        }, { owner: 'IstiN', repo: 'flutter_agent_harness' }, {}, { justMergedPr: true });
+
+        assert.equal(res.synced, true);
+        assert.equal(stamped.length, 1);
+        assert.equal(stamped[0].sha, 'aa11bb22cc33dd44');
+        assert.equal(stamped[0].status, 'completed');
+        assert.equal(stamped[0].conclusion, 'success');
+        assert.contains(apiCalls[1], "base='ai/memory-sync'");
+        assert.contains(apiCalls[3], "head='aa11bb22cc33dd44'");
+    });
+
+    test('syncMemoryBranchIfEligible aborts after refresh if concurrent push introduced forbidden path on syncBranch', function() {
+        var compareCount = 0;
+        var stamped = [];
+        var res = memoryBranchSync.syncMemoryBranchIfEligible({
+            dry: false,
+            jobParams: {},
+            stampValidationChecks: function(ri, sha) { stamped.push(sha); },
+            exec: function(opts) {
+                if (opts.command.indexOf('/compare/') !== -1) {
+                    compareCount++;
+                    return JSON.stringify({
+                        status: 'diverged',
+                        ahead_by: 2,
+                        behind_by: compareCount === 1 ? 1 : 0,
+                        head_sha: 'bad12345',
+                        files: compareCount === 1
+                            ? [{ filename: '.fah/memory/MEMORY.md' }]
+                            : [{ filename: '.fah/memory/MEMORY.md' }, { filename: 'lib/sneaky.dart' }]
+                    });
+                }
+                return JSON.stringify({ sha: 'bad12345' });
+            },
+            listOpenPrs: function() { return '[]'; },
+            log: function() {},
+            warn: function() {}
+        }, { owner: 'IstiN', repo: 'flutter_agent_harness' }, {}, { justMergedPr: true });
+
+        assert.equal(res.synced, false);
+        assert.equal(res.reason, 'forbidden-paths');
+        assert.equal(stamped.length, 0, 'must never stamp checks when post-refresh allowlist fails');
+    });
+
+    test('syncMemoryBranchIfEligible handles merge API failure and non-fatal stamp error cleanly', function() {
+        var warnings = [];
+        var res = memoryBranchSync.syncMemoryBranchIfEligible({
+            dry: false,
+            jobParams: {},
+            stampValidationChecks: function() { throw new Error('stamp 403'); },
+            exec: function(opts) {
+                if (opts.command.indexOf('/compare/') !== -1) {
+                    return JSON.stringify({
+                        status: 'ahead',
+                        ahead_by: 1,
+                        behind_by: 0,
+                        head_sha: '1122334455',
+                        files: [{ filename: '.fah/memory/MEMORY.md' }]
+                    });
+                }
+                if (opts.command.indexOf('/merges') !== -1) {
+                    throw new Error('HTTP 409');
+                }
+                return '{}';
+            },
+            listOpenPrs: function() { return '[]'; },
+            log: function() {},
+            warn: function(m) { warnings.push(m); }
+        }, { owner: 'IstiN', repo: 'flutter_agent_harness' }, {}, { justMergedPr: true });
+
+        assert.equal(res.synced, false);
+        assert.equal(res.reason, 'merge-failed');
+        assert.equal(warnings.length, 2);
+    });
+
+    test('syncMemoryBranchIfEligible re-verifies allowlist when behind_by is absent in compare payload', function() {
+        var compareCount = 0;
+        var apiCalls = [];
+        var res = memoryBranchSync.syncMemoryBranchIfEligible({
+            dry: false,
+            jobParams: {},
+            exec: function(opts) {
+                apiCalls.push(opts.command);
+                if (opts.command.indexOf('/compare/') !== -1) {
+                    compareCount++;
+                    return JSON.stringify({
+                        status: 'ahead',
+                        ahead_by: 1,
+                        head_sha: 'ccddeeff00112233',
+                        files: [{ filename: '.fah/memory/MEMORY.md' }]
+                    });
+                }
+                return JSON.stringify({ sha: 'ccddeeff00112233' });
+            },
+            listOpenPrs: function() { return '[]'; },
+            log: function() {},
+            warn: function() {}
+        }, { owner: 'IstiN', repo: 'flutter_agent_harness' }, {}, { justMergedPr: true });
+
+        assert.equal(res.synced, true);
+        assert.equal(compareCount, 2, 'missing behind_by triggers refresh + post-refresh recheck (fail-closed)');
+        assert.contains(apiCalls[apiCalls.length - 2], "head='ccddeeff00112233'");
     });
 });
 
