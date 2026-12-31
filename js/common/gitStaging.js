@@ -260,6 +260,19 @@ function isRuntimeArtifactStatusLine(line) {
     return false;
 }
 
+function isUntrackedRuntimeArtifactStatusLine(line) {
+    var m = /^\?\?\s+"?([^"\r\n]+)"?\s*$/.exec(String(line || ''));
+    if (!m) return false;
+    var relPath = m[1].replace(/\/+$/, '');
+    var all = RUNTIME_ARTIFACT_PATHS.concat(MEMORY_BRANCH_SYNC_PATHS);
+    for (var i = 0; i < all.length; i++) {
+        var item = all[i].replace(/\/+$/, '');
+        var esc = item.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[^/]*');
+        if (new RegExp('^' + esc + '(?:/|$)').test(relPath)) return true;
+    }
+    return false;
+}
+
 module.exports = {
     RUNTIME_ARTIFACT_PATHS: RUNTIME_ARTIFACT_PATHS,
     LEG_CONTEXT_ARTIFACT_PATHS: LEG_CONTEXT_ARTIFACT_PATHS,
@@ -273,4 +286,5 @@ module.exports = {
     buildExclusionPathspecs: buildExclusionPathspecs,
     buildStagingPathspecs: buildStagingPathspecs,
     isRuntimeArtifactStatusLine: isRuntimeArtifactStatusLine
+    , isUntrackedRuntimeArtifactStatusLine: isUntrackedRuntimeArtifactStatusLine
 };

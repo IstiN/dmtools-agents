@@ -401,7 +401,7 @@ function readTrackedStatus(runCommand, workingDir) {
     return status.split('\n')
         .filter(function (line) {
             return !/^(\?\?|A )\s+factory-kit(\/|$)/.test(line) &&
-                   !gitStaging.isRuntimeArtifactStatusLine(line);
+                   !gitStaging.isUntrackedRuntimeArtifactStatusLine(line);
         })
         .join('\n');
 }

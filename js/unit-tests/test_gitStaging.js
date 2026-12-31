@@ -248,6 +248,15 @@ suite('gitStaging', function() {
             'factory-kit has its own filter');
         assert.notOk(gitStaging.isRuntimeArtifactStatusLine('M  js/smAgent.js'),
             'real work must never be filtered');
+        assert.ok(gitStaging.isUntrackedRuntimeArtifactStatusLine('?? .dmtools/agent-memory-appendix.md'));
+        assert.ok(gitStaging.isUntrackedRuntimeArtifactStatusLine('?? .fah/memory/notes/n_1.md'));
+        assert.ok(gitStaging.isUntrackedRuntimeArtifactStatusLine('?? cacheBasicJiraClient/abc'));
+        assert.notOk(gitStaging.isUntrackedRuntimeArtifactStatusLine('A  .dmtools/agent-memory-appendix.md'),
+            'staged forced-add must NOT be ignored by untracked-only sync gate');
+        assert.notOk(gitStaging.isUntrackedRuntimeArtifactStatusLine(' M .dmtools/fa-trace.log.sample'),
+            'tracked modification must NOT be ignored');
+        assert.notOk(gitStaging.isUntrackedRuntimeArtifactStatusLine('?? docs/cacheTestRail-notes.md'),
+            'unanchored substring must NOT match');
         assert.notOk(gitStaging.isRuntimeArtifactStatusLine(''));
         assert.notOk(gitStaging.isRuntimeArtifactStatusLine(null));
     });
