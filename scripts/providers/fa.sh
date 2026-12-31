@@ -488,7 +488,7 @@ FA_PROMPT_EOF
   local mem_dir="${DMTOOLS_MEMORY_DIR:-.fah/memory}"
   if [ -d "${mem_dir}" ]; then
     cat <<'FA_MEMORY_EOF'
-- **Tag-indexed project memory (`memory_search` / `memory_add`):** Proactively call `memory_search` for the subsystem you touch plus role tags (`test-gap` and `dev-self-check` on development/rework legs — turn every matched `test-gap` into an explicit unit/IT test; `review-watch` on `pr_review` legs). When you discover a durable non-obvious defect pattern or invariant, store it via `memory_add` (`scope: "project"`, concrete tags including `dev-self-check`, `test-gap`, or `review-watch` + subsystem tag), and never `git add .fah/memory` onto your feature branch (memory syncs automatically via `ai/memory-sync`).
+- **Tag-indexed project memory (`memory_search` / `memory_list` / `memory_add`):** Pre-matched role-tag lessons for your touched files are already materialized in `.dmtools/agent-memory-appendix.md` (`input/<TICKET>/memory_hints.md`). For deeper lookup, call `memory_search` with `tags: [...]` + subsystem keywords, or load `others(tool_name: "memory_list")` and call `memory_list(scope: "project", tags: ["review-watch" | "dev-self-check" | "test-gap"])` for exact tag-only filtering without guessing keywords (`test-gap` → turn into explicit unit/IT test; `dev-self-check` → verify before finishing; `review-watch` → check on `pr_review`). Store new durable invariants via `memory_add` (`scope: "project"`, role tag + subsystem tag) and never `git add .fah/memory` onto your feature branch.
 FA_MEMORY_EOF
   fi
 }

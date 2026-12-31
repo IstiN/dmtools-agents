@@ -779,8 +779,8 @@ All factory CLI providers (`fa`, `claude-code`, `copilot`, `cursor`, `kimi`) sha
    - **Role tags:** `test-gap` (must become an explicit unit/IT edge-case test during TDD), `dev-self-check` (checked before `outputs/response.md`), `review-watch` (checked by `pr_review` on matching diffs).
    - **Subsystem tags:** concrete lowercase hyphenated tags (`timers`, `git-ops`, `sm-rules`, `flutter-shell`, …).
 2. **Provider bridge:**
-   - **`fa` (`AI_AGENT_PROVIDER=fa`):** queries and updates `.fah/memory/` natively via `memory_search`, `memory_add`, and `memory_delete`, steered by the conditional prompt in `scripts/providers/fa.sh`.
-   - **Non-`fa` providers:** install prebuilt `agent_memory` via `setup/install.sh agent-memory`; `js/common/agentMemorySync.js` materializes tag-matched hints + `MEMORY.md` into `.dmtools/agent-memory-appendix.md` (gated by `js/conditions/isAgentMemoryAvailable.js`).
+   - **`fa` (`AI_AGENT_PROVIDER=fa`):** receives pre-matched role/subsystem tag hints via `.dmtools/agent-memory-appendix.md` (`js/common/agentMemorySync.js` direct `notes/*.md` frontmatter scan + `isAgentMemoryAvailable.js`) AND queries/updates `.fah/memory/` natively via `memory_search`, `memory_list`, `memory_add`, and `memory_delete` (steered by `scripts/providers/fa.sh`).
+   - **Non-`fa` providers:** install prebuilt `agent_memory` via `setup/install.sh agent-memory`; `js/common/agentMemorySync.js` materializes tag-matched hints + `MEMORY.md` into `.dmtools/agent-memory-appendix.md` (with direct `notes/*.md` scan fallback when `agent_memory` CLI is absent).
 3. **Zero-PR rolling branch (`ai/memory-sync`) & piggyback landing (`js/sm/memoryBranchSync.js`):**
    - Post-leg (`scripts/persist-fa-memory.sh`) and `pr_knowledge_update` / `memory_revisit` push `.fah/memory/**` deltas onto `origin/ai/memory-sync` (never staging `.fah/memory` into product PR branches).
    - Before every leg, `agentMemorySync.overlayFromSyncBranch` overlays `origin/ai/memory-sync` unstaged so new legs immediately read unmerged lessons.

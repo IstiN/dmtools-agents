@@ -3,12 +3,13 @@
  *
  * Bridges `flutter_agent_memory` (`.fah/memory/` — `notes/*.md`, `deleted/`
  * tombstones, `MEMORY.md` consolidated overview) across ALL CLI providers:
- *   - `fa`: uses native `memory_search` / `memory_add` / `memory_delete` over
- *     `.fah/memory/`, steered by role/subsystem tags in `fa.sh`.
- *   - Non-`fa` (`claude-code`, `copilot`, `cursor`, `kimi`, `codemie`): reads
- *     consolidated `.fah/memory/MEMORY.md` + tag-matched hints materialized into
- *     `.dmtools/agent-memory-appendix.md` (and `input/<KEY>/memory_hints.md`),
- *     and can query/update `.fah/memory/` via the native `agent_memory` CLI.
+ *   - Deterministic preCli tag prefetch (`queryRoleTagHints`, CLI + pure
+ *     `notes/*.md` frontmatter scan fallback) materializes role-tag &
+ *     subsystem-tag matched notes into `.dmtools/agent-memory-appendix.md`
+ *     (and `input/<KEY>/memory_hints.md`) for BOTH `fa` and non-`fa`
+ *     (`claude-code`, `copilot`, `cursor`, `kimi`, `codemie`).
+ *   - `fa` additionally queries/updates `.fah/memory/` via native
+ *     `memory_search` / `memory_list` / `memory_add` / `memory_delete`.
  *
  * Rolling branch overlay:
  *   - Memory deltas produced by legs or post-merge distillation accumulate on
@@ -23,6 +24,7 @@
  */
 'use strict';
 
+var memoryNoteScanner = require('./memoryNoteScanner.js');
 var DEFAULT_MEMORY_DIR = '.fah/memory';
 var DEFAULT_SYNC_BRANCH = 'ai/memory-sync';
 var APPENDIX_RUNTIME_PATH = '.dmtools/agent-memory-appendix.md';
@@ -180,57 +182,28 @@ function hasAgentMemoryBinary(execFn, workingDir) {
     }
 }
 
-function hasIntersection(tags, roleTags) {
-    for (var i = 0; i < roleTags.length; i++) {
-        if (tags.indexOf(roleTags[i]) !== -1) return true;
-    }
-    return false;
-}
-
-function selectNestedRecord(r) {
-    if (r.note) return r.note;
-    if (r.answer) return r.answer;
-    return r.question || r;
-}
-
-function unwrapMemoryRecord(item) {
-    var r = item || {};
-    var rec = selectNestedRecord(r);
-    var rawText = rec.text || rec.content || r.text || '';
-    return {
-        tags: rec.tags || r.tags || [],
-        text: String(rawText).replace(/\s+/g, ' ').trim()
-    };
-}
-
-function formatMemoryRecordLine(item, roleTags) {
-    var entry = unwrapMemoryRecord(item);
-    if (!entry.text || !hasIntersection(entry.tags, roleTags)) return '';
-    return '- `[' + entry.tags.join(', ') + ']` ' + entry.text.slice(0, 320);
-}
-
-function parseSearchTagsOutput(raw, roleTags) {
-    var parsed = JSON.parse(raw);
-    var items = Array.isArray(parsed) ? parsed : ((parsed && parsed.results) || []);
-    var lines = [];
-    for (var i = 0; i < items.length && lines.length < 12; i++) {
-        var line = formatMemoryRecordLine(items[i], roleTags);
-        if (line) lines.push(line);
-    }
-    return lines.join('\n');
-}
-
-function queryRoleTagHintsViaCli(execFn, workingDir, agentMemoryPath, leg, extraTags) {
-    if (!hasAgentMemoryBinary(execFn, workingDir)) return '';
-    var roleTags = ROLE_TAGS_BY_LEG[leg] || ROLE_TAGS_BY_LEG.dev;
-    var queryTags = roleTags.concat(extraTags || []).join(',');
+function listNoteFilesOnDisk(execFn, workingDir, agentMemoryPath) {
     try {
-        var cmd = 'agent_memory search-tags -o "' + agentMemoryPath + '" -t "' + queryTags + '" --match-any --json';
-        var raw = String(runInDir(execFn, cmd, workingDir, true) || '').trim();
-        return raw ? parseSearchTagsOutput(raw, roleTags) : '';
-    } catch (eSearch) {
-        return '';
+        var out = String(runInDir(execFn, 'ls -1 "' + agentMemoryPath + '/notes" 2>/dev/null', workingDir, true) || '').trim();
+        return out ? out.split(/\r?\n/) : [];
+    } catch (e) {
+        return [];
     }
+}
+
+function queryRoleTagHintsViaCli(execFn, workingDir, agentMemoryPath, leg, extraTags, fileReadFn) {
+    var roleTags = ROLE_TAGS_BY_LEG[leg] || ROLE_TAGS_BY_LEG.dev;
+    if (hasAgentMemoryBinary(execFn, workingDir)) {
+        var queryTags = roleTags.concat(extraTags || []).join(',');
+        try {
+            var cmd = 'agent_memory search-tags -o "' + agentMemoryPath + '" -t "' + queryTags + '" --match-any --json';
+            var raw = String(runInDir(execFn, cmd, workingDir, true) || '').trim();
+            var cliHits = raw ? memoryNoteScanner.parseSearchTagsOutput(raw, roleTags, extraTags) : '';
+            if (cliHits) return cliHits;
+        } catch (eSearch) {}
+    }
+    var files = listNoteFilesOnDisk(execFn, workingDir, agentMemoryPath);
+    return memoryNoteScanner.scanNotesFromFiles(files, fileReadFn, workingDir, agentMemoryPath, roleTags, extraTags);
 }
 
 function readConsolidatedOverview(fileReadFn, workingDir, agentMemoryPath) {
@@ -282,7 +255,7 @@ function writeAppendixFiles(fileWriteFn, appendixPath, inputFolder, markdown, ha
 
 function materializeAppendixForStore(o, cfg, appendixPath, overlaid) {
     var extraTags = extractCandidateTags(o.contextHintText || '');
-    var roleHints = queryRoleTagHintsViaCli(o.exec, o.workingDir, cfg.agentMemoryPath, o.leg || 'dev', extraTags);
+    var roleHints = queryRoleTagHintsViaCli(o.exec, o.workingDir, cfg.agentMemoryPath, o.leg || 'dev', extraTags, o.fileRead);
     var overview = readConsolidatedOverview(o.fileRead, o.workingDir, cfg.agentMemoryPath);
     var markdown = buildAppendixMarkdown(o.leg || 'dev', cfg.agentMemoryPath, roleHints, overview);
     writeAppendixFiles(o.fileWrite, appendixPath, o.inputFolder, markdown, !!(roleHints || overview));
@@ -311,15 +284,26 @@ function overlayMemoryBranchAndPrepare(opts) {
     return materializeAppendixForStore(o, cfg, appendixPath, overlay.overlaid);
 }
 
-function resolveAmbientFileTools(execOverride) {
-    var execFn = execOverride;
-    if (!execFn && typeof cli_execute_command === 'function') {
-        execFn = function (args) { return cli_execute_command(args); };
-    }
+function resolveExecTool(execOverride) {
+    if (execOverride) return execOverride;
+    return typeof cli_execute_command === 'function'
+        ? function (args) { return cli_execute_command(args); }
+        : null;
+}
+
+function resolveFileWriteRead() {
     return {
-        exec: execFn || null,
         fileWrite: typeof file_write === 'function' ? file_write : null,
-        fileRead: typeof file_read === 'function' ? file_read : null,
+        fileRead: typeof file_read === 'function' ? file_read : null
+    };
+}
+
+function resolveAmbientFileTools(execOverride) {
+    var rw = resolveFileWriteRead();
+    return {
+        exec: resolveExecTool(execOverride),
+        fileWrite: rw.fileWrite,
+        fileRead: rw.fileRead,
         fileExists: typeof file_exists === 'function' ? file_exists : null,
         fileDelete: typeof file_delete === 'function' ? file_delete : null
     };
@@ -365,6 +349,7 @@ if (typeof module !== 'undefined' && module.exports) {
         hasMemoryStoreOnDisk: hasMemoryStoreOnDisk,
         extractCandidateTags: extractCandidateTags,
         queryRoleTagHintsViaCli: queryRoleTagHintsViaCli,
+        parseMarkdownNoteContent: memoryNoteScanner.parseMarkdownNoteContent,
         buildAppendixMarkdown: buildAppendixMarkdown,
         overlayMemoryBranchAndPrepare: overlayMemoryBranchAndPrepare,
         prepareLegFromAmbientGlobals: prepareLegFromAmbientGlobals,

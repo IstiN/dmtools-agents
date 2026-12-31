@@ -1,10 +1,10 @@
 /**
  * Condition script for conditional cliPrompts sections:
  * Returns true when `.dmtools/agent-memory-appendix.md` has been materialized
- * by the leg's preCli setup (`js/common/agentMemorySync.js`) AND the active CLI
- * provider is NOT `fa` (`fa` uses its native `memory_search` / `memory_add`
- * engine over `.fah/memory` plus the conditional tag prompt in `fa.sh`).
- *
+ * by the leg's preCli setup (`js/common/agentMemorySync.js`) across ALL CLI
+ * providers (`fa`, `claude-code`, `copilot`, `cursor`, `kimi`, `codemie`), so
+ * every leg deterministically receives tag-matched `review-watch` /
+ * `dev-self-check` / `test-gap` lessons up front without relying on keyword guesses.
  * Self-contained (no require) — matches `isCodeGraphAvailable.js` and
  * `isDevelopmentModePlan.js`.
  */
@@ -54,9 +54,6 @@ function appendixFileReadable(path) {
 }
 
 function isAgentMemoryAppendixActive(params) {
-    if (resolveProviderName(params) === 'fa') {
-        return false;
-    }
     var wd = resolveWorkingDir(params);
     var fullPath = wd ? (wd + '/' + appendixRuntimePath()) : appendixRuntimePath();
     return appendixFileReadable(fullPath);

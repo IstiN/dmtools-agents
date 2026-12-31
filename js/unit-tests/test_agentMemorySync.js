@@ -8,7 +8,8 @@
  *   - `scripts/persist-fa-memory.sh` (real git bare-remote test verifying rolling `ai/memory-sync` push & clean working tree)
  */
 
-var agentMemorySync = loadModule('js/common/agentMemorySync.js');
+var memoryNoteScanner = loadModule('js/common/memoryNoteScanner.js');
+var agentMemorySync = loadModule('js/common/agentMemorySync.js', makeRequire({ './memoryNoteScanner.js': memoryNoteScanner }));
 var memoryBranchSync = loadModule('js/sm/memoryBranchSync.js');
 
 suite('agentMemorySync — config, overlay, and tag-matched appendix', function() {
@@ -133,7 +134,7 @@ suite('agentMemorySync — config, overlay, and tag-matched appendix', function(
         assert.equal(unstageFallback.overlaid, true);
 
         assert.equal(agentMemorySync.prepareLegFromAmbientGlobals('dev', { memory: { enabled: false } }, {}, null, null, '').active, false);
-        var modScoped = loadModule('js/common/agentMemorySync.js', null, {
+        var modScoped = loadModule('js/common/agentMemorySync.js', makeRequire({ './memoryNoteScanner.js': memoryNoteScanner }), {
             file_exists: function() { return true; },
             file_read: function() { return '# Mem'; },
             file_write: function() {},
@@ -149,14 +150,82 @@ suite('agentMemorySync — config, overlay, and tag-matched appendix', function(
 
 suite('isAgentMemoryAvailable condition — provider gating', function() {
 
-    test('returns false when AI_AGENT_PROVIDER is fa (fa uses native memory tools + fa.sh conditional prompt)', function() {
+    test('returns true for BOTH fa and non-fa providers when appendix file is materialized', function() {
         var cond = loadModule('js/conditions/isAgentMemoryAvailable.js', null, {
             file_read: function() { return '## Project Self-Learning Memory\n'; },
             file_exists: function() { return false; },
             cli_execute_command: function() { return 'fa'; }
         });
-        assert.equal(cond.action({}), false);
-        assert.equal(cond.action({ envVariables: { AI_AGENT_PROVIDER: 'fa' } }), false);
+        assert.equal(cond.action({}), true);
+        assert.equal(cond.action({ envVariables: { AI_AGENT_PROVIDER: 'fa' } }), true);
+        assert.equal(cond.resolveProviderName({ envVariables: { AI_AGENT_PROVIDER: 'fa' } }), 'fa');
+        assert.equal(cond.resolveProviderName({}), 'fa');
+    });
+
+    test('direct notes/*.md frontmatter scan extracts & ranks role/subsystem tags when agent_memory CLI is absent (fa runner)', function() {
+        var written = {};
+        var noteA = [
+            '---',
+            'rev: 1',
+            'id: "n_1041_3ef6"',
+            'tags: ["#note", "#source_agent", "review-watch", "ci", "workflow-classifier"]',
+            '---',
+            '',
+            '# Note: n_1041_3ef6',
+            '',
+            'Always union body+comment markers unconditionally.',
+            '',
+            '**By:** [[agent]]'
+        ].join('\n');
+        var noteB = [
+            '---',
+            'rev: 1',
+            'id: "n_1042_0001"',
+            'tags: ["#note", "review-watch", "timers"]',
+            '---',
+            '',
+            'Timer general review note.'
+        ].join('\n');
+        var noteSensitive = [
+            '---',
+            'id: "n_9999"',
+            'sensitive: true',
+            'tags: ["review-watch", "ci"]',
+            '---',
+            '',
+            'Private contact note must never enter appendix.'
+        ].join('\n');
+        var res = agentMemorySync.overlayMemoryBranchAndPrepare({
+            leg: 'review',
+            config: {},
+            customParams: {},
+            inputFolder: 'input/GH-2872',
+            contextHintText: 'scripts/ci_red_scopes.sh .github/workflows/ci.yml workflow-classifier',
+            exec: function(args) {
+                if (args.command.indexOf('command -v agent_memory') === 0) throw new Error('not installed on fa runner');
+                if (args.command.indexOf('ls -1 ".fah/memory/notes"') === 0) {
+                    return 'n_1042_0001.md\nn_1041_3ef6.md\nn_9999.md\nREADME.txt\n';
+                }
+                return 'yes\n';
+            },
+            fileExists: function() { return true; },
+            fileRead: function(opts) {
+                if (opts.path.indexOf('n_1041_3ef6.md') !== -1) return noteA;
+                if (opts.path.indexOf('n_1042_0001.md') !== -1) return noteB;
+                if (opts.path.indexOf('n_9999.md') !== -1) return noteSensitive;
+                return '';
+            },
+            fileWrite: function(opts) { written[opts.path] = opts.content; },
+            fileDelete: function() {}
+        });
+        assert.equal(res.active, true);
+        assert.equal(res.hasRoleHints, true);
+        var md = written['.dmtools/agent-memory-appendix.md'];
+        assert.contains(md, 'id=n_1041_3ef6');
+        assert.contains(md, 'Always union body+comment markers unconditionally.');
+        assert.notContains(md, 'Private contact note');
+        assert.ok(md.indexOf('n_1041_3ef6') < md.indexOf('n_1042_0001'),
+            'subsystem-matched note (ci / workflow-classifier) must rank ahead of generic role-only note');
     });
 
     test('returns true for claude-code / copilot when appendix file is non-empty, false when absent', function() {

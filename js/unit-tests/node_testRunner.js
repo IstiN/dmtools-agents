@@ -316,6 +316,7 @@ var REAL_COMMON_MODULES = {
     // shim it explicitly when they pin the enforce/shadow behavior).
     legResponseContract: 'js/common/legResponseContract.js',
     agentMemorySync: 'js/common/agentMemorySync.js',
+    memoryNoteScanner: 'js/common/memoryNoteScanner.js',
     memoryBranchSync: 'js/sm/memoryBranchSync.js'
 };
 
