@@ -766,19 +766,22 @@ suite('branchSetup.ensureLegContextLocalExcludes (gh-1318)', function() {
     test('seeds both input/ and outputs/ into .git/info/exclude when empty', function() {
         var mocks = makeFileMocks('');
         loadBranchSetup(mocks).ensureLegContextLocalExcludes();
-        assert.equal(mocks.writes.length, 8, 'input/, outputs/, the stash dir, cache*Client/, cacheTestRail/, cacheBasic*/, .dmtools-target-workingdir, and .fah/trajectories/');
+        assert.equal(mocks.writes.length, 11, 'all 11 local exclude entries');
         assert.contains(mocks.writes[3].content, 'cache*Client/');
         assert.contains(mocks.writes[4].content, 'cacheTestRail/');
         assert.contains(mocks.writes[5].content, 'cacheBasic*/');
         assert.contains(mocks.writes[6].content, '.dmtools-target-workingdir');
         assert.contains(mocks.writes[7].content, '.fah/trajectories/');
+        assert.contains(mocks.writes[8].content, '.dmtools/agent-memory-appendix.md');
+        assert.contains(mocks.writes[9].content, '.dmtools/development-mode-plan-appendix.md');
+        assert.contains(mocks.writes[10].content, '.fah/bash_jobs/');
         assert.equal(mocks.writes[0].path, '.git/info/exclude');
         assert.contains(mocks.writes[0].content, 'input/');
         assert.contains(mocks.writes[1].content, 'outputs/');
     });
 
     test('idempotent: entries already present → no write', function() {
-        var existing = '# x\ninput/\noutputs/\n.input.branch-setup-bak/\ncache*Client/\ncacheTestRail/\ncacheBasic*/\n.dmtools-target-workingdir\n.fah/trajectories/\n';
+        var existing = '# x\ninput/\noutputs/\n.input.branch-setup-bak/\ncache*Client/\ncacheTestRail/\ncacheBasic*/\n.dmtools-target-workingdir\n.fah/trajectories/\n.dmtools/agent-memory-appendix.md\n.dmtools/development-mode-plan-appendix.md\n.fah/bash_jobs/\n';
         var mocks = makeFileMocks(existing);
         loadBranchSetup(mocks).ensureLegContextLocalExcludes();
         assert.equal(mocks.writes.length, 0, 'all entries present, nothing to do');
@@ -787,12 +790,15 @@ suite('branchSetup.ensureLegContextLocalExcludes (gh-1318)', function() {
     test('partial state: only outputs/ present → the missing entries are appended', function() {
         var mocks = makeFileMocks('# keep\noutputs/\n');
         loadBranchSetup(mocks).ensureLegContextLocalExcludes();
-        assert.equal(mocks.writes.length, 7);
+        assert.equal(mocks.writes.length, 10);
         assert.contains(mocks.writes[2].content, 'cache*Client/');
         assert.contains(mocks.writes[3].content, 'cacheTestRail/');
         assert.contains(mocks.writes[4].content, 'cacheBasic*/');
         assert.contains(mocks.writes[5].content, '.dmtools-target-workingdir');
         assert.contains(mocks.writes[6].content, '.fah/trajectories/');
+        assert.contains(mocks.writes[7].content, '.dmtools/agent-memory-appendix.md');
+        assert.contains(mocks.writes[8].content, '.dmtools/development-mode-plan-appendix.md');
+        assert.contains(mocks.writes[9].content, '.fah/bash_jobs/');
         var all = mocks.writes.map(function(w) { return w.content; }).join('');
         assert.contains(all, 'input/');
         assert.contains(all, '.input.branch-setup-bak/');

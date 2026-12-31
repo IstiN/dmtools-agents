@@ -243,47 +243,25 @@ function restoreFreshInput(exec, stashed) {
  * exactly the checkout that sees regenerated input/ in single-repo
  * deployments (the collision case this seed exists for).
  */
+var LOCAL_EXCLUDE_SPECS = [
+    ['input/', '# Ticket leg input (regenerated per-run by the tracker) - must never be committed'],
+    ['outputs/', '# Job output artifacts (response.md, gate markers) - must never be committed'],
+    [INPUT_STASH_DIR + '/', '# input/ branch-setup stash (crash window must never leak into a commit)'],
+    ['cache*Client/', '# DMTools REST client caches (gh-1505 / epam/dm.ai#868) - must never be committed'],
+    ['cacheTestRail/', '# DMTools TestRail client cache (gh-1505 / epam/dm.ai#868) - must never be committed'],
+    ['cacheBasic*/', '# DMTools Basic* client caches (gh-1505 / epam/dm.ai#868) - must never be committed'],
+    ['.dmtools-target-workingdir', '# DMTools workingDir marker (epam/dm.ai#875) - must never be committed'],
+    ['.fah/trajectories/', '# FA session trajectories (epam/dm.ai#875) - must never be committed'],
+    ['.dmtools/agent-memory-appendix.md', '# DMTools memory appendix (runtime prompt input) - must never be committed'],
+    ['.dmtools/development-mode-plan-appendix.md', '# DMTools plan appendix (runtime prompt input) - must never be committed'],
+    ['.fah/bash_jobs/', '# FA background shell job logs - must never be committed']
+];
+
 function ensureLegContextLocalExcludes() {
-    ensureGitInfoExclude(
-        'input/',
-        '# Ticket leg input (regenerated per-run by the tracker) - must never be committed',
-        'Could not add input/ to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        'outputs/',
-        '# Job output artifacts (response.md, gate markers) - must never be committed',
-        'Could not add outputs/ to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        INPUT_STASH_DIR + '/',
-        '# input/ branch-setup stash (crash window must never leak into a commit)',
-        'Could not add ' + INPUT_STASH_DIR + '/ to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        'cache*Client/',
-        '# DMTools REST client caches (gh-1505 / epam/dm.ai#868) - must never be committed',
-        'Could not add cache*Client/ to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        'cacheTestRail/',
-        '# DMTools TestRail client cache (gh-1505 / epam/dm.ai#868) - must never be committed',
-        'Could not add cacheTestRail/ to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        'cacheBasic*/',
-        '# DMTools Basic* client caches (gh-1505 / epam/dm.ai#868) - must never be committed',
-        'Could not add cacheBasic*/ to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        '.dmtools-target-workingdir',
-        '# DMTools workingDir marker (epam/dm.ai#875) - must never be committed',
-        'Could not add .dmtools-target-workingdir to .git/info/exclude:'
-    );
-    ensureGitInfoExclude(
-        '.fah/trajectories/',
-        '# FA session trajectories (epam/dm.ai#875) - must never be committed',
-        'Could not add .fah/trajectories/ to .git/info/exclude:'
-    );
+    for (var i = 0; i < LOCAL_EXCLUDE_SPECS.length; i++) {
+        var entry = LOCAL_EXCLUDE_SPECS[i];
+        ensureGitInfoExclude(entry[0], entry[1], 'Could not add ' + entry[0] + ' to .git/info/exclude:');
+    }
 }
 
 /**

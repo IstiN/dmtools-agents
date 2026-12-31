@@ -315,6 +315,7 @@ var REAL_COMMON_MODULES = {
     // BOTH dev post-actions; suites resolve it for real (integration suites
     // shim it explicitly when they pin the enforce/shadow behavior).
     legResponseContract: 'js/common/legResponseContract.js',
+    gitStaging: 'js/common/gitStaging.js',
     agentMemorySync: 'js/common/agentMemorySync.js',
     memoryNoteScanner: 'js/common/memoryNoteScanner.js',
     memoryBranchSync: 'js/sm/memoryBranchSync.js'
