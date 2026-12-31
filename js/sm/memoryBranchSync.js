@@ -165,17 +165,26 @@ function verifyRefreshedDiff(deps, repoInfo, policy, fallbackSha) {
         deps.warn('  🛑 memory-sync REFUSED after refresh on ' + policy.syncBranch + ' (' + check.reason + '): ' + check.offending.join(', '));
         return { ok: false, result: { synced: false, reason: check.reason, offending: check.offending } };
     }
-    return { ok: true, headSha: headShaFromObj(recheck, fallbackSha) };
+    var sha = headShaFromObj(recheck, fallbackSha);
+    if (!sha) return { ok: false, result: { synced: false, reason: 'missing-head-sha' } };
+    return { ok: true, headSha: sha };
 }
 
 function refreshAndVerifySyncHead(deps, repoInfo, policy, cmp) {
     var headSha = headShaFromObj(cmp, null);
-    if (!(cmp.behind_by > 0)) return { ok: true, headSha: headSha };
+    var needsRefresh = cmp.behind_by == null || cmp.behind_by > 0;
+    if (!needsRefresh && headSha) return { ok: true, headSha: headSha };
     var msg = 'chore(memory): refresh ' + policy.syncBranch + ' from ' + policy.baseBranch + ' [skip ci]';
     var refreshed = postMergeBranches(deps, repoInfo, policy.syncBranch, policy.baseBranch, msg);
     return verifyRefreshedDiff(deps, repoInfo, policy, headShaFromObj(refreshed, headSha));
 }
 
+/**
+ * Stamps the deployment's bridge-free validationChecks (same check-runs the SM
+ * stamps on verified PR heads) ONLY on the exact commit `headSha` that already
+ * passed `allFilesWithinMemoryDir` (100% `.fah/memory/**` markdown/provenance,
+ * zero executable or workflow files) AND is merged by immutable SHA below.
+ */
 function stampMemoryChecksQuietly(deps, repoInfo, headSha) {
     if (!headSha || typeof deps.stampValidationChecks !== 'function') return;
     try {
@@ -185,11 +194,10 @@ function stampMemoryChecksQuietly(deps, repoInfo, headSha) {
     }
 }
 
-function mergeSyncBranchIntoBase(deps, repoInfo, baseBranch, syncBranch, trigger) {
+function mergeSyncHeadIntoBase(deps, repoInfo, baseBranch, verifiedHeadSha, trigger) {
     var msg = 'chore(memory): sync project agent memory (' + trigger + ') [skip ci]';
-    return postMergeBranches(deps, repoInfo, baseBranch, syncBranch, msg);
+    return postMergeBranches(deps, repoInfo, baseBranch, verifiedHeadSha, msg);
 }
-
 function deleteMergedSyncBranchQuietly(deps, repoInfo, syncBranch) {
     try {
         var endpoint = 'repos/' + repoInfo.owner + '/' + repoInfo.repo + '/git/refs/heads/' + syncBranch;
@@ -225,7 +233,7 @@ function performBaseMerge(deps, repoInfo, policy, cmp, trigger) {
         var prep = refreshAndVerifySyncHead(deps, repoInfo, policy, cmp);
         if (!prep.ok) return prep.result;
         stampMemoryChecksQuietly(deps, repoInfo, prep.headSha);
-        return finishBaseMerge(deps, repoInfo, policy, mergeSyncBranchIntoBase(deps, repoInfo, policy.baseBranch, policy.syncBranch, trigger), trigger);
+        return finishBaseMerge(deps, repoInfo, policy, mergeSyncHeadIntoBase(deps, repoInfo, policy.baseBranch, prep.headSha, trigger), trigger);
     } catch (eMerge) {
         deps.warn('  ⚠️  memory-sync merge ' + policy.syncBranch + ' → ' + policy.baseBranch + ' skipped (' + String(eMerge.message || eMerge) + ')');
         return { synced: false, reason: 'merge-failed' };

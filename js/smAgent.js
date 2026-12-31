@@ -74,6 +74,7 @@ var jobTicketInputsModule = require('./common/jobTicketInputs.js');
 var branchRefreshModule = require('./sm/branchRefresh.js');
 var checkRunCuresModule = require('./sm/checkRunCures.js');
 var guestTransplantRunnerModule = require('./sm/guestTransplantRunner.js');
+var autopilotRunnerModule = require('./sm/autopilotRunner.js');
 var localAndStateRunnerModule = require('./sm/localAndStateRunner.js');
 var mergeAndParkProbesModule = require('./sm/mergeAndParkProbes.js');
 var parkAndActorProbesModule = require('./sm/parkAndActorProbes.js');
@@ -347,7 +348,7 @@ function buildActionHandlerDeps(ticketHelpers) {
         rvDeps: buildReworkVerdictsDeps(), pDeps: buildProbesDeps(), wdDeps: buildWorkflowDispatchDeps(), gtDeps: buildGuestTransplantDeps(),
         parkAndActorProbesModule: parkAndActorProbesModule, verdictAndFailStateModule: verdictAndFailStateModule,
         reworkAndVerdictsModule: reworkAndVerdictsModule, workflowDispatchModule: workflowDispatchModule,
-        mergeAndParkProbesModule: mergeAndParkProbesModule, guestTransplantRunnerModule: guestTransplantRunnerModule,
+        mergeAndParkProbesModule: mergeAndParkProbesModule, guestTransplantRunnerModule: guestTransplantRunnerModule, autopilotRunnerModule: autopilotRunnerModule,
         validationProbesModule: validationProbesModule, checkRunCuresModule: checkRunCuresModule,
         workflowRunTrackingModule: workflowRunTrackingModule, tickOrchestratorModule: tickOrchestratorModule,
         closeIssue: function (r, n) { github_close_issue({ workspace: r.owner, repository: r.repo, number: n }); },

@@ -392,7 +392,7 @@ function bindActionHandlerDeps(d, m, ticketHelpers) {
   d.enrollAutopilotPrAction = function (r, t, cfg, logins, trustedActors) {
     var runnerDeps = Object.assign({}, m.gtDeps);
     runnerDeps.tracker = d.githubTracker(r);
-    return m.autopilotRunnerModule.enrollAutopilotPrAction(runnerDeps, r, t, cfg, logins, trustedActors);
+    return (m.autopilotRunnerModule || autopilotRunnerModule).enrollAutopilotPrAction(runnerDeps, r, t, cfg, logins, trustedActors);
   };
   d.resolveHeadSha = m.resolveHeadSha;
   d.freshHeadSha = m.freshHeadSha;
