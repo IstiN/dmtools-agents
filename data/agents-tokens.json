@@ -356,5 +356,19 @@
       "model": "glm-5.3-flash",
       "runId": "52968879887"
     }
+  ],
+  "pr-1643": [
+    {
+      "leg": "review",
+      "at": "2026-12-31T15:04:01Z",
+      "prompt": 63835,
+      "completion": 3017,
+      "total": 66852,
+      "cacheRead": 291328,
+      "requests": 9,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "52986514826"
+    }
   ]
 }
