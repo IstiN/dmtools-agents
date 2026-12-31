@@ -184,7 +184,7 @@ function hasAgentMemoryBinary(execFn, workingDir) {
 
 function listNoteFilesOnDisk(execFn, workingDir, agentMemoryPath) {
     try {
-        var out = String(runInDir(execFn, 'ls -1 "' + agentMemoryPath + '/notes" 2>/dev/null', workingDir, true) || '').trim();
+        var out = String(runInDir(execFn, 'ls -1t "' + agentMemoryPath + '/notes" 2>/dev/null', workingDir, true) || '').trim();
         return out ? out.split(/\r?\n/) : [];
     } catch (e) {
         return [];

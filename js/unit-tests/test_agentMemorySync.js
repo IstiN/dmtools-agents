@@ -203,7 +203,7 @@ suite('isAgentMemoryAvailable condition — provider gating', function() {
             contextHintText: 'scripts/ci_red_scopes.sh .github/workflows/ci.yml workflow-classifier',
             exec: function(args) {
                 if (args.command.indexOf('command -v agent_memory') === 0) throw new Error('not installed on fa runner');
-                if (args.command.indexOf('ls -1 ".fah/memory/notes"') === 0) {
+                if (args.command.indexOf('ls -1t ".fah/memory/notes"') === 0) {
                     return 'n_1042_0001.md\nn_1041_3ef6.md\nn_9999.md\nREADME.txt\n';
                 }
                 return 'yes\n';
@@ -226,6 +226,22 @@ suite('isAgentMemoryAvailable condition — provider gating', function() {
         assert.notContains(md, 'Private contact note');
         assert.ok(md.indexOf('n_1041_3ef6') < md.indexOf('n_1042_0001'),
             'subsystem-matched note (ci / workflow-classifier) must rank ahead of generic role-only note');
+    });
+
+    test('rejects YAML boolean variants of sensitive flag on both markdown scan and CLI JSON paths', function() {
+        var variants = ['sensitive: True', 'sensitive: TRUE', 'sensitive: "true"', 'sensitive: \'yes\'', 'sensitive: on', 'private: true'];
+        for (var i = 0; i < variants.length; i++) {
+            var raw = ['---', 'id: "n_s"', variants[i], 'tags: ["review-watch"]', '---', '', 'Secret'].join('\n');
+            assert.equal(agentMemorySync.parseMarkdownNoteContent(raw), null, 'must reject ' + variants[i]);
+        }
+        var cliJson = JSON.stringify([
+            { note: { id: 'n_1', text: 'Leak via boolean', sensitive: true, tags: ['review-watch'] } },
+            { note: { id: 'n_2', text: 'Leak via tag', tags: ['review-watch', '#sensitive'] } },
+            { note: { id: 'n_3', text: 'Public rule', sensitive: false, tags: ['review-watch'] } }
+        ]);
+        var out = memoryNoteScanner.parseSearchTagsOutput(cliJson, ['review-watch'], []);
+        assert.notContains(out, 'Leak');
+        assert.contains(out, 'Public rule');
     });
 
     test('returns true for claude-code / copilot when appendix file is non-empty, false when absent', function() {

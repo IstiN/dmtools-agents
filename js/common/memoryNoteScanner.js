@@ -33,19 +33,32 @@ function firstNonEmptyField(a, b, c) {
     return b || c || '';
 }
 
+function isTruthyFlag(val) {
+    if (val === true || val === 1) return true;
+    if (typeof val !== 'string') return false;
+    return /^["']?(true|yes|on|1)["']?$/i.test(val.trim());
+}
+
+function isSensitiveRecord(rec, r, tags) {
+    if (isTruthyFlag(rec.sensitive) || isTruthyFlag(r.sensitive)) return true;
+    return hasIntersection(tags, ['sensitive', 'private', 'hidden']);
+}
+
 function unwrapMemoryRecord(item) {
     var r = item || {};
     var rec = selectNestedRecord(r);
+    var tags = rec.tags || r.tags || [];
     var rawText = firstNonEmptyField(rec.text, rec.content, rec.title) || r.text || '';
     return {
         id: rec.id || r.id || '',
-        tags: rec.tags || r.tags || [],
+        tags: tags,
+        sensitive: isSensitiveRecord(rec, r, tags),
         text: String(rawText).replace(/\s+/g, ' ').trim()
     };
 }
 
 function scoreMemoryEntry(entry, roleTags, extraTags) {
-    if (!entry.text || !hasIntersection(entry.tags, roleTags)) return 0;
+    if (entry.sensitive || !entry.text || !hasIntersection(entry.tags, roleTags)) return 0;
     return extraTags.length && hasIntersection(entry.tags, extraTags) ? 2 : 1;
 }
 
@@ -108,7 +121,7 @@ function splitNoteFrontmatter(text) {
     var end = text.indexOf('\n---', 3);
     if (end === -1) return null;
     var fm = text.slice(4, end);
-    if (/^sensitive:\s*true\b/m.test(fm)) return null;
+    if (/^(sensitive|private|hidden):\s*["']?(true|yes|on|1)["']?\s*$/im.test(fm)) return null;
     return { fm: fm, body: text.slice(end + 4) };
 }
 
@@ -138,8 +151,8 @@ function readMarkdownNoteSafe(fileReadFn, fullPath) {
 
 function collectRecentNotes(fileReadFn, prefix, agentMemoryPath, files) {
     var items = [];
-    var start = Math.max(0, files.length - 200);
-    for (var i = start; i < files.length; i++) {
+    var limit = Math.min(files.length, 200);
+    for (var i = 0; i < limit; i++) {
         var name = String(files[i] || '').trim();
         if (name.slice(-3) !== '.md') continue;
         var parsed = readMarkdownNoteSafe(fileReadFn, prefix + agentMemoryPath + '/notes/' + name);
