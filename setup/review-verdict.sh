@@ -163,12 +163,30 @@ read_comments_verdict() {
     [ -n "$file" ] && [ -r "$file" ] || return 0
     local bodies
     bodies="$(jq -r --arg ma "${MACHINE_AUTHOR:-}" '
-        (if type == "array" then .[] else . end)
-        | ((.author // "")
-           | if type == "object" then (.login // "") else tostring end) as $a
-        | select(($a | test("\\[bot\\]$")) or ($a != "" and $a == $ma))
-        | (.body // "")' "$file" 2>/dev/null || true)"
+        ([($ma | split(",")[] | gsub("^\\s+|\\s+$"; "") | select(. != ""))] | unique) as $exact_mas
+        | ([$exact_mas[] | select(test("\\[bot\\]$")) | sub("\\[bot\\]$"; "")] | unique) as $bot_bare_mas
+        | (if type == "array" then .[] else . end)
+        | . as $item
+        | (($item.author // "") | if type == "object" then (.login // "") else tostring end) as $login
+        | (($item.type // "")
+           | if . != "" then tostring
+             elif (($item.author // null) | type == "object") then ($item.author.__typename // $item.author.type // "")
+             else "" end) as $atype
+        | select(($login | test("\\[bot\\]$"))
+                 or ($login != "" and ($exact_mas | index($login) != null))
+                 or ($atype == "Bot" and $login != "" and ($bot_bare_mas | index($login) != null)))
+        | ($item.body // "")' "$file" 2>/dev/null || true)"
     [ -n "$bodies" ] || return 0
+    local marker_verdict
+    marker_verdict="$(printf '%s\n' "$bodies" \
+        | sed -nE 's/.*<!-- dmtools:review-verdict (\{.*\}) -->.*/\1/p' \
+        | tail -1 \
+        | jq -r '.verdict // empty' 2>/dev/null \
+        | normalize_recommendation || true)"
+    if [ -n "$marker_verdict" ]; then
+        echo "$marker_verdict"
+        return 0
+    fi
     if printf '%s\n' "$bodies" \
         | grep -qE 'CHANGES[_ ]REQUESTED|REQUEST_CHANGES|\bBLOCK(ED)?\b'; then
         echo "REQUEST_CHANGES"

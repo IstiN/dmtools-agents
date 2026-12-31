@@ -66,6 +66,9 @@ function _prInfoHeader(prDetails) {
     prInfo += '- **Author**: ' + (prDetails.user ? prDetails.user.login : 'unknown') + '\n';
     prInfo += '- **Branch**: `' + (prDetails.head ? prDetails.head.ref : 'unknown') +
               '` → `' + (prDetails.base ? prDetails.base.ref : 'unknown') + '`\n';
+    if (prDetails.head && prDetails.head.sha) {
+        prInfo += '- **Head SHA**: `' + prDetails.head.sha + '`\n';
+    }
     prInfo += forkCheckout.forkHeadInfoLine(prDetails);
     return prInfo;
 }

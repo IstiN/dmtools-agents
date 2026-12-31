@@ -38,18 +38,18 @@ fi
   issue_comments_json="${verdict_dir}/issue_comments.json"
   if [ -n "$pr" ]; then
     gh pr view "$pr" --repo "$repo" --json comments,reviews \
-      --jq '[(.comments // [])[] | {author: (.author.login // ""), body}] + [(.reviews // [])[] | {author: (.author.login // ""), body}]' \
+      --jq '[(.comments // [])[] | {author: (.author.login // ""), type: (.author.__typename // .author.type // ""), body}] + [(.reviews // [])[] | {author: (.author.login // ""), type: (.author.__typename // .author.type // ""), body}]' \
       > "$pr_comments_json" 2>/dev/null || rm -f "$pr_comments_json"
   fi
   gh issue view "$NUMBER" --repo "$repo" --json comments \
-    --jq '[(.comments // [])[] | {author: (.author.login // ""), body}]' \
+    --jq '[(.comments // [])[] | {author: (.author.login // ""), type: (.author.__typename // .author.type // ""), body}]' \
     > "$issue_comments_json" 2>/dev/null || rm -f "$issue_comments_json"
   # machineAuthor resolution order #2 (js/common/machineAuthor.js):
   # deployments that set the per-repo .dmtools/config.js knob but
   # not the workflow input. Best-effort — empty on miss (then only
   # *[bot] comment authors are trusted).
   if [ -z "${MACHINE_AUTHOR:-}" ] && [ -r .dmtools/config.js ]; then
-    MACHINE_AUTHOR="$(sed -nE 's/.*machineAuthor["'\'']?[[:space:]]*:[[:space:]]*["'\'']([A-Za-z0-9._-]+)["'\''].*/\1/p' .dmtools/config.js | head -1)"
+    MACHINE_AUTHOR="$(sed -nE 's/.*machineAuthor["'\'']?[[:space:]]*:[[:space:]]*["'\'']([A-Za-z0-9._,\[\] -]+)["'\''].*/\1/p' .dmtools/config.js | head -1)"
   fi
   # Wave 2 (owner 2026-10-01): the verdict logic versions WITH the
   # reviewed pack — the unpacked pack's loop/verdict.sh WINS; the

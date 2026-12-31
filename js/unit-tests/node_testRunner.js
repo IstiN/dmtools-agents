@@ -150,22 +150,54 @@ function file_list(args) {
     return JSON.stringify({ entries: fs.readdirSync(dir).map(function(n) { return path.join(dir, n); }).sort() });
 }
 
-var moduleFactoryCache = {};
+var moduleFactoryCache = Object.create(null);
 
-// Compiled factories are cached per (path, mock-name set): re-evaluating the whole
-// module source on every loadModule call kept every parsed Source alive in GraalJS
-// (tens of thousands of compilations, multi-GB heap). Mock values are passed in per
-// call, so every call still gets fresh module state.
-function compiledModuleFactory_(modulePath, code, keys) {
-    var sig = modulePath + '|' + keys.join(',');
-    var cached = moduleFactoryCache[sig];
-    if (cached && cached.code === code) return cached.factory;
-    var preamble = keys.indexOf('__dirname') === -1 ? 'var __dirname = undefined;\n' : '';
-    for (var i = 0; i < keys.length; i++) {
-        preamble += 'var ' + keys[i] + ' = _testMocks_["' + keys[i] + '"];\n';
+function _codeFingerprint_(s) {
+    var n = s.length;
+    var h1 = 2166136261;
+    var h2 = 1315423911;
+    var step = n > 4096 ? Math.floor(n / 1024) : 1;
+    for (var i = 0; i < n; i += step) {
+        var c = s.charCodeAt(i);
+        h1 = Math.imul(h1 ^ c, 16777619);
+        h2 = Math.imul(h2 ^ (c + i), 2654435761);
     }
-    var factory = eval('(function(module, exports, require, _testMocks_) {\n' + preamble + code + '\n})');
-    moduleFactoryCache[sig] = { code: code, factory: factory };
+    return (h1 >>> 0).toString(36) + '_' + (h2 >>> 0).toString(36) + ':' + n;
+}
+
+function _mockScopeFor_(mocks) {
+    var src = mocks || {};
+    var box = Object.create(null);
+    var keys = Object.keys(src);
+    for (var i = 0; i < keys.length; i++) box[keys[i]] = src[keys[i]];
+    if (!('__dirname' in src)) box.__dirname = undefined;
+    return new Proxy(box, {
+        has: function(t, k) {
+            return typeof k !== 'symbol' && Object.prototype.hasOwnProperty.call(t, k);
+        },
+        get: function(t, k) {
+            return k === Symbol.unscopables ? undefined : t[k];
+        },
+        set: function(t, k, v) {
+            if (Object.prototype.hasOwnProperty.call(t, k) || !(k in global)) t[k] = v;
+            else global[k] = v;
+            return true;
+        }
+    });
+}
+
+// ONE compiled factory per module file (not per mock-key permutation): `with (_mockScope_)`
+// binds per-call mock names dynamically without re-compiling 700+ KB nyc-instrumented
+// sources 300+ times across distinct mock bags (~2.5 GB V8 Script/AST heap savings),
+// and stores only a short fingerprint instead of retaining raw code strings.
+function compiledModuleFactory_(modulePath, code) {
+    var normPath = String(modulePath).replace(/^\.\//, '').replace(/^agents\//, '');
+    var tag = _codeFingerprint_(code);
+    var cached = moduleFactoryCache[normPath];
+    if (cached && cached.tag === tag) return cached.factory;
+    var body = code.replace(/^((?:\s|\/\/[^\n]*|\/\*[\s\S]*?\*\/)*)(['"]use strict['"]\s*;?)/, '$1/* $2 */');
+    var factory = eval('(function(module, exports, require, _mockScope_) { with (_mockScope_) {\n' + body + '\n} })');
+    moduleFactoryCache[normPath] = { tag: tag, factory: factory };
     return factory;
 }
 
@@ -175,15 +207,13 @@ function loadModule(modulePath, requireFn, mocks) {
         throw new Error('loadModule: cannot read file: ' + modulePath);
     }
 
-    var _testMocks_ = mocks || {};
-    var factory = compiledModuleFactory_(modulePath, code, Object.keys(_testMocks_));
-
+    var factory = compiledModuleFactory_(modulePath, code);
     var _testModule_ = { exports: {} };
     var _testRequire_ = requireFn || function(id) {
         throw new Error('loadModule: require("' + id + '") not provided for ' + modulePath);
     };
 
-    factory(_testModule_, _testModule_.exports, _testRequire_, _testMocks_);
+    factory(_testModule_, _testModule_.exports, _testRequire_, _mockScopeFor_(mocks));
 
     return _testModule_.exports;
 }
@@ -244,6 +274,7 @@ var REAL_COMMON_MODULES = {
     reviewPoolAggregate: 'js/common/reviewPoolAggregate.js',
     reviewPoolLegSetup: 'js/common/reviewPoolLegSetup.js',
     reviewPoolPost: 'js/common/reviewPoolPost.js',
+    reworkBasePreservation: 'js/common/reworkBasePreservation.js',
     // gh-1585: nakedPrReconcile hoisted a sibling require on reworkLoopGuard
     // (the lap-record read for the rework-arm evidence gate). The chain is
     // pure end-to-end: reworkLoopGuard → machineAuthor + reviewVerdicts —
@@ -589,7 +620,7 @@ global.scmReal = scmReal;
 function runTestFile(filePath) {
     console.log('\n📂 ' + filePath);
     try {
-        eval(file_read(filePath));
+        (function() { eval(file_read(filePath)); })();
     } catch (e) {
         _results_.failed++;
         console.log('  ❌ Error in test file: ' + (e.message || e));

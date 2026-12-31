@@ -579,9 +579,9 @@ run_fa() {
   set +e
   if [ -n "${FA_PROVIDER_API_KEY:-}" ] && [ -n "${FA_KEY_ENV_VAR:-}" ] \
      && [ -z "${!FA_KEY_ENV_VAR:-}" ]; then
-    env "${FA_KEY_ENV_VAR}=${FA_PROVIDER_API_KEY}" "${cmd[@]}" 2>&1 | tee "$agent_log"
+    env -u FA_LOG_FILE "${FA_KEY_ENV_VAR}=${FA_PROVIDER_API_KEY}" "${cmd[@]}" 2>&1 | tee "$agent_log"
   else
-    "${cmd[@]}" 2>&1 | tee "$agent_log"
+    env -u FA_LOG_FILE "${cmd[@]}" 2>&1 | tee "$agent_log"
   fi
   local exit_code=${PIPESTATUS[0]}
   set -e

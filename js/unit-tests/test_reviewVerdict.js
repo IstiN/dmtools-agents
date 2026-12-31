@@ -320,6 +320,38 @@ suite('setup/review-verdict.sh: verdict fallback chain (gh-305)', function () {
         assert.equal(r.source, 'pr_review_json');
     });
 
+    test('CSV MACHINE_AUTHOR + GitHub App Bot type matching + lookalike spoofing rejection + dmtools:review-verdict marker', function () {
+        var r = rvDecide({
+            prComments: '[' +
+                '{"author":"dmtools-factory-bot","type":"Bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"4b11977\\",\\"verdict\\":\\"REQUEST_CHANGES\\",\\"blocking\\":1} -->\\n🤖 Automated review record."}]',
+            machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot[bot]'
+        });
+        assert.equal(r.decision, 'rework');
+        assert.equal(r.source, 'pr_comments');
+
+        var spoof = rvDecide({
+            prComments: '[' +
+                '{"author":"dmtools-factory-bot","type":"User","body":"<!-- dmtools:review-verdict {\\"head\\":\\"4b11977\\",\\"verdict\\":\\"APPROVE\\"} -->"}]',
+            machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot[bot]'
+        });
+        assert.equal(spoof.decision, 'unknown', 'SAFETY: human User registering bare lookalike login cannot spoof configured *[bot]');
+
+        var spoofNoType = rvDecide({
+            prComments: '[' +
+                '{"author":"dmtools-factory-bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"4b11977\\",\\"verdict\\":\\"APPROVE\\"} -->"}]',
+            machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot[bot]'
+        });
+        assert.equal(spoofNoType.decision, 'unknown', 'SAFETY: bare login without type=Bot does not match configured *[bot]');
+
+        var r2 = rvDecide({
+            prComments: '[' +
+                '{"author":"dmtools-factory-bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"111\\",\\"verdict\\":\\"REQUEST_CHANGES\\"} -->"},' +
+                '{"author":"dmtools-factory-bot","body":"<!-- dmtools:review-verdict {\\"head\\":\\"222\\",\\"verdict\\":\\"APPROVE\\"} -->"}]',
+            machineAuthor: 'ai-teammate,github-actions[bot],dmtools-factory-bot'
+        });
+        assert.equal(r2.decision, 'approve', 'exact configured login matches and latest dmtools:review-verdict marker wins');
+    });
+
     // Cleanup (suite body runs synchronously after the last test()).
     try {
         cli_execute_command({ command: 'bash -c "rm -rf .dmtools/test-tmp"' });

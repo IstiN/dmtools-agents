@@ -1047,23 +1047,22 @@ function dismissEachChangeRequest(scm, pullRequestId, reviews) {
  * verdict without a head is exactly the pathology this fixes, so the post is
  * skipped when the sha cannot be resolved.
  */
-function postVerdictRecord(scm, repoInfo, prNumber, isApproved, recommendation, issueCounts, provider) {
+function postVerdictRecord(scm, repoInfo, prNumber, isApproved, recommendation, issueCounts, provider, pinnedHeadSha) {
     try {
-        return postVerdictRecordChecked(scm, repoInfo, prNumber, isApproved, recommendation, issueCounts, provider);
+        return postVerdictRecordChecked(scm, repoInfo, prNumber, isApproved, recommendation, issueCounts, provider, pinnedHeadSha);
     } catch (e) {
         console.warn('verdict record post failed (non-fatal):', e.message || e);
         return null;
     }
 }
 
-function postVerdictRecordChecked(scm, repoInfo, prNumber, isApproved, recommendation, issueCounts, provider) {
+function postVerdictRecordChecked(scm, repoInfo, prNumber, isApproved, recommendation, issueCounts, provider, pinnedHeadSha) {
     // The same probe feeds the density audit (gh-1351): the PR object's
     // additions field sizes the 💡/🪶 thread cap. null → the audit skips.
     var prObj = probePrObject(repoInfo, prNumber);
-    if (prObj === null) return null;
-    var headSha = headShaOfObject(prObj);
+    var headSha = pinnedHeadSha || headShaOfObject(prObj);
     if (!headSha) {
-        console.warn('verdict record: PR #' + prNumber + ' has no head sha — record not posted');
+        if (prObj !== null) console.warn('verdict record: PR #' + prNumber + ' has no head sha — record not posted');
         return null;
     }
     stampVerdictRecord(scm, prNumber, headSha, isApproved, recommendation, issueCounts, provider);
@@ -1507,8 +1506,8 @@ function roundHeadContextOf(pr, repoInfo) {
         console.warn('reviewer pool: no PR attached to this run — the round aggregation is skipped');
         return null;
     }
-    var prObj = repoInfo ? probePrObject(repoInfo, pr.number) : null;
-    var headSha = prObj ? headShaOfObject(prObj) : null;
+    var headSha = pr.headSha;
+    if (!headSha && repoInfo) headSha = headShaOfObject(probePrObject(repoInfo, pr.number));
     if (!headSha) {
         console.warn('reviewer pool: no head sha resolved — the round aggregation is skipped ' +
             '(head-carried markers would be dead letters)');
@@ -2326,6 +2325,8 @@ function applyPRInfoMarkdown(prInfo, prAnchor, pr) {
     pr.url = parsed.prUrl;
     pr.branch = parsed.prBranch;
     pr.author = parsed.prAuthor;
+    var shaMatch = prInfo.match(/\*\*Head SHA\*\*:\s*`?([0-9a-fA-F]{7,40})`?/);
+    if (shaMatch) pr.headSha = shaMatch[1];
     console.log('Found PR info in input folder: #' + pr.number);
     return true;
 }
@@ -2501,17 +2502,18 @@ function addPRLabelQuietlyDetailed(scm, prNumber, label, warnPrefix) {
     }
 }
 
-function applyPRApprovalOutcome(ctx, pr, isApproved, recommendation) {
+function applyPRApprovalOutcome(ctx, pr, isApproved, recommendation, liveHeadSha) {
     if (!isApproved) {
         // STATE 2: REQUEST_CHANGES / BLOCK → do NOT merge
         console.log('PR has issues (' + recommendation + ') - will NOT merge, returning ticket to In Development');
         return;
     }
+    if (pr.headSha && liveHeadSha !== pr.headSha) {
+        var liveDesc = liveHeadSha ? ('moved mid-review (' + pr.headSha.substring(0, 7) + ' → ' + liveHeadSha.substring(0, 7) + ')') : 'could not be verified live (PR probe failed)';
+        console.warn('⏭️ PR #' + pr.number + ' head ' + liveDesc + ' — withholding pr_approved until the head is verified');
+        return;
+    }
     // STATE 1: APPROVE → label PR and Jira ticket; SM will retry merge when CI passes.
-    // Owner rule: auto-APPROVE applies to EXTERNAL PRs too —
-    // pr_approved arms the SM merge pipeline (validate → merge)
-    // for any author. Only auto-REWORK stays machine-author-gated
-    // (the re-arm in finishPRAnchoredReview).
     addPRLabelQuietly(ctx.scm, pr.number, LABELS.PR_APPROVED,
         '✅ Added pr_approved label to GitHub PR #' + pr.number,
         'Failed to add pr_approved label to GitHub PR:');
@@ -2554,7 +2556,7 @@ function postGitHubReview(ctx, pr, repoInfo, reviewData, isApproved, recommendat
     // (head sha + effective verdict + census) the tick reconciles
     // per head — see js/common/reviewVerdicts.js. Returns the probed
     // PR object (null when the probe failed) for the density audit.
-    var prObj = postVerdictRecord(ctx.scm, repoInfo, pr.number, isApproved, recommendation, issueCounts, scmProviderOf(ctx.config));
+    var prObj = postVerdictRecord(ctx.scm, repoInfo, pr.number, isApproved, recommendation, issueCounts, scmProviderOf(ctx.config), pr.headSha);
 
     // gh-1351 machine density audit (§4.6): posted 💡/🪶 threads vs the
     // policy cap for the diff size — warn-only, never fails the leg.
@@ -2565,7 +2567,7 @@ function postGitHubReview(ctx, pr, repoInfo, reviewData, isApproved, recommendat
     postFindingRegistryUpdate(ctx, pr, reviewData);
 
     // Step 5: Two-state outcome
-    applyPRApprovalOutcome(ctx, pr, isApproved, recommendation);
+    applyPRApprovalOutcome(ctx, pr, isApproved, recommendation, headShaOfObject(prObj));
 
     // Opt-in: formal review decision (Approve / Request Changes via the
     // real Review API), independent of the pr_approved label logic above.
@@ -3368,5 +3370,8 @@ if (typeof module !== 'undefined' && module.exports) {
         filterStampSection,
         appendDroppedSection,
         stampDemotionNotesOnFiles
+        , roundHeadContextOf,
+        applyPRInfoMarkdown,
+        applyPRApprovalOutcome
     };
 }

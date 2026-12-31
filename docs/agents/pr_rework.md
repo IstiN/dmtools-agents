@@ -18,5 +18,6 @@ Configured via `customParams` in the agent JSON or the project `.dmtools/config.
 - `removeLabels` — list of labels removed from the ticket after a successful run.
 - `scmProvider` — SCM provider override (`github`, `gitlab`, …) for this run.
 - `targetRepository` — repository override block (`owner`, `repo`, `baseBranch`, `workingDir`) — run the work against this repository instead of the project default.
+- `strictBasePreservation` — when `true`, fail the rework push (instead of logging a warning) if conflict resolution on files listed in `merge_conflicts.md` drops upstream lines from `origin/<baseBranch>`. Leftover git conflict markers always fail the push regardless of this flag.
 
 - `responseTarget`: `"scm"` — `outputs/response.md` becomes the PR body/comment, so the output-format prompt is GitHub-Flavored Markdown even on Jira (conditions `isResponseToScm.js` / `isResponseToTracker.js`).
