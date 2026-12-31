@@ -123,11 +123,14 @@ if [ "${#TEST_FILES[@]}" -gt 0 ]; then
   cp -R "$REPO_ROOT/js" "$OVERLAY/js"
   cp -R "$TMP_WORK/instrumented/js/." "$OVERLAY/js/"
   ln -s "$OVERLAY" "$OVERLAY/agents"
+  SCRATCH_GIT="$TMP_WORK/overlay.git"
+  git init --bare -q "$SCRATCH_GIT"
+  git -C "$REPO_ROOT" ls-files -s | GIT_DIR="$SCRATCH_GIT" git update-index --index-info
 
   COV_JSON="$TMP_WORK/coverage/coverage-final.json"
   (
     cd "$OVERLAY"
-    node "$REPO_ROOT/ci/run_with_coverage.js" \
+    GIT_DIR="$SCRATCH_GIT" GIT_WORK_TREE="$OVERLAY" node "$REPO_ROOT/ci/run_with_coverage.js" \
       "$OVERLAY/js/unit-tests/node_testRunner.js" \
       "$COV_JSON" \
       "${TEST_FILES[@]}"

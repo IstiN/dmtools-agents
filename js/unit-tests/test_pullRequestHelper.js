@@ -1511,4 +1511,58 @@ suite('pullRequest helper — syncBranchWithBase seam helpers (gh-1190)', functi
             'the raw git error survives when autoResolve found zero conflict markers');
     });
 
+    test('REG (live gh-2895): syncBranchWithBase ignores untracked .dmtools/agent-memory-appendix.md and .fah/memory runtime overlays in readTrackedStatus', function() {
+        var pr = loadPullRequestHelper();
+        var merged = false;
+        var result = pr.syncBranchWithBase({
+            branchName: 'ai/gh-2895',
+            baseBranch: 'main',
+            runCommand: function(command) {
+                if (command === 'git rev-parse origin/main') return 'base-sha';
+                if (command === 'git merge-base origin/main HEAD') return 'old-sha';
+                if (command === 'git status --porcelain --ignore-submodules=dirty') {
+                    return '?? .dmtools/agent-memory-appendix.md\n?? .fah/memory/notes/n_1044.md\n?? factory-kit/';
+                }
+                if (command === 'git merge --no-edit origin/main') {
+                    merged = true;
+                    return 'Merge made by ort.';
+                }
+                return '';
+            }
+        });
+        assert.equal(result.success, true);
+        assert.equal(merged, true, 'runtime appendix & memory overlay must not trip uncleanTreeSyncResult');
+    });
+
+    test('REG (review #1644): syncBranchWithBase STILL blocks staged A or tracked M on runtime-artifact lookalike paths', function() {
+        var pr = loadPullRequestHelper();
+        var stagedRes = pr.syncBranchWithBase({
+            branchName: 'ai/gh-2895',
+            baseBranch: 'main',
+            runCommand: function(command) {
+                if (command === 'git rev-parse origin/main') return 'base-sha';
+                if (command === 'git merge-base origin/main HEAD') return 'old-sha';
+                if (command === 'git status --porcelain --ignore-submodules=dirty') {
+                    return 'A  .dmtools/agent-memory-appendix.md';
+                }
+                return '';
+            }
+        });
+        assert.equal(stagedRes.success, false, 'staged A .dmtools/agent-memory-appendix.md must trip unclean-tree gate');
+
+        var lookalikeRes = pr.syncBranchWithBase({
+            branchName: 'ai/gh-2895',
+            baseBranch: 'main',
+            runCommand: function(command) {
+                if (command === 'git rev-parse origin/main') return 'base-sha';
+                if (command === 'git merge-base origin/main HEAD') return 'old-sha';
+                if (command === 'git status --porcelain --ignore-submodules=dirty') {
+                    return ' M docs/cacheTestRail-notes.md';
+                }
+                return '';
+            }
+        });
+        assert.equal(lookalikeRes.success, false, 'modified tracked lookalike must trip unclean-tree gate');
+    });
+
 });

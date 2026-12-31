@@ -218,6 +218,7 @@ var MAX_GH_PR_BODY_LENGTH = 60000;
 
 var mergeState = require('./mergeState.js');
 var jiraWikiToMarkdown = require('./jiraWikiToMarkdown.js').jiraWikiToMarkdown;
+var gitStaging = require('./gitStaging.js');
 
 function isSafeRefName(ref) {
     return ref &&
@@ -398,7 +399,10 @@ function readTrackedStatus(runCommand, workingDir) {
     // gate before the origin sync (live gh-1000 2026-10-03: staging was
     // fixed, then THIS gate tripped on "?? factory-kit/").
     return status.split('\n')
-        .filter(function (line) { return !/^(\?\?|A )\s+factory-kit(\/|$)/.test(line); })
+        .filter(function (line) {
+            return !/^(\?\?|A )\s+factory-kit(\/|$)/.test(line) &&
+                   !gitStaging.isUntrackedRuntimeArtifactStatusLine(line);
+        })
         .join('\n');
 }
 
