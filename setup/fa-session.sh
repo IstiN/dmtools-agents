@@ -146,6 +146,7 @@ configure_fa_session() {
           key_slug="${legacy_key}"
           session_root="${legacy_root}"
         fi
+      fi
       ;;
   esac
   local session_seed="${repo_slug}:${key_slug}:${group_slug}"
