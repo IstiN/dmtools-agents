@@ -483,7 +483,8 @@ function violationsTable(items) {
     var md = '| Check | Rule | Location | Detail |\n|---|---|---|---|\n';
     var shown = items.slice(0, MAX_TABLE_ROWS);
     shown.forEach(function(v) {
-        var loc = v.path ? ('`' + normalizePath(v.path) + (v.line ? ':' + v.line : '') + '`') : '_(no path)_';
+        var safeLoc = sanitizeCell(normalizePath(v.path).replace(/`/g, '') + (v.line ? ':' + v.line : ''));
+        var loc = v.path ? ('`' + safeLoc + '`') : '_(no path)_';
         md += '| ' + sanitizeCell(v.check) + ' | ' + sanitizeCell(v.rule) + ' | ' + loc + ' | ' + sanitizeCell(v.detail) + ' |\n';
     });
     if (items.length > MAX_TABLE_ROWS) {

@@ -9,8 +9,8 @@
 'use strict';
 
 var CRAP_THRESHOLD_RE = /(?:CRAP threshold exceeded:\s*[\d.]+\s*>\s*([\d.]+)|Max CRAP:\s*[\d.]+\s*(?:—\s*FAIL(?:ED)?\s*\(threshold:?\s*([\d.]+)\)|\(threshold:?\s*([\d.]+)\)\s*—\s*FAIL(?:ED)?))/i;
-var RATCHET_LINE_RE = /^(?:REGRESSION|NEW\s*>\s*[\d.]+)\s+(.+?)::(\S+?):\s*(.+?)\s*$/;
-var TABLE_ROW_RE = /^\s*([\d.]+)\s+(?:[\d.]+|N\/A)\s+(?:[\d.]+|N\/A)\s+(\d+)\s+(\S+)\s+(.+?):(\d+)\s*$/;
+var RATCHET_LINE_RE = /^(?:REGRESSION|NEW\s*>\s*[\d.]+)\s+([A-Za-z0-9_.\-\/\\]+)::([^\s|`*]+):\s*(.+?)\s*$/;
+var TABLE_ROW_RE = /^\s*([\d.]+)\s+(?:[\d.]+|N\/A)\s+(?:[\d.]+|N\/A)\s+(\d+)\s+([^\s|`]+)\s+([A-Za-z0-9_.\-\/\\:]+):(\d+)\s*$/;
 
 /** Strip optional GitHub Actions ISO-8601 timestamp prefix ("2027-01-01T07:45:48.3334257Z "). */
 function stripActionsTimestamp(line) {

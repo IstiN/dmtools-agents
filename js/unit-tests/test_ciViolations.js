@@ -148,6 +148,26 @@ suite('ciViolations.extractViolations — GitHub Actions timestamps + crap4dart 
         var cvBare = loadModule('js/common/ciViolations.js');
         assert.equal(cvBare.extractViolations('Formatted lib/x.dart\n', 'fmt').length, 1);
     });
+
+    test('rejects spoofed markdown/pipe/backtick characters in CRAP path captures and sanitizes Location cells', function() {
+        var spoofLog = [
+            'REGRESSION  evil|`path.js::fn: 1 -> 9',
+            '15.00  100.0  N/A   15  Foo.bar  evil|col`inject.dart:10',
+            'Max CRAP: 15.00 — FAIL (threshold: 12.00)'
+        ].join('\n');
+        assert.deepEqual(cv.extractViolations(spoofLog, 'CRAP + duplication'), [],
+            'forged CRAP lines carrying markdown delimiters in path captures are rejected');
+
+        var md = cv.buildViolationsMarkdown([{
+            check: 'gate',
+            rule: 'error',
+            path: 'lib/a|b`c.dart',
+            line: 7,
+            detail: 'bad',
+            ownership: 'owned'
+        }]);
+        assert.contains(md, '`lib/a\\|bc.dart:7`', 'Location cell escapes pipes and strips backticks');
+    });
 });
 
 suite('ciViolations.extractViolations — dart analyze shape (UT-4)', function() {

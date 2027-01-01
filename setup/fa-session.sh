@@ -141,11 +141,11 @@ configure_fa_session() {
       local legacy_key="gh-${key_slug}"
       local legacy_root="${workspace}/.dmtools/fa-sessions/${repo_slug}/${legacy_key}/${group_slug}"
       if [ ! -d "${session_root}" ] || [ -z "$(ls -A "${session_root}" 2>/dev/null || true)" ]; then
-        if [ -d "${legacy_root}" ] && [ -n "$(ls -A "${legacy_root}" 2>/dev/null || true)" ]; then
+        if [ -d "${legacy_root}" ] && [ -n "$(ls -A "${legacy_root}" 2>/dev/null || true)" ] \
+          && [ -z "$(git -C "${workspace}" ls-files -- "${legacy_root}" 2>/dev/null || true)" ]; then
           key_slug="${legacy_key}"
           session_root="${legacy_root}"
         fi
-      fi
       ;;
   esac
   local session_seed="${repo_slug}:${key_slug}:${group_slug}"
