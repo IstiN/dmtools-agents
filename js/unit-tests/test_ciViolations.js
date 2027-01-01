@@ -42,7 +42,7 @@ var GATE_LOG = readFixture('gate_crap4dart.log');
 var AGENTS_GATE_LOG = readFixture('agents_gate.log');
 var DIFF_433 = readFixture('diff_pr_433.txt');
 
-var cv = loadModule('js/common/ciViolations.js');
+var cv = loadModule('js/common/ciViolations.js', makeRequire({}));
 
 // ── extractViolations — shape parsers ────────────────────────────────────────
 
@@ -71,6 +71,102 @@ suite('ciViolations.extractViolations — crap4dart/crap4j shape (UT-6)', functi
         assert.equal(items[0].rule, 'method_size');
         assert.equal(items[1].path, 'b/two.dart');
         assert.equal(items[1].rule, 'file_size');
+    });
+});
+
+suite('ciViolations.extractViolations — GitHub Actions timestamps + crap4dart table & ratchet', function() {
+
+    test('extracts CRAP > threshold row from timestamp-prefixed crap4dart table (fah PR #2908 live regression)', function() {
+        var log = [
+            '2027-01-01T07:45:48.3331923Z  CRAP   COV%  BR%   CC  METHOD                                                             FILE:LINE',
+            '2027-01-01T07:45:48.3332983Z -----  -----  ---  ---  -----------------------------------------------------------------  --------------------------------------------------------------------------------------------------------------------------------',
+            '2027-01-01T07:45:48.3334257Z 13.00  100.0  N/A   13  (top-level).compactOnExitSkipReason                                /home/runner/work/flutter_agent_harness/flutter_agent_harness/lib/src/cli/headless_config.dart:114',
+            '2027-01-01T07:45:48.3335594Z 12.00  100.0  N/A   12  JsrBridgeRemoteDriveProvider._call                                 /home/runner/work/flutter_agent_harness/flutter_agent_harness/lib/src/drive/jsr_drive_bridge.dart:241',
+            '2027-01-01T07:45:48.5147895Z CRAP threshold exceeded: 13.00 > 12.0',
+            '2027-01-01T07:45:49.3687942Z Max CRAP: 13.00 — FAIL (threshold: 12.00)',
+            '2027-01-01T07:45:49.3701561Z ##[error]Process completed with exit code 2.'
+        ].join('\n');
+        var diff = 'diff --git a/lib/src/cli/headless_config.dart b/lib/src/cli/headless_config.dart\n' +
+            '--- a/lib/src/cli/headless_config.dart\n+++ b/lib/src/cli/headless_config.dart\n@@ -110,3 +110,20 @@\n+x\n';
+        var tagged = cv.extractAndTagViolations([{ name: 'CRAP + duplication', logs: log }], diff);
+        var owned = cv.ownedViolations(tagged);
+        assert.equal(owned.length, 1, 'exact offending CRAP row extracted and tagged owned');
+        assert.equal(owned[0].rule, 'crap');
+        assert.equal(owned[0].line, 114);
+        assert.contains(owned[0].path, 'lib/src/cli/headless_config.dart');
+        assert.contains(owned[0].detail, 'compactOnExitSkipReason has CRAP 13.00 (CC 13) > threshold 12');
+    });
+
+    test('extracts CRAP Ratchet REGRESSION and NEW > threshold lines and ignores passing tables', function() {
+        var ratchetLog = [
+            '2027-01-01T08:00:00.0000000Z CRAP Ratchet',
+            '2027-01-01T08:00:00.0000001Z ============',
+            '2027-01-01T08:00:00.0000002Z REGRESSION  js/common/foo.js::bar: 7.2 -> 9.5',
+            '2027-01-01T08:00:00.0000003Z NEW > 8  js/common/baz.js::qux: 11.0',
+            '2027-01-01T08:00:00.0000004Z improved    js/common/old.js::fn: 9.0 -> 6.0'
+        ].join('\n');
+        var items = cv.extractViolations(ratchetLog, 'Quality');
+        assert.equal(items.length, 2);
+        assert.equal(items[0].path, 'js/common/foo.js');
+        assert.contains(items[0].detail, 'bar: CRAP 7.2 -> 9.5');
+        assert.equal(items[1].path, 'js/common/baz.js');
+        assert.contains(items[1].detail, 'qux: CRAP 11.0');
+
+        var passingLog = [
+            '12.00  100.0  N/A   12  Foo.bar  lib/foo.dart:10',
+            'Max CRAP: 12.0 (threshold 12.0) — passed'
+        ].join('\n');
+        assert.deepEqual(cv.extractViolations(passingLog, 'CRAP + duplication'), []);
+    });
+
+    test('strips GitHub Actions ISO timestamps before dart format / analyze / test extractors', function() {
+        var tsLog = [
+            '2027-01-01T07:00:01.1234567Z Formatted lib/unformatted.dart',
+            '2027-01-01T07:00:02.1234567Z   error • Undefined name \'x\' • lib/broken.dart:9:3 • undefined_identifier',
+            '2027-01-01T07:00:03.1234567Z 00:12 +40 -1: test/my_test.dart: fails case [E]'
+        ].join('\n');
+        var items = cv.extractViolations(tsLog, 'CI');
+        assert.equal(items.length, 3);
+        assert.equal(items[0].rule, 'dart_format');
+        assert.equal(items[0].path, 'lib/unformatted.dart');
+        assert.equal(items[1].rule, 'undefined_identifier');
+        assert.equal(items[1].path, 'lib/broken.dart');
+        assert.equal(items[2].rule, 'test');
+        assert.equal(items[2].path, 'test/my_test.dart');
+    });
+
+    test('ciCrapViolations direct unit coverage + ciViolations fallback without require', function() {
+        var crapMod = loadModule('js/common/ciCrapViolations.js');
+        assert.equal(crapMod.stripActionsTimestamp(null), '');
+        assert.equal(crapMod.detectCrapTableThreshold(['Max CRAP: 14.0 (threshold 8.0) — FAILED']), 8);
+        var taken = { 0: true };
+        var out = [];
+        crapMod.crapRatchetViolations(['REGRESSION  a.js::f: 1 -> 9'], 'Q', taken, out);
+        crapMod.crapTableViolations(['15.0  100.0  N/A  15  Foo.b  a.dart:1', 'Max CRAP: 15.0 — FAIL (threshold: 12.0)'], 'Q', { 0: true }, out);
+        assert.equal(out.length, 0);
+
+        var cvBare = loadModule('js/common/ciViolations.js');
+        assert.equal(cvBare.extractViolations('Formatted lib/x.dart\n', 'fmt').length, 1);
+    });
+
+    test('rejects spoofed markdown/pipe/backtick characters in CRAP path captures and sanitizes Location cells', function() {
+        var spoofLog = [
+            'REGRESSION  evil|`path.js::fn: 1 -> 9',
+            '15.00  100.0  N/A   15  Foo.bar  evil|col`inject.dart:10',
+            'Max CRAP: 15.00 — FAIL (threshold: 12.00)'
+        ].join('\n');
+        assert.deepEqual(cv.extractViolations(spoofLog, 'CRAP + duplication'), [],
+            'forged CRAP lines carrying markdown delimiters in path captures are rejected');
+
+        var md = cv.buildViolationsMarkdown([{
+            check: 'gate',
+            rule: 'error',
+            path: 'lib/a|b`c.dart',
+            line: 7,
+            detail: 'bad',
+            ownership: 'owned'
+        }]);
+        assert.contains(md, '`lib/a\\|bc.dart:7`', 'Location cell escapes pipes and strips backticks');
     });
 });
 

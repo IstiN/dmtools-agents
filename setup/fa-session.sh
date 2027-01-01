@@ -121,21 +121,39 @@ configure_fa_session() {
     key="$(git -C "${workspace}" rev-parse --abbrev-ref HEAD 2>/dev/null || echo local)"
   fi
 
-  # Normalize duplicated "gh-gh-<N>" display keys (e.g. when a caller prefixes
-  # "GH-" onto an anchor that is already "gh-<N>") to the canonical "gh-<N>".
+  # Normalize duplicated "gh-gh-<N>" / "gh-pr-<N>" display keys (e.g. when a
+  # caller prefixes "GH-" onto an anchor that is already "gh-<N>" or "pr-<N>")
+  # to the canonical "gh-<N>" / "pr-<N>" so bash and GraalJS resolve one dir.
   case "${key}" in
     [gG][hH]-[gG][hH]-[0-9]*) key="gh-${key#[gG][hH]-[gG][hH]-}" ;;
+    [gG][hH]-[pP][rR]-[0-9]*) key="pr-${key#[gG][hH]-[pP][rR]-}" ;;
   esac
 
   local repo_slug="$(_slug "${repo}")"
   local key_slug="$(_slug "${key}")"
   local group_slug="$(_slug "${group}")"
+  local session_root="${workspace}/.dmtools/fa-sessions/${repo_slug}/${key_slug}/${group_slug}"
+  # Legacy migration: pre-fix PR-anchored runs persisted transcripts under
+  # `gh-pr-<N>/<group>`. Reuse that existing directory + session name when the
+  # canonical `pr-<N>/<group>` root is empty so in-flight PR sessions resume.
+  case "${key_slug}" in
+    pr-[0-9]*)
+      local legacy_key="gh-${key_slug}"
+      local legacy_root="${workspace}/.dmtools/fa-sessions/${repo_slug}/${legacy_key}/${group_slug}"
+      if [ ! -d "${session_root}" ] || [ -z "$(ls -A "${session_root}" 2>/dev/null || true)" ]; then
+        if [ -d "${legacy_root}" ] && [ -n "$(ls -A "${legacy_root}" 2>/dev/null || true)" ] \
+          && [ -z "$(git -C "${workspace}" ls-files -- "${legacy_root}" 2>/dev/null || true)" ]; then
+          key_slug="${legacy_key}"
+          session_root="${legacy_root}"
+        fi
+      fi
+      ;;
+  esac
   local session_seed="${repo_slug}:${key_slug}:${group_slug}"
   # Short hash suffix keeps the name unique without UUID noise; fa accepts
   # arbitrary session names, it just needs them filesystem-safe.
   local session_hash="$(_sha256 "${session_seed}")"
   local session_name="fa-${repo_slug}-${key_slug}-${group_slug}-${session_hash:0:8}"
-  local session_root="${workspace}/.dmtools/fa-sessions/${repo_slug}/${key_slug}/${group_slug}"
   local cache_prefix="fa-session-${repo_slug}-${key_slug}-${group_slug}-"
   local cache_version="${FA_SESSION_CACHE_VERSION:-v1}"
   local cache_run_id="${GITHUB_RUN_ID:-local}"

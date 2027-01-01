@@ -15,6 +15,10 @@
       "lines": 613,
       "functions": 32
     },
+    "js/common/ciViolations.js": {
+      "lines": 708,
+      "functions": 38
+    },
     "js/common/contentOutput.js": {
       "lines": 598,
       "functions": 42

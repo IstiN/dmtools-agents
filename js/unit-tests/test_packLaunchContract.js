@@ -208,4 +208,28 @@ suite('pack launch contract: pack-path aware naming helpers', function () {
         assert.ok(faSetup.indexOf('if [ -n "${FA_SESSION_NAME:-}" ] && [ -n "${FA_SESSION_ROOT:-}" ]') !== -1,
             'setup/fa.sh does not overwrite FA_SESSION_NAME/FA_SESSION_ROOT when already configured');
     });
+
+    test('fa-session.sh normalizes GH-pr-<N> to pr-<N> while reusing existing legacy gh-pr-<N> session dirs', function () {
+        var out = cli_execute_command({
+            command: [
+                'bash -e -c \'',
+                'TMP="$(mktemp -d)"',
+                'trap "rm -rf \\"$TMP\\"" EXIT',
+                'REPO_ROOT="$(pwd)"',
+                'export GITHUB_WORKSPACE="$TMP/ws" GITHUB_REPOSITORY="IstiN/flutter_agent_harness"',
+                'export AI_TEAMMATE_DISPLAY_KEY="GH-pr-2908" AI_TEAMMATE_CONFIG_FILE="factory-agents/pr_rework.json"',
+                'mkdir -p "$GITHUB_WORKSPACE"',
+                'OUT1="$(bash "$REPO_ROOT/setup/fa-session.sh" info)"',
+                'printf "%s" "$OUT1" | grep -q "/istin-flutter_agent_harness/pr-2908/dev-write"',
+                '# Legacy fallback: when gh-pr-2908/dev-write already has transcript files and pr-2908/dev-write is empty',
+                'rmdir "$GITHUB_WORKSPACE/.dmtools/fa-sessions/istin-flutter_agent_harness/pr-2908/dev-write"',
+                'mkdir -p "$GITHUB_WORKSPACE/.dmtools/fa-sessions/istin-flutter_agent_harness/gh-pr-2908/dev-write"',
+                'printf "{}\\n" > "$GITHUB_WORKSPACE/.dmtools/fa-sessions/istin-flutter_agent_harness/gh-pr-2908/dev-write/sess.jsonl"',
+                'OUT2="$(bash "$REPO_ROOT/setup/fa-session.sh" info)"',
+                'printf "%s" "$OUT2" | grep -q "/istin-flutter_agent_harness/gh-pr-2908/dev-write"',
+                'echo "FA_PR_SESSION_OK"\''
+            ].join('\n')
+        });
+        assert.contains(out, 'FA_PR_SESSION_OK', 'fa-session.sh GH-pr-<N> test failed: ' + out);
+    });
 });
