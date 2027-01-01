@@ -320,6 +320,7 @@ var REAL_COMMON_MODULES = {
     config: 'js/config.js',
     wipSquash: 'js/common/wipSquash.js',
     ciClassification: 'js/common/ciClassification.js',
+    ciCrapViolations: 'js/common/ciCrapViolations.js',
     // ci-analyst dedup: customParams/dryRun primitives shared by the context
     // pre-action and the issue-filing post action — pure module (the realm's
     // injected `customParams` global rides in as a parameter), loaded for real.

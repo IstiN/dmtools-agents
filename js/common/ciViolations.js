@@ -386,7 +386,7 @@ function genericErrorViolations(lines, checkName, taken, out) {
  */
 function extractViolations(logs, checkName) {
     if (!logs) return [];
-    var lines = String(logs).split('\n');
+    var lines = String(logs).split('\n').map(ciCrapViolations ? ciCrapViolations.stripActionsTimestamp : String);
     var taken = {};
     var out = [];
     // Most specific shapes first (thread PRT_kwDORYAuYs6uJ0xk, BLOCKING):
@@ -403,6 +403,10 @@ function extractViolations(logs, checkName) {
     dartAnalyzeViolations(lines, checkName, taken, out);
     dartTestViolations(lines, checkName, taken, out);
     crap4jViolations(lines, checkName, taken, out);
+    if (ciCrapViolations) {
+        ciCrapViolations.crapRatchetViolations(lines, checkName, taken, out);
+        ciCrapViolations.crapTableViolations(lines, checkName, taken, out);
+    }
     jscpdViolations(lines, checkName, taken, out);
     genericErrorViolations(lines, checkName, taken, out);
     var seen = {};
@@ -469,10 +473,6 @@ var OWNED_RULE_NOTE = '⚠️ These violations sit in files changed by this PR\'
 var FOREIGN_NOTE = 'Violations in files this PR does not touch — likely infra or base-branch flake. ' +
     'Do not chase them in this PR; mention them in the summary instead.';
 
-function formatLocation(v) {
-    return '`' + normalizePath(v.path) + (v.line ? ':' + v.line : '') + '`';
-}
-
 function sanitizeCell(text) {
     var s = String(text === null || text === undefined ? '' : text)
         .replace(/\|/g, '\\|').replace(/\r?\n/g, ' ').trim();
@@ -483,8 +483,8 @@ function violationsTable(items) {
     var md = '| Check | Rule | Location | Detail |\n|---|---|---|---|\n';
     var shown = items.slice(0, MAX_TABLE_ROWS);
     shown.forEach(function(v) {
-        md += '| ' + sanitizeCell(v.check) + ' | ' + sanitizeCell(v.rule) + ' | ' +
-            (v.path ? formatLocation(v) : '_(no path)_') + ' | ' + sanitizeCell(v.detail) + ' |\n';
+        var loc = v.path ? ('`' + normalizePath(v.path) + (v.line ? ':' + v.line : '') + '`') : '_(no path)_';
+        md += '| ' + sanitizeCell(v.check) + ' | ' + sanitizeCell(v.rule) + ' | ' + loc + ' | ' + sanitizeCell(v.detail) + ' |\n';
     });
     if (items.length > MAX_TABLE_ROWS) {
         md += '\n_Showing ' + MAX_TABLE_ROWS + ' of ' + items.length +
@@ -508,11 +508,6 @@ function appendViolationsSection(md, heading, note, items) {
     return md + heading + '\n\n' + violationsTable(items) + '\n' + note + '\n';
 }
 
-function unknownViolationsNote(count) {
-    return '_ℹ️ ' + count + ' additional error line(s) had no attributable file path — ' +
-        'judge them from the raw log sections below._\n';
-}
-
 /**
  * The violations block that opens ci_failures.md: the owned table first,
  * the foreign list second (AC3). Unknown-ownership items (no path, or no
@@ -528,7 +523,8 @@ function buildViolationsMarkdown(violations) {
         '## 🚨 Violations you must fix (' + buckets.owned.length + ' owned)', OWNED_RULE_NOTE, buckets.owned);
     md = appendViolationsSection(md, '## 🌐 Foreign / infra reds (do not chase)', FOREIGN_NOTE, buckets.foreign);
     if (buckets.unknown.length > 0) {
-        md += unknownViolationsNote(buckets.unknown.length);
+        md += '_ℹ️ ' + buckets.unknown.length + ' additional error line(s) had no attributable file path — ' +
+            'judge them from the raw log sections below._\n';
     }
     return md;
 }
@@ -686,6 +682,9 @@ function validateOwnedViolationsSummary(summary, violations) {
     }
     return errors.length > 0 ? { ok: false, errors: errors, unaccounted: unaccounted } : { ok: true };
 }
+
+var ciCrapViolations = null;
+try { ciCrapViolations = require('./ciCrapViolations.js'); } catch (e) { ciCrapViolations = null; }
 
 var ciClassification = null;
 try { ciClassification = require('./ciClassification.js'); } catch (e) { ciClassification = null; }

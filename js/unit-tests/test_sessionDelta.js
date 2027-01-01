@@ -971,6 +971,31 @@ suite('sessionDelta.resolveDefaultSessionSubpath (gh-1224)', function() {
             '.dmtools/fa-sessions/istin-flutter_agent_harness/gh-2607/dev-write');
     });
 
+    test('normalizes duplicated gh-pr-<N> display keys and probes legacy gh-pr-<N> session dirs on disk', function() {
+        assert.equal(
+            sessionDelta.resolveDefaultSessionSubpath({
+                env: envOf({
+                    GITHUB_REPOSITORY: 'IstiN/flutter_agent_harness',
+                    AI_TEAMMATE_DISPLAY_KEY: 'GH-pr-2908',
+                    AI_TEAMMATE_CONFIG_FILE: 'agents/pr_rework.json'
+                })
+            }),
+            '.dmtools/fa-sessions/istin-flutter_agent_harness/pr-2908/dev-write');
+
+        var memLegacy = makeMemoryStorage({ sessionDir: '/w/.dmtools/fa-sessions/istin-flutter_agent_harness/gh-pr-2908/dev-write' });
+        memLegacy.writeFile('/w/.dmtools/fa-sessions/istin-flutter_agent_harness/gh-pr-2908/dev-write/2027.jsonl', '{"id":1}\n');
+        assert.equal(
+            sessionDelta.resolveSessionStateDir({
+                workspace: '/w',
+                repo: 'IstiN/flutter_agent_harness',
+                ticketKey: 'pr-2908',
+                configFile: 'agents/pr_rework.json',
+                env: envOf({ FA_SESSION_ROOT: '', COPILOT_HOME: '', KIMI_CODE_HOME: '', CURSOR_SESSION_CACHE_PATH: '' }),
+                listFiles: memLegacy.listFiles
+            }),
+            '/w/.dmtools/fa-sessions/istin-flutter_agent_harness/gh-pr-2908/dev-write');
+    });
+
     test('second and third ladder entries are honoured when the first is empty', function() {
         assert.equal(
             sessionDelta.resolveDefaultSessionSubpath({

@@ -50,22 +50,15 @@ function readEnv(name, options) {
 }
 
 function slugifySegment(value) {
-    return String(value || '')
-        .toLowerCase()
-        .replace(/[^a-z0-9._-]+/g, '-')
-        .replace(/^-+|-+$/g, '')
-        .replace(/-{2,}/g, '-');
-}
-
-function stripConfigPathToStem(raw) {
-    if (raw.indexOf('/.dmtools/packs/') !== -1) {
-        return raw.split('/.dmtools/packs/')[1].split('/')[0].replace(/-[0-9].*$/, '');
-    }
-    return raw.replace(/^.*\//, '').replace(/\.json$/, '');
+    return String(value || '').toLowerCase()
+        .replace(/[^a-z0-9._-]+/g, '-').replace(/^-+|-+$/g, '').replace(/-{2,}/g, '-');
 }
 
 function sessionGroupForConfig(configValue) {
-    var stem = stripConfigPathToStem(String(configValue || ''));
+    var raw = String(configValue || '');
+    var stem = raw.indexOf('/.dmtools/packs/') !== -1
+        ? raw.split('/.dmtools/packs/')[1].split('/')[0].replace(/-[0-9].*$/, '')
+        : raw.replace(/^.*\//, '').replace(/\.json$/, '');
     var slug = slugifySegment(stem || 'pr_rework') || 'dev-write';
     return SESSION_GROUP_MAP[slug] || slug;
 }
@@ -129,9 +122,7 @@ function listDirSafe(dirPath, options) {
     }
 }
 
-function trimTrailingSlashes(value) {
-    return String(value || '').replace(/\/+$/, '');
-}
+function trimTrailingSlashes(value) { return String(value || '').replace(/\/+$/, ''); }
 
 function firstNonEmptyEnv(names, ctx) {
     for (var i = 0; i < names.length; i++) {
@@ -146,31 +137,33 @@ function resolveDefaultSessionSubpath(ctx) {
     var key = ctx.ticketKey || firstNonEmptyEnv([
         'AI_TEAMMATE_DISPLAY_KEY', 'DISPLAY_KEY', 'AI_TEAMMATE_CONCURRENCY_KEY'
     ], ctx) || 'local';
+    var keySlug = slugifySegment(key).replace(/^gh-(gh|pr)-(?=[0-9])/, '$1-');
     var cfg = ctx.configFile || firstNonEmptyEnv(['AI_TEAMMATE_CONFIG_FILE', 'CONFIG_FILE'], ctx) || 'pr_rework';
     var group = ctx.sessionGroup || sessionGroupForConfig(cfg);
-    return '.dmtools/fa-sessions/' +
-        slugifySegment(repo) + '/' +
-        slugifySegment(key).replace(/^gh-gh-(?=[0-9])/, 'gh-') + '/' +
-        slugifySegment(group);
+    return '.dmtools/fa-sessions/' + slugifySegment(repo) + '/' + keySlug + '/' + slugifySegment(group);
+}
+
+function probeExistingPrSessionDir(defaultDir, ctx) {
+    var legacyPrDir = defaultDir.replace(/\/pr-([0-9]+)\/([^/]+)$/, '/gh-pr-$1/$2');
+    if (legacyPrDir !== defaultDir && listDirSafe(defaultDir, ctx).length === 0 && listDirSafe(legacyPrDir, ctx).length > 0) {
+        return legacyPrDir;
+    }
+    return defaultDir;
 }
 
 function resolveSessionStateDir(ctx) {
     ctx = ctx || {};
     if (ctx.sessionStateDir) return trimTrailingSlashes(ctx.sessionStateDir);
-    var envDir = firstNonEmptyEnv([
-        'FA_SESSION_ROOT', 'COPILOT_HOME', 'KIMI_CODE_HOME', 'CURSOR_SESSION_CACHE_PATH'
-    ], ctx);
+    var envDir = firstNonEmptyEnv(['FA_SESSION_ROOT', 'COPILOT_HOME', 'KIMI_CODE_HOME', 'CURSOR_SESSION_CACHE_PATH'], ctx);
     if (envDir) return trimTrailingSlashes(envDir);
     var ws = trimTrailingSlashes(ctx.workspace || readEnv('GITHUB_WORKSPACE', ctx));
-    var prefix = ws ? ws + '/' : '';
-    return prefix + resolveDefaultSessionSubpath(ctx);
+    return probeExistingPrSessionDir((ws ? ws + '/' : '') + resolveDefaultSessionSubpath(ctx), ctx);
 }
 
 function isNonManifestEntry(entryPath) {
     var base = String(entryPath || '').replace(/^.*\//, '');
     return Boolean(base) && !EXCLUDED_SNAPSHOT_FILES[base];
 }
-
 function hasActiveSessionOnDisk(ctx) {
     ctx = ctx || {};
     if (typeof ctx.hasActiveSession === 'boolean') return ctx.hasActiveSession;
