@@ -1,18 +1,6 @@
 {
   "issue-1619": [
     {
-      "leg": "review",
-      "at": "2026-12-18T11:18:48Z",
-      "prompt": 79580,
-      "completion": 12171,
-      "total": 91751,
-      "cacheRead": 683840,
-      "requests": 12,
-      "source": "reported",
-      "model": "glm-5.3-flash",
-      "runId": "50281620711"
-    },
-    {
       "leg": "rework",
       "at": "2026-12-18T11:40:38Z",
       "prompt": 489934,
@@ -397,6 +385,18 @@
       "source": "reported",
       "model": "glm-5.3-flash",
       "runId": "53130354104"
+    },
+    {
+      "leg": "review",
+      "at": "2027-01-01T11:37:06Z",
+      "prompt": 99269,
+      "completion": 3384,
+      "total": 102653,
+      "cacheRead": 968640,
+      "requests": 12,
+      "source": "reported",
+      "model": "glm-5.3-flash",
+      "runId": "53131905963"
     }
   ]
 }
