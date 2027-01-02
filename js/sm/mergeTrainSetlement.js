@@ -125,10 +125,11 @@ function assemble(deps, repoInfo, plan) {
         return { assembled: [], skipped: [], trainPr: null, branch: plan.branch, aborted: 'branch-cut' };
     }
     var folded = foldMembers(deps, repoInfo, plan, members);
-    if (!folded.assembled.length) {
+    if (folded.assembled.length < 2) {
+        unfreezeMembers(deps, repoInfo, folded.assembled);
         safeDeleteBranch(deps, repoInfo, plan.branch);
-        deps.warn('  ⚠️  every train member conflicted — branch deleted, nothing assembled');
-        return { assembled: [], skipped: folded.skipped, trainPr: null, branch: plan.branch, aborted: 'empty-train' };
+        deps.warn('  ⚠️  fewer than 2 train members folded cleanly (' + folded.assembled.length + ') — unwound to solo path');
+        return { assembled: [], skipped: folded.skipped, trainPr: null, branch: plan.branch, aborted: folded.assembled.length ? 'fewer-than-two-folded' : 'empty-train' };
     }
     return openTrainPullRequest(deps, repoInfo, plan, folded);
 }

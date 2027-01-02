@@ -4656,4 +4656,20 @@ suite('sm github source: sweep-stale-reviewing deployed query (gh-1558)', functi
         assert.equal(sweepQueryOne(prWorld(['agent:review']), rule).length, 0,
             'an armed-but-clear PR never matches (the sweep probes carrier heads only)');
     });
+    test('labelsAll on issue-carrier seeds search from first label and enforces ALL listed labels', function () {
+        var searched = [];
+        var srcMod = sweepLoad({
+            github_search_issues: function (opts) {
+                searched.push(opts.query);
+                return { items: [
+                    { number: 1, labels: [{ name: 'a' }] },
+                    { number: 2, labels: [{ name: 'a' }, { name: 'b' }] }
+                ] };
+            }
+        }, {}, {});
+        var out = srcMod.query({ query: { type: 'issue', labelsAll: ['a', 'b'] } }, { repoInfo: { owner: 'o', repo: 'r' } });
+        assert.equal(searched.length, 1);
+        assert.contains(searched[0], 'label:"a"');
+        assert.deepEqual(out.map(function (i) { return i.key; }), ['gh-2']);
+    });
 });

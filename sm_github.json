@@ -663,7 +663,7 @@
           "source": "github",
           "query": {
             "type": "pr",
-            "labels": [
+            "labelsAll": [
               "merge_train",
               "validation_failed",
               "rework-loop-escalated"

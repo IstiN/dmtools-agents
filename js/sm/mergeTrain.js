@@ -72,7 +72,7 @@ function cooldownMarkerOf(comment, machineLogins) {
     var idx = body.indexOf(naming.COLDOWN_MARKER);
     if (idx === -1) return null;
     if (!naming.machineCommenterOf(comment, machineLogins)) return null;
-    var m = /^(\S+) at (\S+)$/.exec(body.substring(idx + naming.COLDOWN_MARKER.length).trim());
+    var m = /^(\S+) at (\S+)(?:\s|$)/.exec(body.substring(idx + naming.COLDOWN_MARKER.length).trim());
     return m ? { tuple: m[1], at: m[2] } : null;
 }
 
@@ -244,6 +244,7 @@ if (typeof module !== 'undefined' && module.exports) {
         trainBranchName: naming.trainBranchName,
         isTrainBranch: naming.isTrainBranch,
         isTrainPr: naming.isTrainPr,
+        isStuckTrainPr: naming.isStuckTrainPr,
         labelNamesOf: naming.labelNamesOf,
         branchOf: naming.branchOf,
         headShaOf: naming.headShaOf,

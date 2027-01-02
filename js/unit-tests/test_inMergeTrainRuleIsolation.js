@@ -30,7 +30,15 @@ function isoLoadSourceMod(tools) {
     }), tools || {});
     return loadModule('js/sm/sources/githubSource.js', makeRequire({
         '../../common/machineAuthor.js': isoMachineAuthor,
-        '../../common/smProvider.js': { createSmProvider: function () { return providerStub; } },
+        '../../common/smProvider.js': {
+            createSmProvider: function () { return providerStub; },
+            ghPrHeadRepoFull: function () { return null; },
+            ghPrMaintainerCanModify: function () { return null; },
+            ghPrAuthor: function (p) { return (p && p.user && p.user.login) || null; },
+            ghPrIsMergeTrainCarrier: function (p) {
+                return ((p && p.labels) || []).some(function (l) { return ((l && l.name) || l) === 'merge_train'; });
+            }
+        },
         '../../common/smAsync.js': smAsyncMod,
         '../../common/mutexRegistry.js': loadModule('js/common/mutexRegistry.js', makeRequire({}), {}),
         '../../common/guestTransplant.js': loadModule('js/common/guestTransplant.js', makeRequire({
@@ -84,7 +92,8 @@ suite('in_merge_train rule isolation: structural audit (gh-1632 AC3)', function 
         isoDeployedRules().forEach(function (r) {
             var q = r.query || {};
             if (ISO_TRAIN_RULE_IDS.indexOf(r.id) !== -1) return;
-            var wantFreeze = (q.labels || []).indexOf(ISO_FREEZE) !== -1 || (q.labels || []).indexOf('merge_train') !== -1;
+            var wantLabels = (q.labels || []).concat(q.labelsAll || []);
+            var wantFreeze = wantLabels.indexOf(ISO_FREEZE) !== -1 || wantLabels.indexOf('merge_train') !== -1;
             assert.equal(wantFreeze, false, r.id + ' must not MATCH on freeze labels (only the train rules do)');
         });
     });
@@ -339,19 +348,27 @@ suite('in_merge_train rule isolation: conflict-rework linkage (gh-1632)', functi
 
 suite('in_merge_train rule isolation: emptyCapped → dissolve-stuck-train reachability (gh-1632 owner)', function () {
 
-    test('the deployed dissolve rule requires the triple redVerdict emptyCapped now stamps', function () {
+    test('the deployed dissolve rule requires ALL three labels (labelsAll) and never matches a healthy fresh train PR', function () {
         var rule = isoDeployedRules().filter(function (r) {
             return r.id === 'dissolve-stuck-train';
         })[0];
         var q = rule.query || {};
         ['merge_train', 'validation_failed', 'rework-loop-escalated'].forEach(function (l) {
-            assert.ok((q.labels || []).indexOf(l) !== -1, 'dissolve-stuck-train requires ' + l);
+            assert.ok((q.labelsAll || []).indexOf(l) !== -1, 'dissolve-stuck-train requires ' + l + ' in labelsAll');
         });
-        // The transition: redVerdict.escalateEmptyCap stamps the third label on a
-        // train PR (test_redVerdict.js 'emptyCapped on a TRAIN PR stamps
-        // rework-loop-escalated'), so merge_train + validation_failed +
-        // rework-loop-escalated is REACHABLE and the stuck train dissolves
-        // instead of deadlocking without a rework arm.
+        assert.equal(q.labels, undefined, 'must NOT use OR-based query.labels — a fresh merge_train PR matched it in 15s (live fa #2970..#3014)');
+        var src = isoLoadSourceMod({
+            github_list_prs: function () {
+                return [
+                    { number: 50, labels: [{ name: 'pr_approved' }, { name: 'ai_pr_reviewed' }, { name: 'merge_train' }], state: 'OPEN', draft: false, branch: 'ai/train-10-abc1234' },
+                    { number: 51, labels: [{ name: 'pr_approved' }, { name: 'merge_train' }, { name: 'validation_failed' }], state: 'OPEN', draft: false, branch: 'ai/train-11-abc1234' },
+                    { number: 52, labels: [{ name: 'pr_approved' }, { name: 'merge_train' }, { name: 'validation_failed' }, { name: 'rework-loop-escalated' }], state: 'OPEN', draft: false, branch: 'ai/train-12-abc1234' }
+                ];
+            }
+        });
+        var hits = src.query(rule, { repoInfo: { owner: 'o', repo: 'r' } });
+        assert.deepEqual(hits.map(function (i) { return i.key; }), ['pr-52'],
+            'only the genuinely stuck triple (merge_train + validation_failed + rework-loop-escalated) matches');
     });
 });
 

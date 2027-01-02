@@ -91,10 +91,30 @@ function issueFromBranch(prObj) {
     return bm ? parseInt(bm[1], 10) : null;
 }
 
+/** Normalize a GitHub login for trust checks: lowercase + strip one trailing [bot] (gh-1025). */
+function normMachineLogin(login) {
+    return String(login || '').trim().toLowerCase().replace(/\[bot\]$/i, '');
+}
+
+/** Normalized comment handle (`login` / `username`, never display `name`), or '' when absent. */
+function commentLoginOf(comment) {
+    var u = (comment && (comment.user || comment.author)) || {};
+    return normMachineLogin(u.login || u.username);
+}
+
 /** A comment authored by one of the machine logins — FAIL-CLOSED on an empty allowlist (gh-1632 security). */
 function machineCommenterOf(comment, machineLogins) {
-    if (!machineLogins || !machineLogins.length) return false;
-    return machineLogins.indexOf(String((comment && comment.user && comment.user.login) || '')) !== -1;
+    var author = (machineLogins && machineLogins.length) ? commentLoginOf(comment) : '';
+    return !!author && machineLogins.some(function (l) { return normMachineLogin(l) === author; });
+}
+
+/** True only when a train PR carries both stuck preconditions and is not mid-validation. */
+function isStuckTrainPr(prLike) {
+    var ls = labelNamesOf(prLike);
+    return isTrainPr(prLike) &&
+        ls.indexOf('validation_failed') !== -1 &&
+        ls.indexOf('rework-loop-escalated') !== -1 &&
+        ls.indexOf('ai_validating') === -1;
 }
 
 /**
@@ -162,6 +182,7 @@ if (typeof module !== 'undefined' && module.exports) {
         branchOf: branchOf,
         headShaOf: headShaOf,
         isTrainPr: isTrainPr,
+        isStuckTrainPr: isStuckTrainPr,
         MEMBER_LABEL: MEMBER_LABEL,
         TRAIN_LABEL: TRAIN_LABEL,
         TRAIN_BRANCH_PREFIX: TRAIN_BRANCH_PREFIX,

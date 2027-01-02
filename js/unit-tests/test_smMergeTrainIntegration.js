@@ -326,6 +326,24 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
         assert.equal(del.length, 1, 'only the train branch is deleted');
     });
 
+    test('handleDissolveStuckTrainAction refuses to dissolve a healthy fresh train PR (action-time belt)', function () {
+        var f = itFixture({
+            prList: [
+                itPrItem(50, ['merge_train', 'pr_approved', 'ai_pr_reviewed'], { branch: 'ai/train-10-1c700c7' }),
+                itPrItem(10, ['pr_approved', 'in_merge_train'], { branch: 'ai/gh-10' }),
+                itPrItem(11, ['pr_approved', 'in_merge_train'], { branch: 'ai/gh-11' })
+            ],
+            prByNumber: {
+                50: { number: 50, state: 'OPEN', labels: [{ name: 'merge_train' }, { name: 'pr_approved' }], head: { ref: 'ai/train-10-1c700c7' }, body: itManifestBody(IT_MEMBERS.slice(0, 2)) }
+            }
+        });
+        var processed = [];
+        itMta.handleDissolveStuckTrainAction(f.deps, itRule('dissolve-stuck-train'), {}, IT_REPO, { key: 'pr-50' }, 'pr-50', processed);
+        assert.deepEqual(processed, [], 'healthy train is never dissolved');
+        assert.deepEqual(f.closedPrs, []);
+        assert.deepEqual(f.removed, []);
+    });
+
     test('the cooled-down identical tuple does NOT immediately re-train', function () {
         var f = itFixture({
             prList: [
@@ -337,10 +355,10 @@ suite('IT-4 (gh-1632): stuck-train dissolution + tuple cooldown', function () {
                 11: { number: 11, state: 'OPEN', head: { ref: 'ai/gh-11', sha: 'bbb2222222' }, base: { ref: 'main' } }
             },
             commentsByPr: {
-                10: [{ body: itMergeTrainMod.cooldownMarkerLine('10,11', new Date().toISOString()), user: { login: 'machine' } }]
+                10: [{ body: itMergeTrainMod.cooldownMarkerLine('10,11', new Date().toISOString()) + ' — the merge train #50 (stuck train) was dissolved', user: { login: 'dmtools-factory-bot[bot]' } }]
             },
             execResponses: [{ match: "/branches/'main' --jq", out: '1c700c7' }],
-            jobParams: { machineAuthor: 'machine' }
+            jobParams: { machineAuthor: 'ai-teammate,dmtools-factory-bot' }
         });
         var processed = [];
         itMta.handleAssembleMergeTrainAction(f.deps, itRule('assemble-merge-train'), {}, IT_REPO, { key: 'pr-10' }, 'pr-10', processed);
