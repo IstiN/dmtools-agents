@@ -96,10 +96,10 @@ function normMachineLogin(login) {
     return String(login || '').trim().toLowerCase().replace(/\[bot\]$/i, '');
 }
 
-/** Normalized comment author login, or '' when absent. */
+/** Normalized comment handle (`login` / `username`, never display `name`), or '' when absent. */
 function commentLoginOf(comment) {
     var u = (comment && (comment.user || comment.author)) || {};
-    return normMachineLogin(u.login || u.name);
+    return normMachineLogin(u.login || u.username);
 }
 
 /** A comment authored by one of the machine logins — FAIL-CLOSED on an empty allowlist (gh-1632 security). */

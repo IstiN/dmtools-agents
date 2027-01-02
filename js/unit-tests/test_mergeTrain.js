@@ -136,6 +136,8 @@ suite('mergeTrain: pure core (gh-1632)', function () {
         // machine-login allowlist: a forged marker from another login is ignored
         var forged = mtModule.parseCooldownMarkers([{ body: line, user: { login: 'rando' } }], ['machine-bot']);
         assert.equal(forged.length, 0, 'non-machine markers never count');
+        var spoofedDisplayName = mtModule.parseCooldownMarkers([{ body: line, author: { name: 'machine-bot' } }], ['machine-bot']);
+        assert.equal(spoofedDisplayName.length, 0, 'display name never authenticates a cooldown marker');
     });
 
     test('parseCooldownMarkers fails closed when no machine allowlist is given (gh-1632 security)', function () {
