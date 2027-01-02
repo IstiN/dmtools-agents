@@ -123,6 +123,14 @@ suite('mergeTrain: pure core (gh-1632)', function () {
         assert.equal(marks.length, 1);
         assert.equal(marks[0].tuple, '10,11,13');
         assert.equal(marks[0].at, '2026-01-01T00:00:00.000Z');
+        var withDissolveSuffix = mtModule.cooldownMarkerLine('10,11', '2026-01-01T00:00:00.000Z') +
+            ' — the merge train #50 (stuck train (validation_failed + rework-loop-escalated)) was dissolved';
+        var appMarks = mtModule.parseCooldownMarkers([
+            { body: withDissolveSuffix, user: { login: 'dmtools-factory-bot[bot]' } }
+        ], ['ai-teammate', 'dmtools-factory-bot']);
+        assert.equal(appMarks.length, 1, 'real dissolve() suffix + GitHub App [bot] login parses');
+        assert.equal(appMarks[0].tuple, '10,11');
+        assert.equal(appMarks[0].at, '2026-01-01T00:00:00.000Z');
         assert.deepEqual(mtModule.parseCooldownMarkers([]), []);
         assert.deepEqual(mtModule.parseCooldownMarkers([{ body: 'no marker', user: { login: 'm' } }]), []);
         // machine-login allowlist: a forged marker from another login is ignored
@@ -449,11 +457,36 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
     });
 
     test('assemble: a 409/conflict fold skips that member — pr_approved stays, no in_merge_train', function () {
+        var threeMembers = MEMBERS.concat([{ pr: 12, issue: 7, sha: 'ccc3333333', branch: 'ai/gh-12' }]);
         var f = fixture({
             execResponses: [
                 { match: '/git/refs -X POST', out: '{"ref":"refs/heads/ai/train-10-1c700c7"}' },
-                { match: 'ai/gh-10', out: '{"sha":"merged1"}' },
-                { match: 'bbb2222222', throw: 'HTTP 409: Merge Conflict' }
+                { match: 'bbb2222222', throw: 'HTTP 409: Merge Conflict' },
+                { match: '/merges -X POST', out: '{"sha":"merged1"}' },
+                { match: '/pulls -X POST', out: '{"number":50}' }
+            ]
+        });
+        var plan = {
+            action: 'assemble', branch: 'ai/train-10-1c700c7', baseBranch: 'main',
+            baseHeadSha: '1c700c714016dc7775d265dbbc84e317f8096ce8',
+            members: threeMembers, tuple: '10,11,12', body: mtModule.buildTrainPrBody(threeMembers), title: mtModule.trainPrTitle(threeMembers)
+        };
+        var res = mtModule.assemble(f.deps, { owner: 'o', repo: 'r' }, plan);
+        assert.deepEqual(res.assembled.map(function (m) { return m.pr; }), [10, 12], 'conflicting member skipped while >=2 remain');
+        assert.deepEqual(res.skipped.map(function (m) { return m.pr; }), [11]);
+        assert.contains(f.labels.join(','), '10:in_merge_train');
+        assert.contains(f.labels.join(','), '12:in_merge_train');
+        assert.equal(f.labels.join(',').indexOf('11:in_merge_train'), -1, 'skipped member is NOT frozen');
+        var prCmd = f.commands.filter(function (c) { return c.indexOf('/pulls -X POST') !== -1; })[0];
+        assert.ok(prCmd.indexOf('Closes #6') === -1, 'skipped member gets no Closes line');
+    });
+
+    test('assemble: when conflicts leave only 1 folded member, unwinds to solo path (no single-PR train)', function () {
+        var f = fixture({
+            execResponses: [
+                { match: '/git/refs -X POST', out: '{"ref":"refs/heads/ai/train-10-1c700c7"}' },
+                { match: 'bbb2222222', throw: 'HTTP 409: Merge Conflict' },
+                { match: '/merges -X POST', out: '{"sha":"merged1"}' }
             ]
         });
         var plan = {
@@ -462,12 +495,13 @@ suite('mergeTrain: assemble IO (deps-driven)', function () {
             members: MEMBERS, tuple: '10,11', body: mtModule.buildTrainPrBody(MEMBERS), title: mtModule.trainPrTitle(MEMBERS)
         };
         var res = mtModule.assemble(f.deps, { owner: 'o', repo: 'r' }, plan);
-        assert.deepEqual(res.assembled.map(function (m) { return m.pr; }), [10], 'conflicting member skipped');
+        assert.equal(res.trainPr, null, 'single-PR train PR is never opened');
+        assert.equal(res.aborted, 'fewer-than-two-folded');
+        assert.deepEqual(res.assembled, []);
         assert.deepEqual(res.skipped.map(function (m) { return m.pr; }), [11]);
-        assert.contains(f.labels.join(','), '10:in_merge_train');
-        assert.equal(f.labels.join(',').indexOf('11:in_merge_train'), -1, 'skipped member is NOT frozen');
-        var prCmd = f.commands.filter(function (c) { return c.indexOf('/pulls -X POST') !== -1; })[0];
-        assert.ok(prCmd.indexOf('Closes #6') === -1, 'skipped member gets no Closes line');
+        assert.contains(f.removedLabels.join(','), '10:in_merge_train', 'the lone folded member is unfrozen back to solo');
+        assert.equal(f.commands.filter(function (c) { return c.indexOf('/pulls -X POST') !== -1; }).length, 0);
+        assert.equal(f.commands.filter(function (c) { return c.indexOf('-X DELETE') !== -1; }).length, 1, 'train branch deleted');
     });
 
     test('assemble: branch-cut failure aborts with no labels and no PR', function () {

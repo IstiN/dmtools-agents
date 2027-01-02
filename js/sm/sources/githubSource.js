@@ -6,16 +6,11 @@
  * facts carry CI/merge observations. Two carrier modes, mirroring how the
  * loop actually spawns work:
  *
- *   query: { type: 'issue', labels, notLabels, assignee, prChecks, … }
- *     The issue is the state carrier; the linked PR (branch
- *     <branchPrefix><n> or a "#n" reference in the PR body) ENRICHES the
- *     observation (guards on prChecks / prMergeState apply only when a PR
- *     is linked — the Jira-era shape).
+ *   query: { type: 'issue', labels, labelsAll, notLabels, assignee, prChecks, … }
+ *     The issue is the state carrier; the linked PR enriches CI/merge state.
  *
- *   query: { type: 'pr', labels, notLabels, checks, mergeState, … }
- *     The PR itself is the state carrier — covers PRs born without an
- *     issue. Guards read PR labels + checks + merge state directly.
- *
+ *   query: { type: 'pr', labels, labelsAll, notLabels, checks, mergeState, … }
+ *     The PR itself is the state carrier — reads PR labels/checks/mergeState.
  * All I/O goes through common/smProvider.js (bridge tools; gitlab twin
  * speaks the same contract), so this source is forge-portable as-is.
  *
@@ -356,6 +351,7 @@ function _labelListMatch(anyOf, prLs) {
 }
 
 function _issueCarrierGuardsFail(q, labels, item) {
+    if (q.labelsAll && q.labelsAll.some(function (l) { return labels.indexOf(l) === -1; })) return true;
     if (q.notLabels && _labelListMatch(q.notLabels, labels)) return true;
     // gh-944 dev-on-assignment: an issue whose linked PR is OPEN is
     // post-dev — the PR lifecycle rules own it (hasOpenLinkedPr carries
@@ -681,7 +677,8 @@ function resolveAssigneeQuery(assignee, machineAuthor) {
 // assignee scan descriptor (resolveAssigneeQuery; fail-closed when the
 // {machineAuthor} knob is unresolvable).
 function _issueSearchDescriptors(q, machineAuthor) {
-    var descriptors = (q.labels || []).map(function (ml) { return { kind: 'label', label: ml }; });
+    var seedLabels = (q.labels && q.labels.length) ? q.labels : (q.labelsAll && q.labelsAll.length ? [q.labelsAll[0]] : []);
+    var descriptors = seedLabels.map(function (ml) { return { kind: 'label', label: ml }; });
     var assigneeQuery = resolveAssigneeQuery(q.assignee, machineAuthor);
     if (assigneeQuery) descriptors.push({ kind: 'assignee' });
     if (!descriptors.length && !q.assignee) descriptors.push({ kind: 'open' });
@@ -1382,6 +1379,7 @@ function _applyQueryMutex(q, items) {
 // filter that needs no provider facts. Order preserved: blocked hold, label
 // allowlist, label blocklist, draft, branch prefix.
 function _prLabelWanted(q2, labels) {
+    if (q2.labelsAll && q2.labelsAll.some(function (l) { return labels.indexOf(l) === -1; })) return false;
     return !q2.labels || q2.labels.some(function (l) { return labels.indexOf(l) !== -1; });
 }
 

@@ -171,7 +171,7 @@ function assemblePlan(deps, repoInfo, effectiveConfig, candidates) {
     var baseBranch = (candidates[0] && candidates[0].baseRef) || null;
     var baseHeadSha = baseBranch ? mergeTrainIoDeps(deps).baseHeadSha(repoInfo, baseBranch) : null;
     var cooldownBodies = candidates.length ? (deps.fetchPrCommentList(repoInfo, candidates[0].number) || []) : [];
-    var machineLogins = [machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig)].filter(function (l) { return !!l; });
+    var machineLogins = machineAuthorModule.machineAuthorLogins(machineAuthorModule.resolveMachineAuthor(deps.jobParams, effectiveConfig));
     return mergeTrain.planAssembly({
         candidates: candidates,
         openTrainPr: null,
@@ -254,16 +254,26 @@ function stuckTrainBranchOf(trainObj, openTrainPr) {
     return mergeTrain.branchOf(trainObj) || mergeTrain.branchOf(openTrainPr) || null;
 }
 
+/** Null when the train PR is genuinely stuck and eligible to dissolve; skip reason otherwise. */
+function stuckDissolveSkipReason(openTrainPr, trainObj) {
+    if (!openTrainPr) return 'no open train PR — nothing to dissolve';
+    if (prTerminalStateModule.isTerminalPrState(trainObj.state, trainObj.merged)) {
+        return 'train PR #' + openTrainPr.number + ' already terminal';
+    }
+    var target = (trainObj && trainObj.labels) ? trainObj : openTrainPr;
+    if (!mergeTrain.isStuckTrainPr(target)) {
+        return 'train PR #' + openTrainPr.number + ' is not stuck (requires validation_failed + rework-loop-escalated) — dissolution skipped';
+    }
+    return null;
+}
+
 function handleDissolveStuckTrainAction(deps, rule, effectiveConfig, repoInfo, ticket, key, processedKeys) {
     try {
         var ctx = trainContext(deps, repoInfo);
-        if (!ctx.openTrainPr) {
-            deps.log('  ⏭️  ' + key + ' no open train PR — nothing to dissolve');
-            return;
-        }
-        var trainObj = prNumberOf(deps, repoInfo, ctx.openTrainPr.number);
-        if (prTerminalStateModule.isTerminalPrState(trainObj.state, trainObj.merged)) {
-            deps.log('  ⏭️  ' + key + ' train PR #' + ctx.openTrainPr.number + ' already terminal');
+        var trainObj = ctx.openTrainPr ? prNumberOf(deps, repoInfo, ctx.openTrainPr.number) : {};
+        var skipReason = stuckDissolveSkipReason(ctx.openTrainPr, trainObj);
+        if (skipReason) {
+            deps.log('  ⏭️  ' + key + ' ' + skipReason);
             return;
         }
         mergeTrain.dissolve(mergeTrainIoDeps(deps), repoInfo, ctx.openTrainPr.number, ctx.members,
